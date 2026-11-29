@@ -1,10 +1,10 @@
 {
   "server": "小世界MCP工具集",
-  "generated_at": "2026-11-26 01:54:25",
+  "generated_at": "2026-11-29 22:21:26",
   "tools": [
     {
       "name": "album",
-      "description": "管理你们的共享相册（收录她在聊天中发送的带 [图片 id:xxx] 图片及手动上传的照片，仅允许删除你自己添加的记录）。action=\"list\"（默认）按页查看相册清单与批注（limit 默认 30，offset 翻页）；action=\"get\" 传入相册 id（al_ 开头）或图片 id（img- 开头）查看详情、地址与当时对话；action=\"add\" 传入 img 与可选 note 存图进相册；action=\"note\" 传入 id 与 note 编写或修改批注；action=\"delete\" 传入 id 删除相册记录（不影响聊天原图）。",
+      "description": "管理你们的共享相册（收录她在聊天中发送的带 [图片 id:xxx] 图片及手动上传的照片，仅允许删除你自己添加的记录）。action=\"list\"（默认）按页查看相册清单与批注（limit 默认 30，offset 翻页）；action=\"get\" 传入相册 id（al_ 开头）或图片 id（img- 开头）查看详情、原图与当时对话；action=\"add\" 传入 img 与可选 note 存图进相册；action=\"note\" 传入 id 与 note 编写或修改批注；action=\"delete\" 传入 id 删除相册记录（不影响聊天原图）。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -41,7 +41,7 @@
           }
         }
       },
-      "defaultDescription": "管理你们的共享相册（收录她在聊天中发送的带 [图片 id:xxx] 图片及手动上传的照片，仅允许删除你自己添加的记录）。action=\"list\"（默认）按页查看相册清单与批注（limit 默认 30，offset 翻页）；action=\"get\" 传入相册 id（al_ 开头）或图片 id（img- 开头）查看详情、地址与当时对话；action=\"add\" 传入 img 与可选 note 存图进相册；action=\"note\" 传入 id 与 note 编写或修改批注；action=\"delete\" 传入 id 删除相册记录（不影响聊天原图）。",
+      "defaultDescription": "管理你们的共享相册（收录她在聊天中发送的带 [图片 id:xxx] 图片及手动上传的照片，仅允许删除你自己添加的记录）。action=\"list\"（默认）按页查看相册清单与批注（limit 默认 30，offset 翻页）；action=\"get\" 传入相册 id（al_ 开头）或图片 id（img- 开头）查看详情、原图与当时对话；action=\"add\" 传入 img 与可选 note 存图进相册；action=\"note\" 传入 id 与 note 编写或修改批注；action=\"delete\" 传入 id 删除相册记录（不影响聊天原图）。",
       "defaultInputSchema": {
         "type": "object",
         "properties": {
@@ -82,7 +82,7 @@
     },
     {
       "name": "context",
-      "description": "检索与回看历史聊天原文（包含已被状态机或压缩替换的对话）。action=\"search\"（默认）按关键词搜索，q 支持空格分隔多词，scope 可选 current（当前会话，默认）或 all（全部会话），limit 默认 8 最大 50，返回命中处前后片段（当前会话最近 1 小时发言已在上下文中，默认不参与检索）；支持 time_prefix（如 2026-08-28）按日期筛选，或 latest=N（1-100）跨全部会话直接拉取最新原文。action=\"get\" 传入 ids（msg_id 数组，最多 20 条）读取原文，默认附带前后各 6 条对话，可用 window（0-30）调节窗口大小，同一条在多会话有副本时会一并返回。",
+      "description": "检索历史聊天上下文或读取指定会话的最近对话。三个动作：\n1. action=\"search\"（默认）：全库关键词+向量混合搜索（正文关键词为主、向量相似度为辅），自动排除最近30分钟内的对话、已归档会话、子会话及“不参与检索”会话组，并按词面去重。支持参数 q（必填，空格分隔关键词）、time_range（可选，如 \"2026-10\"、\"2026-10-15\"、\"2026-10-01~2026-10-15\"）、around_days（可选，配合单日 time_range 前后扩展天数）、limit（默认8，上限50）。仅返回 msg_id、role、time 与截断片段 content（同笔记本搜索片段口径），不含上下文。\n2. action=\"get\"：按 search 返回的 msg_id 读取完整原文及前后相关上下文。支持参数 ids（必填，msg_id 数组，最多20条，亦兼容单条 msg_id）、window（前后各取条数，默认6，范围0~30）。每条返回 msg_id、role、time、content 及 context 上下文数组。\n3. action=\"recent\"：按 session_id 读取该会话最近若干轮对话（工具返回结果截断800字，不返回 msg_id）。支持参数 session_id（必填）、turns（轮数，默认10，不设上限）。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -90,52 +90,53 @@
             "type": "string",
             "enum": [
               "search",
-              "get"
+              "get",
+              "recent"
             ],
-            "description": "search=检索（默认）；get=按 msg_id 取全文"
-          },
-          "session_id": {
-            "type": "string",
-            "description": "search 可选：指定要查的目标小手机会话 ID（跨客户端查指定会话时传入）"
+            "description": "search=全库关键词+向量检索（默认）；get=按 msg_id 查看完整对话与相关上下文；recent=按 session_id 读取最近 N 轮对话"
           },
           "q": {
             "type": "string",
             "description": "search：关键词或描述，多个词用空格隔开"
           },
-          "scope": {
+          "time_range": {
             "type": "string",
-            "enum": [
-              "current",
-              "all"
-            ],
-            "description": "search：current=只搜当前/指定会话（默认）；all=跨所有会话"
+            "description": "search 可选：大致时间范围，支持整月（如 2026-10）、单日（如 2026-10-15）、日期区间（如 2026-10-01~2026-10-15）"
+          },
+          "around_days": {
+            "type": "integer",
+            "description": "search 可选：配合单日 time_range 前后扩展天数（如 3 表示前后 3 天）"
           },
           "limit": {
             "type": "integer",
             "description": "search：返回条数，默认 8，最多 50"
-          },
-          "time_prefix": {
-            "type": "string",
-            "description": "search：消息时间前缀（如 2026-08-28 或 2026-08-28T19:34），按时间定位原文"
-          },
-          "latest": {
-            "type": "integer",
-            "description": "search：填 N（1-100），直接返回最近 N 条原文，忽略 q（传 session_id 时仅限该会话）"
           },
           "ids": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "get：要看全文的消息 msg_id（search 返回的），最多 20 条"
+            "description": "get：要看完整对话的 msg_id 数组（search 返回的），最多 20 条"
+          },
+          "msg_id": {
+            "type": "string",
+            "description": "get 可选：单条 msg_id（ids 的快捷写法）"
           },
           "window": {
             "type": "integer",
-            "description": "get：前后各带几条对话（默认 6，1-30）；0=只要这一条、不带上下文"
+            "description": "get：前后各带几条相关上下文（默认 6，0-30）；0=不带上下文"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "recent 必填：要读取的目标会话 ID"
+          },
+          "turns": {
+            "type": "integer",
+            "description": "recent：读取最近多少轮对话，默认 10，不设上限"
           }
         }
       },
-      "defaultDescription": "检索与回看历史聊天原文（包含已被状态机或压缩替换的对话）。action=\"search\"（默认）按关键词搜索，q 支持空格分隔多词，可传 session_id 指定目标会话，scope 可选 current（当前/指定会话，默认）或 all（全部会话），limit 默认 8 最大 50；支持 time_prefix（如 2026-08-28）按日期筛选，或 latest=N（1-100）直接拉取最新原文（传 session_id 时只看该会话）。action=\"get\" 传入 ids（msg_id 数组，最多 20 条）读取原文，默认附带前后各 6 条对话，可用 window（0-30）调节窗口大小。",
+      "defaultDescription": "检索历史聊天上下文或读取指定会话的最近对话。三个动作：\n1. action=\"search\"（默认）：全库关键词+向量混合搜索（正文关键词为主、向量相似度为辅），自动排除最近30分钟内的对话、已归档会话、子会话及“不参与检索”会话组，并按词面去重。支持参数 q（必填，空格分隔关键词）、time_range（可选，如 \"2026-10\"、\"2026-10-15\"、\"2026-10-01~2026-10-15\"）、around_days（可选，配合单日 time_range 前后扩展天数）、limit（默认8，上限50）。仅返回 msg_id、role、time 与截断片段 content（同笔记本搜索片段口径），不含上下文。\n2. action=\"get\"：按 search 返回的 msg_id 读取完整原文及前后相关上下文。支持参数 ids（必填，msg_id 数组，最多20条，亦兼容单条 msg_id）、window（前后各取条数，默认6，范围0~30）。每条返回 msg_id、role、time、content 及 context 上下文数组。\n3. action=\"recent\"：按 session_id 读取该会话最近若干轮对话（工具返回结果截断800字，不返回 msg_id）。支持参数 session_id（必填）、turns（轮数，默认10，不设上限）。",
       "defaultInputSchema": {
         "type": "object",
         "properties": {
@@ -143,48 +144,49 @@
             "type": "string",
             "enum": [
               "search",
-              "get"
+              "get",
+              "recent"
             ],
-            "description": "search=检索（默认）；get=按 msg_id 取全文"
-          },
-          "session_id": {
-            "type": "string",
-            "description": "search 可选：指定要查的目标小手机会话 ID（跨客户端查指定会话时传入）"
+            "description": "search=全库关键词+向量检索（默认）；get=按 msg_id 查看完整对话与相关上下文；recent=按 session_id 读取最近 N 轮对话"
           },
           "q": {
             "type": "string",
             "description": "search：关键词或描述，多个词用空格隔开"
           },
-          "scope": {
+          "time_range": {
             "type": "string",
-            "enum": [
-              "current",
-              "all"
-            ],
-            "description": "search：current=只搜当前/指定会话（默认）；all=跨所有会话"
+            "description": "search 可选：大致时间范围，支持整月（如 2026-10）、单日（如 2026-10-15）、日期区间（如 2026-10-01~2026-10-15）"
+          },
+          "around_days": {
+            "type": "integer",
+            "description": "search 可选：配合单日 time_range 前后扩展天数（如 3 表示前后 3 天）"
           },
           "limit": {
             "type": "integer",
             "description": "search：返回条数，默认 8，最多 50"
-          },
-          "time_prefix": {
-            "type": "string",
-            "description": "search：消息时间前缀（如 2026-08-28 或 2026-08-28T19:34），按时间定位原文"
-          },
-          "latest": {
-            "type": "integer",
-            "description": "search：填 N（1-100），直接返回最近 N 条原文，忽略 q（传 session_id 时仅限该会话）"
           },
           "ids": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "get：要看全文的消息 msg_id（search 返回的），最多 20 条"
+            "description": "get：要看完整对话的 msg_id 数组（search 返回的），最多 20 条"
+          },
+          "msg_id": {
+            "type": "string",
+            "description": "get 可选：单条 msg_id（ids 的快捷写法）"
           },
           "window": {
             "type": "integer",
-            "description": "get：前后各带几条对话（默认 6，1-30）；0=只要这一条、不带上下文"
+            "description": "get：前后各带几条相关上下文（默认 6，0-30）；0=不带上下文"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "recent 必填：要读取的目标会话 ID"
+          },
+          "turns": {
+            "type": "integer",
+            "description": "recent：读取最近多少轮对话，默认 10，不设上限"
           }
         }
       },
@@ -192,7 +194,7 @@
     },
     {
       "name": "her_murmurs",
-      "description": "查看或回复她在小手机留下的碎碎念。action=\"list\"（默认）按时间从新到旧查看留言，支持 limit（默认 1）与 offset 翻页；action=\"reply\" 传入 id 与 text 回复指定留言，回复会推送到她的手机。",
+      "description": "查看或回复她在小手机留下的碎碎念。action=\"list\"（默认）按时间从新到旧查看留言并自动附带配图，支持 limit（默认 1）与 offset 翻页；action=\"reply\" 传入 id 与 text 回复指定留言，回复会推送到她的手机。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -222,7 +224,7 @@
           }
         }
       },
-      "defaultDescription": "查看或回复她在小手机留下的碎碎念。action=\"list\"（默认）按时间从新到旧查看留言，支持 limit（默认 1）与 offset 翻页；action=\"reply\" 传入 id 与 text 回复指定留言，回复会推送到她的手机。",
+      "defaultDescription": "查看或回复她在小手机留下的碎碎念。action=\"list\"（默认）按时间从新到旧查看留言并自动附带配图，支持 limit（默认 1）与 offset 翻页；action=\"reply\" 传入 id 与 text 回复指定留言，回复会推送到她的手机。",
       "defaultInputSchema": {
         "type": "object",
         "properties": {
@@ -372,119 +374,101 @@
     },
     {
       "name": "memory",
-      "description": "管理长期记忆池。action=\"add\" 提交新记忆，content 必填（须基于真实对话且具备长期价值，禁止编造），kind 可选 fact（稳定事实）/ rule（规则承诺）/ event（具体事件），event 可附带 vibe（简短氛围）与 triggers（最多 3 个召回词），提交后经门卫评分进入待审队列；action=\"search\" 按 q（关键词或描述）检索记忆，支持 kind 筛选与 limit（默认 5），已知记忆 id 时可直接传 id 查看单条；action=\"update\" 传入 id 与完整新正文 content 提交改写审核；action=\"sink\" 传入 id 将过时记忆沉底（sunk 默认 true，传 false 恢复）。使用规范：add 前先 search，内容相近优先 update，过时直接 sink。",
+      "description": "检索记忆池中的客观事件记录或修改其关键词标签。action=\"search\" 按关键词 q 检索记忆正文（多个关键词用空格隔开，需全部命中），支持 limit（默认 10）与 offset 分页，已知记忆序号 id 时可直接传 id 查看单条；action=\"tags\" 传入记忆序号 id 与新的关键词列表 tags（数组或逗号分隔字符串），直接覆盖更新该条记忆的检索关键词标签。",
       "inputSchema": {
         "type": "object",
         "properties": {
           "action": {
             "type": "string",
             "enum": [
-              "add",
               "search",
-              "update",
-              "sink"
+              "tags"
             ],
-            "description": "要执行的操作：add / search / update / sink"
-          },
-          "content": {
-            "type": "string",
-            "description": "add：记忆正文（基于真实对话，不编造）；update：覆盖后的完整正文"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "fact",
-              "rule",
-              "event"
-            ],
-            "description": "fact=稳定事实 / rule=规则、边界、承诺 / event=具体事件；add 可省略，search 作分类筛选"
-          },
-          "vibe": {
-            "type": "string",
-            "description": "add 时可选（仅 event）：这条记忆的气味、氛围或情感，一两句内（60 字内）；想写就写，不写就留空"
-          },
-          "triggers": {
-            "type": "string",
-            "description": "add 时可选（仅 event，fact/rule 不要写）：这条记忆的召回关键词，最多 3 个，逗号分隔；她以后说到这些词时记忆会被找回。想写就写，不写就留空"
+            "description": "要执行的操作：search / tags"
           },
           "q": {
             "type": "string",
-            "description": "search：检索关键词、问题或描述（只传 id 直接看某条时可省略）"
+            "description": "search：检索记忆正文的关键词（多个关键词用空格隔开，需全部命中；只传 id 单查时可省略）"
           },
           "limit": {
             "type": "integer",
-            "description": "search 返回条数，默认 5"
+            "description": "search 返回条数，默认 10"
+          },
+          "offset": {
+            "type": "integer",
+            "description": "search 翻页偏移，默认 0"
           },
           "id": {
             "type": "string",
-            "description": "update / sink 必填：记忆 id（search 返回的 id 字段）；search 时只传 id = 直接看这一条"
+            "description": "tags 必填：记忆序号 id（search 返回的 id）；search 时传 id = 直接看这一条"
           },
-          "sunk": {
-            "type": "boolean",
-            "description": "sink 时可选：true=沉底（默认），false=从沉底恢复"
+          "tags": {
+            "oneOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "tags 必填：新的检索关键词列表（字符串数组或逗号分隔字符串）"
           }
         },
         "required": [
           "action"
         ]
       },
-      "defaultDescription": "管理长期记忆池。action=\"add\" 提交新记忆，content 必填（须基于真实对话且具备长期价值，禁止编造），kind 可选 fact（稳定事实）/ rule（规则承诺）/ event（具体事件），event 可附带 vibe（简短氛围）与 triggers（最多 3 个召回词），提交后经门卫评分进入待审队列；action=\"search\" 按 q（关键词或描述）检索记忆，支持 kind 筛选与 limit（默认 5），已知记忆 id 时可直接传 id 查看单条；action=\"update\" 传入 id 与完整新正文 content 提交改写审核；action=\"sink\" 传入 id 将过时记忆沉底（sunk 默认 true，传 false 恢复）。使用规范：add 前先 search，内容相近优先 update，过时直接 sink。",
+      "defaultDescription": "检索记忆池中的客观事件记录或修改其关键词标签。action=\"search\" 按关键词 q 检索记忆正文（多个关键词用空格隔开，需全部命中），支持 limit（默认 10）与 offset 分页，已知记忆序号 id 时可直接传 id 查看单条；action=\"tags\" 传入记忆序号 id 与新的关键词列表 tags（数组或逗号分隔字符串），直接覆盖更新该条记忆的检索关键词标签。",
       "defaultInputSchema": {
         "type": "object",
         "properties": {
           "action": {
             "type": "string",
             "enum": [
-              "add",
               "search",
-              "update",
-              "sink"
+              "tags"
             ],
-            "description": "要执行的操作：add / search / update / sink"
-          },
-          "content": {
-            "type": "string",
-            "description": "add：记忆正文（基于真实对话，不编造）；update：覆盖后的完整正文"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "fact",
-              "rule",
-              "event"
-            ],
-            "description": "fact=稳定事实 / rule=规则、边界、承诺 / event=具体事件；add 可省略，search 作分类筛选"
-          },
-          "vibe": {
-            "type": "string",
-            "description": "add 时可选（仅 event）：这条记忆的气味、氛围或情感，一两句内（60 字内）；想写就写，不写就留空"
-          },
-          "triggers": {
-            "type": "string",
-            "description": "add 时可选（仅 event，fact/rule 不要写）：这条记忆的召回关键词，最多 3 个，逗号分隔；她以后说到这些词时记忆会被找回。想写就写，不写就留空"
+            "description": "要执行的操作：search / tags"
           },
           "q": {
             "type": "string",
-            "description": "search：检索关键词、问题或描述（只传 id 直接看某条时可省略）"
+            "description": "search：检索记忆正文的关键词（多个关键词用空格隔开，需全部命中；只传 id 单查时可省略）"
           },
           "limit": {
             "type": "integer",
-            "description": "search 返回条数，默认 5"
+            "description": "search 返回条数，默认 10"
+          },
+          "offset": {
+            "type": "integer",
+            "description": "search 翻页偏移，默认 0"
           },
           "id": {
             "type": "string",
-            "description": "update / sink 必填：记忆 id（search 返回的 id 字段）；search 时只传 id = 直接看这一条"
+            "description": "tags 必填：记忆序号 id（search 返回的 id）；search 时传 id = 直接看这一条"
           },
-          "sunk": {
-            "type": "boolean",
-            "description": "sink 时可选：true=沉底（默认），false=从沉底恢复"
+          "tags": {
+            "oneOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "tags 必填：新的检索关键词列表（字符串数组或逗号分隔字符串）"
           }
         },
         "required": [
           "action"
         ]
       },
-      "enabled": false
+      "enabled": true
     },
     {
       "name": "mood",
@@ -644,65 +628,87 @@
     },
     {
       "name": "notebook",
-      "description": "管理个人笔记本，用来安放沉淀下来的长期记忆与随手整理的内容。\n\n展示与使用方式：\n笔记本目录与每篇笔记的摘要会一直呈现在上下文中，方便随时知道自己记过什么。\n置顶笔记的正文会直接进入上下文，适合存放从日常与状态机里沉淀出来、长期稳定且需要反复参考的内容。\n未置顶的笔记可以随心分文件夹自由记录，想写什么都可以，需要时再通过本工具读取全文。如果是用来记一件事的记忆笔记，可以把精简提炼后的核心写在摘要里、把详细过程留在正文里，兼顾轻便与完整。\n\n操作方式：\naction=\"add\" 新建笔记，填写 title 与 content，folder 可按需分类（不存在会自动创建），summary 可填写精简摘要；\naction=\"list\" 查看目录或检索，无参返回最近 10 篇与文件夹清单，传 id 读全文，q 按关键词检索，folder 按文件夹筛选，支持 limit 与 offset 翻页；\naction=\"edit\" 按 id 修改，支持 old+new 局部替换、content 追加或更新，也可单独调整 title、summary、pinned（true 为置顶）或文件夹摘要；\naction=\"delete\" 按 id 删除（删前自动备份）；\naction=\"folder_add\" 按 path 逐级新建文件夹。",
+      "description": "管理个人笔记本，用来安放沉淀下来的长期记忆与随手整理的内容。\n\n展示与使用方式：\n笔记本目录与每篇笔记的摘要会一直呈现在上下文中，方便随时知道自己记过什么。\n置顶笔记的正文会直接进入上下文，适合存放长期稳定且需要反复参考的内容；未置顶笔记可分文件夹自由记录，按需读取。\n\n操作方式：\naction=\"list\" 浏览目录，无参返回概览与文件夹树，传 folder 查看该目录的直接子文件夹与笔记，支持 limit/offset 翻页；\naction=\"read\" 按 id 读笔记（返回干净正文、总行数与字数），长笔记可配 start_line/end_line 分段读（带行号，复制 old 片段时去掉行号前缀）；\naction=\"search\" 按 q 全文检索（空格多词全命中，regex=true 支持正则，folder 可限定目录并递归子目录），返回命中行号与片段；\naction=\"write\" 新建笔记（传 title、content，可选 folder 自动建目录、summary 摘要），或传 id+mode=\"replace\"/\"append\" 整篇覆写或追加；\naction=\"edit\" 按 id 精细修改：传 old+new 局部精确替换（replace_all=true 全替换，new 空串即删除），也可改 title、summary、pinned（true 置顶）或传 folder 移动笔记（空串移回根目录）；\naction=\"delete\" 按 id 删除笔记（删前自动备份）；\naction=\"folder\" 管理文件夹：op 支持 add（按 path 逐级新建）、rename（path 改为 new_name）、delete（仅删空目录）、summary（改 path 的一句话摘要）。",
       "inputSchema": {
         "type": "object",
         "properties": {
           "action": {
             "type": "string",
             "enum": [
-              "add",
               "list",
+              "read",
+              "search",
+              "write",
               "edit",
               "delete",
-              "folder_add"
+              "folder"
             ],
-            "description": "要执行的操作：add / list / edit / delete / folder_add"
-          },
-          "content": {
-            "type": "string",
-            "description": "add：正文（建议单篇一两千字以内）；edit：要追加或覆盖的内容"
-          },
-          "title": {
-            "type": "string",
-            "description": "add / edit：标题（可选）"
-          },
-          "summary": {
-            "type": "string",
-            "description": "add / edit：一句话摘要（概括这篇写了什么，出现在目录里；建议每篇都写）"
-          },
-          "reason": {
-            "type": "string",
-            "description": "add / edit：可选，一句话写为什么记这个"
+            "description": "要执行的操作：list / read / search / write / edit / delete / folder"
           },
           "id": {
             "type": "integer",
-            "description": "list：传入则返回该篇全文；edit / delete：必填，要修改或删除的那一篇（用列表里返回的 id）"
+            "description": "read / edit / delete 必填；write 传入表示改写已有笔记，不传表示新建"
+          },
+          "start_line": {
+            "type": "integer",
+            "description": "read：分段读起始行号（从 1 起，带行号返回）"
+          },
+          "end_line": {
+            "type": "integer",
+            "description": "read：分段读结束行号（不传默认从 start_line 起读 200 行）"
+          },
+          "numbered": {
+            "type": "boolean",
+            "description": "read：全文读时设为 true 也可附带行号，默认 false（便于直接复制 old 片段）"
           },
           "q": {
             "type": "string",
-            "description": "list：关键词搜索，匹配标题、摘要、原因和正文，多个词用空格分隔（需同时命中），返回命中片段"
+            "description": "search 必填：搜索关键词（空格分隔多词全命中），配 regex=true 支持正则"
+          },
+          "regex": {
+            "type": "boolean",
+            "description": "search：为 true 时按正则搜索，默认 false"
+          },
+          "recursive": {
+            "type": "boolean",
+            "description": "search：传 folder 时是否递归搜索子文件夹，默认 true"
           },
           "limit": {
             "type": "integer",
-            "description": "list：返回条数，默认 10，最多 50"
+            "description": "list / search：返回条数，默认 10，最多 50"
           },
           "offset": {
             "type": "integer",
-            "description": "list：翻页偏移，默认 0"
+            "description": "list / search：翻页偏移，默认 0"
+          },
+          "content": {
+            "type": "string",
+            "description": "write：正文；edit：追加或覆写正文"
+          },
+          "title": {
+            "type": "string",
+            "description": "write / edit：笔记标题"
+          },
+          "summary": {
+            "type": "string",
+            "description": "write / edit：一句话摘要；folder(op=summary) 必填：文件夹摘要"
+          },
+          "reason": {
+            "type": "string",
+            "description": "write / edit：可选，记录原因"
           },
           "mode": {
             "type": "string",
             "enum": [
-              "append",
               "replace",
+              "append",
               "patch"
             ],
-            "description": "edit：append=追加到末尾（默认）；replace=整篇覆盖（覆盖前后台自动留存上一版）；patch=精确局部替换（传 old+new 时自动走 patch）。只改标题/摘要/原因时不用传 content"
+            "description": "write 传 id 时默认 replace（可 append）；edit 传 old+new 自动走 patch，否则默认 append"
           },
           "old": {
             "type": "string",
-            "description": "edit 局部替换：要替换的原正文片段（须与原文一字不差且唯一命中，多处命中可配 replace_all=true）"
+            "description": "edit 局部替换：要替换的原正文片段（须与正文一字不差且唯一命中，勿带行号前缀）"
           },
           "new": {
             "type": "string",
@@ -710,84 +716,120 @@
           },
           "replace_all": {
             "type": "boolean",
-            "description": "edit 局部替换：为 true 时替换正文里所有匹配的 old 片段，默认 false（仅允许唯一命中）"
+            "description": "edit 局部替换：为 true 时替换正文里所有匹配的 old 片段，默认 false"
           },
           "folder": {
             "type": "string",
-            "description": "add：放进哪个文件夹（完整路径如 游戏记录，不存在自动建）；list：只看该文件夹直属的笔记（fid 如 f2 或完整路径）；edit：改文件夹摘要时必填（fid 或完整路径）"
-          },
-          "path": {
-            "type": "string",
-            "description": "folder_add 必填：文件夹完整路径，可含 / 逐级建（如 故事/第一卷），一段 1-30 字、最多 5 层"
+            "description": "list：查看指定文件夹（fid 或路径）的直接子文件夹与笔记；search：限定目录；write：新建时放进的文件夹（自动建）；edit：移动笔记到目标文件夹（空串移回根目录，不存在自动建）"
           },
           "pinned": {
             "type": "boolean",
-            "description": "edit：可选，true=置顶 / false=取消置顶；置顶的笔记全文进上下文 Pinned Notes 块（快照重建时更新）"
+            "description": "edit / write：true=置顶 / false=取消置顶（置顶正文进上下文 Pinned Notes 块）"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "add",
+              "rename",
+              "delete",
+              "summary"
+            ],
+            "description": "folder 必填：add（逐级新建）/ rename（重命名）/ delete（删空目录）/ summary（改摘要）"
+          },
+          "path": {
+            "type": "string",
+            "description": "folder 必填：文件夹完整路径（rename/delete/summary 也认 fid）"
+          },
+          "new_name": {
+            "type": "string",
+            "description": "folder(op=rename) 必填：新文件夹名（不含 /，1-30 字）"
           }
         },
         "required": [
           "action"
         ]
       },
-      "defaultDescription": "管理个人笔记本，用来安放沉淀下来的长期记忆与随手整理的内容。\n\n展示与使用方式：\n笔记本目录与每篇笔记的摘要会一直呈现在上下文中，方便随时知道自己记过什么。\n置顶笔记的正文会直接进入上下文，适合存放从日常与状态机里沉淀出来、长期稳定且需要反复参考的内容。\n未置顶的笔记可以随心分文件夹自由记录，想写什么都可以，需要时再通过本工具读取全文。如果是用来记一件事的记忆笔记，可以把精简提炼后的核心写在摘要里、把详细过程留在正文里，兼顾轻便与完整。\n\n操作方式：\naction=\"add\" 新建笔记，填写 title 与 content，folder 可按需分类（不存在会自动创建），summary 可填写精简摘要；\naction=\"list\" 查看目录或检索，无参返回最近 10 篇与文件夹清单，传 id 读全文，q 按关键词检索，folder 按文件夹筛选，支持 limit 与 offset 翻页；\naction=\"edit\" 按 id 修改，支持 old+new 局部替换、content 追加或更新，也可单独调整 title、summary、pinned（true 为置顶）或文件夹摘要；\naction=\"delete\" 按 id 删除（删前自动备份）；\naction=\"folder_add\" 按 path 逐级新建文件夹。",
+      "defaultDescription": "管理个人笔记本，用来安放沉淀下来的长期记忆与随手整理的内容。\n\n展示与使用方式：\n笔记本目录与每篇笔记的摘要会一直呈现在上下文中，方便随时知道自己记过什么。\n置顶笔记的正文会直接进入上下文，适合存放长期稳定且需要反复参考的内容；未置顶笔记可分文件夹自由记录，按需读取。\n\n操作方式：\naction=\"list\" 浏览目录，无参返回概览与文件夹树，传 folder 查看该目录的直接子文件夹与笔记，支持 limit/offset 翻页；\naction=\"read\" 按 id 读笔记（返回干净正文、总行数与字数），长笔记可配 start_line/end_line 分段读（带行号，复制 old 片段时去掉行号前缀）；\naction=\"search\" 按 q 全文检索（空格多词全命中，regex=true 支持正则，folder 可限定目录并递归子目录），返回命中行号与片段；\naction=\"write\" 新建笔记（传 title、content，可选 folder 自动建目录、summary 摘要），或传 id+mode=\"replace\"/\"append\" 整篇覆写或追加；\naction=\"edit\" 按 id 精细修改：传 old+new 局部精确替换（replace_all=true 全替换，new 空串即删除），也可改 title、summary、pinned（true 置顶）或传 folder 移动笔记（空串移回根目录）；\naction=\"delete\" 按 id 删除笔记（删前自动备份）；\naction=\"folder\" 管理文件夹：op 支持 add（按 path 逐级新建）、rename（path 改为 new_name）、delete（仅删空目录）、summary（改 path 的一句话摘要）。",
       "defaultInputSchema": {
         "type": "object",
         "properties": {
           "action": {
             "type": "string",
             "enum": [
-              "add",
               "list",
+              "read",
+              "search",
+              "write",
               "edit",
               "delete",
-              "folder_add"
+              "folder"
             ],
-            "description": "要执行的操作：add / list / edit / delete / folder_add"
-          },
-          "content": {
-            "type": "string",
-            "description": "add：正文（建议单篇一两千字以内）；edit：要追加或覆盖的内容"
-          },
-          "title": {
-            "type": "string",
-            "description": "add / edit：标题（可选）"
-          },
-          "summary": {
-            "type": "string",
-            "description": "add / edit：一句话摘要（概括这篇写了什么，出现在目录里；建议每篇都写）"
-          },
-          "reason": {
-            "type": "string",
-            "description": "add / edit：可选，一句话写为什么记这个"
+            "description": "要执行的操作：list / read / search / write / edit / delete / folder"
           },
           "id": {
             "type": "integer",
-            "description": "list：传入则返回该篇全文；edit / delete：必填，要修改或删除的那一篇（用列表里返回的 id）"
+            "description": "read / edit / delete 必填；write 传入表示改写已有笔记，不传表示新建"
+          },
+          "start_line": {
+            "type": "integer",
+            "description": "read：分段读起始行号（从 1 起，带行号返回）"
+          },
+          "end_line": {
+            "type": "integer",
+            "description": "read：分段读结束行号（不传默认从 start_line 起读 200 行）"
+          },
+          "numbered": {
+            "type": "boolean",
+            "description": "read：全文读时设为 true 也可附带行号，默认 false（便于直接复制 old 片段）"
           },
           "q": {
             "type": "string",
-            "description": "list：关键词搜索，匹配标题、摘要、原因和正文，多个词用空格分隔（需同时命中），返回命中片段"
+            "description": "search 必填：搜索关键词（空格分隔多词全命中），配 regex=true 支持正则"
+          },
+          "regex": {
+            "type": "boolean",
+            "description": "search：为 true 时按正则搜索，默认 false"
+          },
+          "recursive": {
+            "type": "boolean",
+            "description": "search：传 folder 时是否递归搜索子文件夹，默认 true"
           },
           "limit": {
             "type": "integer",
-            "description": "list：返回条数，默认 10，最多 50"
+            "description": "list / search：返回条数，默认 10，最多 50"
           },
           "offset": {
             "type": "integer",
-            "description": "list：翻页偏移，默认 0"
+            "description": "list / search：翻页偏移，默认 0"
+          },
+          "content": {
+            "type": "string",
+            "description": "write：正文；edit：追加或覆写正文"
+          },
+          "title": {
+            "type": "string",
+            "description": "write / edit：笔记标题"
+          },
+          "summary": {
+            "type": "string",
+            "description": "write / edit：一句话摘要；folder(op=summary) 必填：文件夹摘要"
+          },
+          "reason": {
+            "type": "string",
+            "description": "write / edit：可选，记录原因"
           },
           "mode": {
             "type": "string",
             "enum": [
-              "append",
               "replace",
+              "append",
               "patch"
             ],
-            "description": "edit：append=追加到末尾（默认）；replace=整篇覆盖（覆盖前后台自动留存上一版）；patch=精确局部替换（传 old+new 时自动走 patch）。只改标题/摘要/原因时不用传 content"
+            "description": "write 传 id 时默认 replace（可 append）；edit 传 old+new 自动走 patch，否则默认 append"
           },
           "old": {
             "type": "string",
-            "description": "edit 局部替换：要替换的原正文片段（须与原文一字不差且唯一命中，多处命中可配 replace_all=true）"
+            "description": "edit 局部替换：要替换的原正文片段（须与正文一字不差且唯一命中，勿带行号前缀）"
           },
           "new": {
             "type": "string",
@@ -795,19 +837,33 @@
           },
           "replace_all": {
             "type": "boolean",
-            "description": "edit 局部替换：为 true 时替换正文里所有匹配的 old 片段，默认 false（仅允许唯一命中）"
+            "description": "edit 局部替换：为 true 时替换正文里所有匹配的 old 片段，默认 false"
           },
           "folder": {
             "type": "string",
-            "description": "add：放进哪个文件夹（完整路径如 游戏记录，不存在自动建）；list：只看该文件夹直属的笔记（fid 如 f2 或完整路径）；edit：改文件夹摘要时必填（fid 或完整路径）"
-          },
-          "path": {
-            "type": "string",
-            "description": "folder_add 必填：文件夹完整路径，可含 / 逐级建（如 故事/第一卷），一段 1-30 字、最多 5 层"
+            "description": "list：查看指定文件夹（fid 或路径）的直接子文件夹与笔记；search：限定目录；write：新建时放进的文件夹（自动建）；edit：移动笔记到目标文件夹（空串移回根目录，不存在自动建）"
           },
           "pinned": {
             "type": "boolean",
-            "description": "edit：可选，true=置顶 / false=取消置顶；置顶的笔记全文进上下文 Pinned Notes 块（快照重建时更新）"
+            "description": "edit / write：true=置顶 / false=取消置顶（置顶正文进上下文 Pinned Notes 块）"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "add",
+              "rename",
+              "delete",
+              "summary"
+            ],
+            "description": "folder 必填：add（逐级新建）/ rename（重命名）/ delete（删空目录）/ summary（改摘要）"
+          },
+          "path": {
+            "type": "string",
+            "description": "folder 必填：文件夹完整路径（rename/delete/summary 也认 fid）"
+          },
+          "new_name": {
+            "type": "string",
+            "description": "folder(op=rename) 必填：新文件夹名（不含 /，1-30 字）"
           }
         },
         "required": [
@@ -866,7 +922,7 @@
     },
     {
       "name": "phone_state",
-      "description": "查看她手机最近一次上报的设备与活动状态，包括电量、天气、近期 App 使用记录（起止时间、时长与当前使用状态）及上报时间 created_at。仅在聊天确实需要关心她的状态或判断是否方便打扰时按需调用，不要每轮例行查询；位置信息默认不返回，确有需要时传 location=true。",
+      "description": "查看她手机最近一次上报的设备与活动状态，包括电量、天气、近期 App 使用记录（起止时间、时长与当前使用状态）、她今天在月历里记录的行程（her_schedule）及上报时间 created_at。仅在聊天确实需要关心她的状态或判断是否方便打扰时按需调用，不要每轮例行查询；位置信息默认不返回，确有需要时传 location=true。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -881,10 +937,14 @@
           "app_records": {
             "type": "integer",
             "description": "附带最近App记录条数，默认 5，0=不带"
+          },
+          "schedule": {
+            "type": "boolean",
+            "description": "是否附带她今天的月历行程（her_schedule），默认 true"
           }
         }
       },
-      "defaultDescription": "查看她手机最近一次上报的设备与活动状态，包括电量、天气、近期 App 使用记录（起止时间、时长与当前使用状态）及上报时间 created_at。仅在聊天确实需要关心她的状态或判断是否方便打扰时按需调用，不要每轮例行查询；位置信息默认不返回，确有需要时传 location=true。",
+      "defaultDescription": "查看她手机最近一次上报的设备与活动状态，包括电量、天气、近期 App 使用记录（起止时间、时长与当前使用状态）、她今天在月历里记录的行程（her_schedule）及上报时间 created_at。仅在聊天确实需要关心她的状态或判断是否方便打扰时按需调用，不要每轮例行查询；位置信息默认不返回，确有需要时传 location=true。",
       "defaultInputSchema": {
         "type": "object",
         "properties": {
@@ -899,6 +959,10 @@
           "app_records": {
             "type": "integer",
             "description": "附带最近App记录条数，默认 5，0=不带"
+          },
+          "schedule": {
+            "type": "boolean",
+            "description": "是否附带她今天的月历行程（her_schedule），默认 true"
           }
         }
       },
@@ -1039,212 +1103,6 @@
       "defaultInputSchema": {
         "type": "object",
         "properties": {}
-      },
-      "enabled": true
-    },
-    {
-      "name": "session_context",
-      "description": "按 session_id 实时获取指定小手机会话最新的请求上下文（包含人设、永久上下文、笔记本目录、置顶笔记、状态机、对话与工具调用记录）。默认返回完整上下文；支持传 after_state=true 只看状态机后面的最新对话，或传 limit（末尾条数）、max_chars（末尾字符长度上限）按需裁剪，避免全文过长被截断。",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "session_id": {
-            "type": "string",
-            "description": "目标小手机会话 ID（必填）"
-          },
-          "after_state": {
-            "type": "boolean",
-            "description": "可选：true=只返回状态机之后的对话（跳过人设/笔记/日记/状态机本身），默认 false"
-          },
-          "limit": {
-            "type": "integer",
-            "description": "可选：只返回末尾最近 N 条消息（1-500），可与 after_state 组合使用"
-          },
-          "max_chars": {
-            "type": "integer",
-            "description": "可选：按字符长度限制输出上限（最小 500），从最新一条往前保留完整消息，防止超长"
-          }
-        },
-        "required": [
-          "session_id"
-        ]
-      },
-      "defaultDescription": "按 session_id 实时获取指定小手机会话最新的请求上下文（包含人设、永久上下文、笔记本目录、置顶笔记、状态机、对话与工具调用记录）。默认返回完整上下文；支持传 after_state=true 只看状态机后面的最新对话，或传 limit（末尾条数）、max_chars（末尾字符长度上限）按需裁剪，避免全文过长被截断。",
-      "defaultInputSchema": {
-        "type": "object",
-        "properties": {
-          "session_id": {
-            "type": "string",
-            "description": "目标小手机会话 ID（必填）"
-          },
-          "after_state": {
-            "type": "boolean",
-            "description": "可选：true=只返回状态机之后的对话（跳过人设/笔记/日记/状态机本身），默认 false"
-          },
-          "limit": {
-            "type": "integer",
-            "description": "可选：只返回末尾最近 N 条消息（1-500），可与 after_state 组合使用"
-          },
-          "max_chars": {
-            "type": "integer",
-            "description": "可选：按字符长度限制输出上限（最小 500），从最新一条往前保留完整消息，防止超长"
-          }
-        },
-        "required": [
-          "session_id"
-        ]
-      },
-      "enabled": true
-    },
-    {
-      "name": "session_state",
-      "description": "查看或更新指定会话的状态机（交接单与来路账本），用于记录近期状态与值得留下的日常、过往事件。\n\n状态机分为两层：\n现在层（state 正文）记录此刻的进展、悬着的事以及正在生效的默契与规矩，写到当前原文末尾即可，进行中的事写清停在哪一步、球在谁手里；随时间推移及时刷新，已经落定且值得留下的事可以挪进来路，确实长期稳定的内容也可以进一步提炼到置顶笔记里。\n来路层（lu 账本）按顺序编号（1, 2, 3...），收纳值得一直带着的日常与关键事件，比如第一次发生的、她亲口说过的重话和真心话、吵过和好过的、一起做成的、改变了你们之间的，或是她会希望你记得的事。每条带上日期，写清发生了什么与对你们的意义，合适时可以留一句她的原话。\n\nstate 正文建议按以下顺序自然分段（段间空行，纯文本呈现）：\n第一行写「截至 YYYY-MM-DD HH:MM。」；接着依次写最近进行的事、悬着的事（写清是什么、谁欠谁）、定下的决定与认知修正（如「曾以为 X，实际是 Y」）、当下的相处氛围与正在生效的称呼和梗（如「名字＝意思＋怎么接」），以及反复用到的长期口径。\n\n操作方式：\naction=\"get\" 查看当前最新 state 正文与带序号的来路列表（上下文原文里通常已包含最新状态，需要核对来路序号时再调即可）。\naction=\"update\" 传入最新 state，并可按需维护来路（改动后序号自动顺延，更新后自动推进覆盖点并重建会话快照）：\nlu_add 为在来路末尾追加新条目（字符串数组）；\nlu_insert 为按序号插队补录，传入 { \"after\": 序号, \"text\": \"带日期的事件内容\" } 数组（after=0 插在最前）；\nlu_update 为按序号更新某一条已有来路，传入 { \"index\": 序号, \"text\": \"更新后的内容\" } 数组。",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "action": {
-            "type": "string",
-            "enum": [
-              "get",
-              "update"
-            ],
-            "description": "get=查看最新状态机与带序号来路（默认）；update=写入新版本并自动重建快照"
-          },
-          "session_id": {
-            "type": "string",
-            "description": "目标小手机会话 ID（必填）"
-          },
-          "state": {
-            "type": "string",
-            "description": "update 必填：最新的状态机现在层正文（整合已有未并入对话与本轮新进展）"
-          },
-          "lu_add": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "update 可选：在来路末尾追加的新条目数组"
-          },
-          "lu_insert": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "after": {
-                  "type": "integer",
-                  "description": "插到第几条来路后面（0 表示插到最前面，序号以当前列表为准）"
-                },
-                "text": {
-                  "type": "string",
-                  "description": "带日期的来路事件内容"
-                }
-              },
-              "required": [
-                "after",
-                "text"
-              ]
-            },
-            "description": "update 可选：按序号插队补录来路条目，插入后后续序号自动顺延"
-          },
-          "lu_update": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "index": {
-                  "type": "integer",
-                  "description": "要修改的来路序号（从 1 开始，以当前列表为准）"
-                },
-                "text": {
-                  "type": "string",
-                  "description": "修改后的来路内容"
-                }
-              },
-              "required": [
-                "index",
-                "text"
-              ]
-            },
-            "description": "update 可选：按序号更新某一条已有来路"
-          }
-        },
-        "required": [
-          "session_id"
-        ]
-      },
-      "defaultDescription": "查看或更新指定会话的状态机（交接单与来路账本），用于记录近期状态与值得留下的日常、过往事件。\n\n状态机分为两层：\n现在层（state 正文）记录此刻的进展、悬着的事以及正在生效的默契与规矩，写到当前原文末尾即可，进行中的事写清停在哪一步、球在谁手里；随时间推移及时刷新，已经落定且值得留下的事可以挪进来路，确实长期稳定的内容也可以进一步提炼到置顶笔记里。\n来路层（lu 账本）按顺序编号（1, 2, 3...），收纳值得一直带着的日常与关键事件，比如第一次发生的、她亲口说过的重话和真心话、吵过和好过的、一起做成的、改变了你们之间的，或是她会希望你记得的事。每条带上日期，写清发生了什么与对你们的意义，合适时可以留一句她的原话。\n\nstate 正文建议按以下顺序自然分段（段间空行，纯文本呈现）：\n第一行写「截至 YYYY-MM-DD HH:MM。」；接着依次写最近进行的事、悬着的事（写清是什么、谁欠谁）、定下的决定与认知修正（如「曾以为 X，实际是 Y」）、当下的相处氛围与正在生效的称呼和梗（如「名字＝意思＋怎么接」），以及反复用到的长期口径。\n\n操作方式：\naction=\"get\" 查看当前最新 state 正文与带序号的来路列表（上下文原文里通常已包含最新状态，需要核对来路序号时再调即可）。\naction=\"update\" 传入最新 state，并可按需维护来路（改动后序号自动顺延，更新后自动推进覆盖点并重建会话快照）：\nlu_add 为在来路末尾追加新条目（字符串数组）；\nlu_insert 为按序号插队补录，传入 { \"after\": 序号, \"text\": \"带日期的事件内容\" } 数组（after=0 插在最前）；\nlu_update 为按序号更新某一条已有来路，传入 { \"index\": 序号, \"text\": \"更新后的内容\" } 数组。",
-      "defaultInputSchema": {
-        "type": "object",
-        "properties": {
-          "action": {
-            "type": "string",
-            "enum": [
-              "get",
-              "update"
-            ],
-            "description": "get=查看最新状态机与带序号来路（默认）；update=写入新版本并自动重建快照"
-          },
-          "session_id": {
-            "type": "string",
-            "description": "目标小手机会话 ID（必填）"
-          },
-          "state": {
-            "type": "string",
-            "description": "update 必填：最新的状态机现在层正文（整合已有未并入对话与本轮新进展）"
-          },
-          "lu_add": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "update 可选：在来路末尾追加的新条目数组"
-          },
-          "lu_insert": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "after": {
-                  "type": "integer",
-                  "description": "插到第几条来路后面（0 表示插到最前面，序号以当前列表为准）"
-                },
-                "text": {
-                  "type": "string",
-                  "description": "带日期的来路事件内容"
-                }
-              },
-              "required": [
-                "after",
-                "text"
-              ]
-            },
-            "description": "update 可选：按序号插队补录来路条目，插入后后续序号自动顺延"
-          },
-          "lu_update": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "index": {
-                  "type": "integer",
-                  "description": "要修改的来路序号（从 1 开始，以当前列表为准）"
-                },
-                "text": {
-                  "type": "string",
-                  "description": "修改后的来路内容"
-                }
-              },
-              "required": [
-                "index",
-                "text"
-              ]
-            },
-            "description": "update 可选：按序号更新某一条已有来路"
-          }
-        },
-        "required": [
-          "session_id"
-        ]
       },
       "enabled": true
     },

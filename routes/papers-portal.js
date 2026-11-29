@@ -143,7 +143,7 @@ module.exports = function registerPapersPortal(app, deps) {
   /* [位置:routes/papers-portal.js·note/index-show] [文件夹内单篇笔记是否在目录中显示] [11-21：文件夹在目录中默认折叠，长按文件夹内笔记可单独开启/关闭是否在所属文件夹行下显示] [注释时间 2026-11-21] */
   folderRoute("/papers/api/note/index-show", b => { const id = intId(b.id); return id ? papers.setShowInIndex(id, b.show) : { ok: false, error: "缺 id" }; }, "目录显示");
 
-  /* [位置:routes/papers-portal.js·notebook-meta/prompt] [笔记本摘要与关键词提示词读写/恢复默认] [11-21：笔记本设置页点开编辑，与 image-desc/prompt 同款协议] [注释时间 2026-11-21] */
+  /* [位置:routes/papers-portal.js·notebook-meta/prompt 与 config、note/generate-meta] [笔记本摘要与关键词设置开关 + 单篇手动 AI 生成接口] [11-28 随手记17] [注释时间 2026-11-28] */
   const nbMeta = () => require("../lib/notebook-meta");
   app.get("/admin/notebook-meta/prompt", pre, async (req, reply) => reply.send(nbMeta().adminGet()));
   app.post("/admin/notebook-meta/prompt", pre, async (req, reply) => {
@@ -151,6 +151,32 @@ module.exports = function registerPapersPortal(app, deps) {
     catch (e) { reply.code(400).send({ ok: false, error: e.message }); }
   });
   app.delete("/admin/notebook-meta/prompt", pre, async (req, reply) => { nbMeta().adminReset(); reply.send({ ok: true }); });
+  app.get("/admin/notebook-meta/config", pre, async (req, reply) => reply.send({ ok: true, enabled: nbMeta().isEnabled() }));
+  app.post("/admin/notebook-meta/config", pre, async (req, reply) => {
+    try {
+      const b = req.body || {};
+      const enabled = nbMeta().setEnabled(!!b.enabled);
+      reply.send({ ok: true, enabled });
+    } catch (e) { reply.code(400).send({ ok: false, error: e.message }); }
+  });
+  app.post("/papers/api/note/generate-meta", pre, async (req, reply) => {
+    try {
+      const b = req.body || {};
+      const id = intId(b.id) || 0;
+      const res = await nbMeta().generateForNote({
+        baseDir: nbBaseOf(req),
+        id,
+        title: b.title,
+        body: b.body,
+        summary: b.summary,
+        tags: Array.isArray(b.tags) ? b.tags : undefined,
+        save: b.save !== false,
+      });
+      reply.send({ ok: true, summary: res.summary || "", tags: Array.isArray(res.tags) ? res.tags : [] });
+    } catch (e) {
+      reply.code(400).send({ ok: false, error: (e && e.message) || "生成失败" });
+    }
+  });
 
   // 本机笔记迁入：body = { notes: [{ ts, title, content, tags }], raw: "<ph.note.v2 原文>" }。
   // 先把 raw 原样落一份到 data/backups/（迁入前备份），再逐条写入；幂等（同一个 ts 不会重复入库）。

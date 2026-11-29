@@ -22,6 +22,7 @@
 .cs-it .bd{flex:1;min-width:0}
 .cs-it .t{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
 .cs-it .t b{font:400 16.5px/1.35 var(--hfont,var(--sans));letter-spacing:.04em;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.cs-it .t .cs-udot{display:none}
 .cs-it .t time{flex:none;font:400 11.5px var(--sans);color:var(--ink3)}
 .cs-it .m{display:flex;align-items:center;gap:6px;margin-top:4px;min-width:0}
 .cs-it .mt{font-size:13px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}

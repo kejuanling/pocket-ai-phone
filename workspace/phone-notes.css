@@ -64,6 +64,8 @@
 .nt-list .nt-fg{margin:0 0 12px}
 .nt-fp{display:inline-block;padding:1px 9px;border-radius:999px;font:11.5px/1.7 var(--sans);color:var(--acc);background:rgba(125,156,207,.12)}
 .nt-fp::before{content:"位置 ";opacity:.7}
+/* [位置:phone-notes.css·.nt-id] [列表卡片标题前笔记 ID] [11-28：普通笔记标题前显示轻量等宽 #id 编号，走主题次级字色适配日夜两版] [注释时间 2026-11-28] */
+.nt-id{font:500 12.5px/1 var(--mono,var(--sans));letter-spacing:.02em;color:var(--ink3);margin-right:6px;vertical-align:1px}
 /* [位置:phone-notes.css·.nt-pin] [置顶标记] [11-02：置顶的笔记名称后带·已置顶（列表卡片+阅读页标题）；比目录徽标轻，不做底色] [注释时间 2026-11-02] */
 .nt-pin{font:11px var(--sans);letter-spacing:.06em;color:var(--ink);opacity:.5;margin-left:2px;font-weight:400}
 
@@ -73,8 +75,24 @@
 .nt-fab:active,.nt-fab.pressed{transform:scale(1.07);box-shadow:0 12px 28px rgba(0,0,0,.28),0 3px 10px rgba(0,0,0,.16)}
 .nt-fab.fading{opacity:.26}
 html.min-layout .nt-fab{background:#111111;color:#ffffff}
-html.min-layout #device[data-theme="dark"] .nt-fab{background:#e9e9e9;color:#191919;box-shadow:0 8px 24px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.35)}
+html.min-layout #device[data-theme="dark"] .nt-fab{background:#e9e9e9;color:#09090b;box-shadow:0 8px 24px rgba(0,0,0,.6),0 2px 8px rgba(0,0,0,.4)}
 .nt .sc,.nt-dirbox{padding-bottom:calc(var(--sab,0px) + 88px)}
+
+/* [位置:phone-notes.css·.nt-kw-hd/.nt-aigen] [关键词行 AI 生成图标按钮] [11-28 随手记17：点击后为当前笔记生成摘要与关键词；2026-11-28 改：改圆角矩形 7px + 0.5px 细边，适配极简黑白灰与气泡日夜两版，生成中改为柔和呼吸闪烁] [注释时间 2026-11-28] */
+.nt-kw-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.nt-kw-hd label{margin-bottom:0}
+.nt-aigen{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border-radius:7px;border:.5px solid rgba(125,156,207,.32);background:rgba(125,156,207,.10);color:var(--acc);font:500 11.5px/1 var(--sans);letter-spacing:.02em;cursor:pointer;transition:background-color .18s,border-color .18s,color .18s,opacity .18s,transform .15s}
+.nt-aigen:active{transform:scale(.96);background:rgba(125,156,207,.18)}
+.nt-aigen svg{width:12.5px;height:12.5px;flex:none;stroke:currentColor;fill:none;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.nt-aigen.busy{opacity:.62;pointer-events:none}
+.nt-aigen.busy svg{animation:ntAiPulse 1.2s ease-in-out infinite}
+@keyframes ntAiPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.38;transform:scale(.88)}}
+#device[data-theme="dark"] .nt-aigen{border-color:rgba(125,156,207,.28);background:rgba(125,156,207,.14)}
+html.min-layout .nt-aigen{border-color:rgba(0,0,0,.14);background:rgba(0,0,0,.035);color:var(--ink2)}
+html.min-layout .nt-aigen:active{background:rgba(0,0,0,.08);color:var(--ink)}
+html.min-layout #device[data-theme="dark"] .nt-aigen{border-color:rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:var(--ink2)}
+html.min-layout #device[data-theme="dark"] .nt-aigen:active{background:rgba(255,255,255,.12);color:var(--ink)}
+
 
 /* [位置:phone-notes.css·.nt-nb-*] [笔记本跟手连续上滑吸顶顶栏 + 就地下拉框] [11-25：大标题与搜索框在滚动区内随手指自然上移，纯 GPU --nt-hp / --nt-bp 连续驱动无跳变；点击就地展开下拉框且箭头右→下旋转 90°] [注释时间 2026-11-25] */
 .nt .pg{--nt-hp:0;--nt-bp:0}
@@ -100,6 +118,7 @@ html.min-layout #device[data-theme="dark"] .nt-fab{background:#e9e9e9;color:#191
 .nt-dd-sc{position:absolute;inset:0;z-index:40;background:transparent}
 .nt-dd{position:absolute;z-index:41;min-width:210px;max-width:270px;padding:6px;border-radius:14px;background:var(--glass);border:.5px solid var(--line);box-shadow:0 14px 36px rgba(0,0,0,.18),0 2px 8px rgba(0,0,0,.08);-webkit-backdrop-filter:blur(26px);backdrop-filter:blur(26px);transform-origin:top left;opacity:0;transform:translate3d(0,-6px,0) scale(.94);transition:opacity .2s ease,transform .28s cubic-bezier(.22,1.12,.36,1)}
 #device[data-theme="dark"] .nt-dd{background:rgba(32,33,38,.94);box-shadow:0 16px 40px rgba(0,0,0,.55),0 2px 10px rgba(0,0,0,.35)}
+html.min-layout #device[data-theme="dark"] .nt-dd{background:rgba(20,20,23,.96)}
 .nt-dd.show{opacity:1;transform:none}
 .nt-dd-list{max-height:260px;overflow-y:auto}
 .nt-dd-it{display:flex;align-items:center;gap:8px;min-height:40px;padding:0 10px;border-radius:9px;cursor:pointer;transition:background-color .15s}

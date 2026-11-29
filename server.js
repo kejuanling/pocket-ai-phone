@@ -536,8 +536,17 @@ function oauthCredentialUsable(op) {
   _oauthCredCache.set(op, { at: at, ok: ok });
   return ok;
 }
+function isAgyCliProvider(p) {
+  return !!(p && String(p.oauth_provider || '').trim() === 'antigravity' && p.use_agy_cli === true);
+}
+function isAgyCliConfigured() {
+  try { return loadAiProviders().some(isAgyCliProvider); } catch (e) { return false; }
+}
 function providerHasCredential(p) {
   if (!p) return false;
+  if (isAgyCliProvider(p)) {
+    try { return !!require('./lib/agy-cli-bridge').hasAuth(); } catch (e) { return false; }
+  }
   const op = String(p.oauth_provider || '').trim();
   if (op) return oauthCredentialUsable(op);
   return !!(p.api_key && String(p.api_key).trim());
@@ -1743,7 +1752,7 @@ function appendRequestMessages(sessionId, reqMsgs, opts) {
           const _rg = contextReplacements.locateEnabledRanges ? contextReplacements.locateEnabledRanges(sessionId, existing) : [];
           _blocked = _rg.some(function (r) { return !r.hidden && r.e > _ai; });
         } catch (e) { _blocked = true; }
-        if (!_blocked) _pendingArchive = { anchorId: _anchorId, content: existing[_ai].content, tail: existing.slice(_ai + 1) };
+        if (!_blocked) _pendingArchive = { anchorId: _anchorId, content: existing[_ai].content, tail: existing.slice(_ai + 1), mode: _editChanged ? "user" : "ai" };
         else console.warn("[regen] 锚点之后有压缩块，本次不存版本: session=" + (sessionId || "default") + " anchor=" + _anchorId.slice(0, 8));
       }
       if (_editChanged) { existing[_ai] = Object.assign({}, existing[_ai], { content: opts.regenEdit }); _regenEdited = true; }
@@ -1860,9 +1869,9 @@ function appendRequestMessages(sessionId, reqMsgs, opts) {
       try {
         const _tv = require("./lib/timeline-versions");
         const _store = _tv.load(__dirname, sessionId);
-        const _r = _tv.archive(_store, _pendingArchive.anchorId, { content: _pendingArchive.content, tail: _pendingArchive.tail });
+        const _r = _tv.archive(_store, _pendingArchive.anchorId, { content: _pendingArchive.content, tail: _pendingArchive.tail }, _pendingArchive.mode);
         _tv.save(__dirname, sessionId, _store);
-        console.log("[regen] 版本已存档: session=" + (sessionId || "default") + " anchor=" + _pendingArchive.anchorId.slice(0, 8) + " 共" + _r.count + "个版本");
+        console.log("[regen] 版本已存档: session=" + (sessionId || "default") + " anchor=" + _pendingArchive.anchorId.slice(0, 8) + " level=" + _r.level + " 共" + _r.count + "个版本");
       } catch (e) { console.warn("[regen] 版本存档失败（不影响重新生成）:", e && e.message); }
     }
     unarchiveSession(sessionId);   // 新消息落库 → 自动取消归档
@@ -2182,7 +2191,7 @@ function readRestartCommand() {
 // 安全：放行 /admin，其他仅本地/局域网
 // ========================
 app.addHook("onRequest", (req, reply, done) => {
-  if (req.url.startsWith("/admin")) return done();
+  if (req.url.startsWith("/admin") || req.url.startsWith("/w/") || req.url.startsWith("/ws/")) return done();
   // 内部接口：若配置了 INTERNAL_API_KEY 则必须携带
   const isInternalPath = req.url.startsWith("/internal/");
   if (isInternalPath) {
@@ -2277,14 +2286,16 @@ function buildCurrentInjectBlocksFor(sessionId) {
   try {
     const sid = String(sessionId || "default").trim() || "default";
     let sig = "";
-    // papers.json 一并计入（1031）：笔记本目录行来源，笔记一改就要用新数据算目录行集合
-    const _srcFiles = ["pinned.json", "memory_v2.json", "cross_inject_config.json", "diary.json", "memory_summary_cache.json", "context_compaction_marks.json", "papers.json"];
+    // papers.json 一并计入（1031）：笔记本目录行来源，笔记一改就要用新数据算目录行集合（11-28 取消全局 pinned.json）
+    const _srcFiles = ["memory_v2.json", "cross_inject_config.json", "diary.json", "memory_summary_cache.json", "context_compaction_marks.json", "papers.json"];
     for (const fn of _srcFiles) {
       try { sig += fs.statSync(path.join(__dirname, "data", fn)).mtimeMs + "|"; } catch (e) { sig += "0|"; }
     }
     try {
       const _ps = sessionCfg.readPinnedScope(sid);
-      sig += (_ps.scope || "") + ":" + String(_ps.enabled) + ":" + (_ps.scope ? require("./lib/preset-pinned").mtimeMs(__dirname, _ps.scope) : 0) + "|";
+      const _pp = require("./lib/preset-pinned");
+      const _liveEn = _ps.scope ? _pp.resolveEnabled(__dirname, _ps.scope, _ps.enabled) : false;
+      sig += (_ps.scope || "") + ":" + String(_liveEn) + ":" + (_ps.scope ? _pp.mtimeMs(__dirname, _ps.scope) : 0) + "|";
     } catch (e) { sig += "0|"; }
     try {
       const _nb = require("./lib/notebooks").resolveForSession(__dirname, sid);
@@ -2356,7 +2367,7 @@ async function snapshotStaleOf(sessionId) {
         const _inj = sessionCfg.readInjectBlocks(sessionId);
         const _want = new Set(Array.isArray(_inj) ? _inj : sessionCfg.DEFAULT_INJECT_BLOCKS);
         const _curMap = buildCurrentInjectBlocksFor(sessionId) || {};
-        const CHANGEABLE = ["system_instructions", "core_identity", "long_term_understanding"];
+        const CHANGEABLE = ["system_instructions"];
         for (const k of CHANGEABLE) {
           if (!_want.has(k)) continue;
           if (_fp(_frozenMap[k]) !== _fp(_curMap[k])) reasons.push("block:" + k);
@@ -2367,40 +2378,29 @@ async function snapshotStaleOf(sessionId) {
           if (!Object.prototype.hasOwnProperty.call(_mem, k) || !_want.has(k)) continue;
           if (_fp(_frozenMap[k]) !== _fp(_curMap[k])) reasons.push("block:" + k);
         }
-        // 笔记本目录（1031）：不看冻结成员（10-22 起不再登记），按「目录行集合」比——
-        // 根目录文件行、文件夹行、标题/摘要改动 → 亮；只改笔记正文（行不变）→ 不亮；
-        // 文件夹里加减笔记只有「共N篇」计数变、文件夹之间挪动（目录行不变）→ 不亮（AI 本来看不到子文件）。
-        // 2026-11-01 审查修复：去掉「快照里必须有非空目录块」的前置——快照时本子为空（装配层不产出该块）
-        // 也按空目录比，之后写第一篇笔记同样会亮；否则那种会话永远不提示重建。
-        if (_want.has("notebook_index")) {
+        /* [位置:server.js·snapshotStaleOf notebook] [合并笔记本目录与置顶笔记红点比对，下线记忆池关键词] [2026-11-28] [注释时间 2026-11-28] */
+        if (_want.has("notebook")) {
           if (_fp(_indexRowsSig(_frozenMap.notebook_index || "")) !== _fp(_indexRowsSig(_curMap.notebook_index || ""))) {
             reasons.push("block:notebook_index");
           }
-        }
-        // 置顶笔记（1102）：同笔记本目录——不冻结，直接比块内容指纹；快照里没有本块（老快照/还没置顶过）也按空比，
-        // 之后第一篇置顶同样会亮（同 11-01 notebook_index 审查修复的思路）
-        if (_want.has("pinned_notes")) {
           if (_fp(_frozenMap.pinned_notes || "") !== _fp(_curMap.pinned_notes || "")) {
             reasons.push("block:pinned_notes");
           }
         }
-        // 记忆池关键词（1102 产品确定）：同置顶笔记——不冻结、重建时按当前记忆池重出，比块内容指纹。
-        // 默认关（不在 DEFAULT_INJECT_BLOCKS），没勾的会话完全不参与红点；勾了的会话记忆池关键词汇总变化才亮。
-        if (_want.has("memory_keywords")) {
-          if (_fp(_frozenMap.memory_keywords || "") !== _fp(_curMap.memory_keywords || "")) {
-            reasons.push("block:memory_keywords");
-          }
-        }
         // 结构：只看会产出注入块的键（state_machine 走替换通道、recent_dialog 是建会话时的一次性动作）
-        const STRUCT_KEYS = ["core_identity", "long_term_understanding", "conversation_continuity", "starred_dialog", "notebook_index", "pinned_notes", "memory_keywords", "state_inherit"];
-        const _sel = (snap.inject_meta && Array.isArray(snap.inject_meta.selected)) ? new Set(snap.inject_meta.selected) : null;
+        const STRUCT_KEYS = ["conversation_continuity", "starred_dialog", "notebook", "state_inherit"];
+        const _sel = (snap.inject_meta && Array.isArray(snap.inject_meta.selected)) ? new Set(sessionCfg.normalizeInjectBlocks(snap.inject_meta.selected) || snap.inject_meta.selected) : null;
         let _structChanged = false;
         for (const k of STRUCT_KEYS) {
           const nowOn = _want.has(k);
           if (_sel) { if (nowOn !== _sel.has(k)) { _structChanged = true; break; } continue; }
           if (k === "state_inherit") continue;   // 存量快照无从推断，不报
-          const inSnap = typeof _frozenMap[k] === "string" && !!_frozenMap[k];
-          const hasNow = typeof _curMap[k] === "string" && !!_curMap[k];
+          const inSnap = k === "notebook"
+            ? ((typeof _frozenMap.notebook_index === "string" && !!_frozenMap.notebook_index) || (typeof _frozenMap.pinned_notes === "string" && !!_frozenMap.pinned_notes))
+            : (typeof _frozenMap[k] === "string" && !!_frozenMap[k]);
+          const hasNow = k === "notebook"
+            ? ((typeof _curMap.notebook_index === "string" && !!_curMap.notebook_index) || (typeof _curMap.pinned_notes === "string" && !!_curMap.pinned_notes))
+            : (typeof _curMap[k] === "string" && !!_curMap[k]);
           if ((nowOn && !inSnap && hasNow) || (!nowOn && inSnap)) { _structChanged = true; break; }
         }
         if (_structChanged) reasons.push("structure");
@@ -3424,10 +3424,10 @@ app.post("/internal/timeline-event", async (req, reply) => {
     const parsed = body.time ? new Date(body.time) : new Date();
     const timeIso = isNaN(parsed.getTime()) ? new Date().toISOString() : parsed.toISOString();
     const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ""));
-    const { getUserDisplayName } = require("./lib/display-names");
-    const userLabel = getUserDisplayName();
     let content = "";
     let eventRef = "";   // 可回溯标记：删日记时据此精确撤回本条通知
+    const { getUserDisplayName } = require("./lib/display-names");
+    const userLabel = getUserDisplayName();
     if (type === "han_diary") {
       content = "[小世界] " + userLabel + "写了日记（" + fmtEventDateTime(timeIso) + "）";
       if (body.entry_id != null && String(body.entry_id) !== "") eventRef = "han_diary:" + String(body.entry_id);
@@ -4077,48 +4077,69 @@ app.get("/internal/context-search", async (req, reply) => {
 });
 
 
-// 记忆池检索：MCP 工具 memory_search 用（x-internal-key 鉴权）
-// 0919 用户拍板「换新」：数据源切 V2 集合（旧池退役为迁移源，不再写入）。
-// memory_search 纯关键词检索，不调用向量模型，不读取 triggers/vibe；默认跨 fact/rule/event。
-// category 兼容旧分类名 → V2 kind。向量模型只供 event 相关注入与管理台相似分组使用。
-// 恒只读：不计数、不自动置顶（旧池检索写状态的污染在 V2 结构性根除）。
-const MEMORY_CATEGORY_TO_KIND = { "关于她": "fact", "认账": "rule", "拓本": "fact", "压缩摘要": "fact", "对话碎片": "fact", "关于我们": "fact", "锚点": "fact", "信号": "fact", "对话摘要": "fact" };
+/* [位置:server.js·/internal/memory-pool/retrieve & tags] [记忆工具纯正文多词检索（参考笔记本 queryPapers）+ 修改标签接口] [2026-11-28：记忆工具收口为 search（按空格拆多词全词命中正文 text，支持 limit/offset 分页及按序号 id 单查）和 tags（按序号 id 覆盖更新 triggers 关键词）] [注释时间 2026-11-28] */
 app.get("/internal/memory-pool/retrieve", async (req, reply) => {
   try {
     const { createStore } = require("./memory/memory-v2");
-    const v2vectors = require("./memory/memory-v2-vectors");
-    const q = String(req.query.q || "").trim();
-    const topK = Number(req.query.limit) || 5;
-    const category = String(req.query.category || "").trim();
-    const breath = req.query.breath === "1" || req.query.breath === "true";
-    const kind = MEMORY_CATEGORY_TO_KIND[category] || category || null;
-    // 特殊分类：「最近」=按正文更新时间倒序（浏览式，忽略关键词）；「已置顶」=只在 anchor 置顶里
-    // 每请求新建 store（与 /admin/memory-v2/* 同款）：admission 等旁路实例各自持内存副本，避免读到陈旧缓存
-    /* [位置:server.js·/internal/memory-pool/retrieve id] [按记忆 id 直接取一条] [11-03：关键词地图每行带记忆 id，AI 要能凭 id 直接看；不限 status（沉底/被替代的也能看，带 status 字段）] [注释时间 2026-11-03] */
+    const store = createStore({ config: {} });
     const byId = String(req.query.id || "").trim();
     if (byId) {
-      const e = createStore({ config: {} }).list({}).find(x => String(x.id) === byId);
+      const e = store.get(byId);
       return reply.send(e
-        ? { ok: true, total: 1, items: [{ id: e.id, content: e.text, kind: e.kind, status: e.status, created_at: e.created_at }] }
+        ? { ok: true, total: 1, items: [{ id: e.seq != null ? e.seq : e.id, content: e.text, tags: Array.isArray(e.triggers) ? e.triggers : [], worth: e.worth, status: e.status, created_at: e.created_at }] }
         : { ok: true, total: 0, items: [] });
     }
-    const rows = createStore({ config: {} }).list({ status: "active" });
-    let items;
-    if (category === "最近") {
-      items = v2vectors.recent(rows, { topK });
-    } else if (category === "已置顶") {
-      items = q
-        ? await v2vectors.retrieveHybrid(rows, q, { topK, pinnedOnly: true })
-        : v2vectors.recent(rows, { topK, pinnedOnly: true });
-    } else if (breath && !q) {
-      // breath 模式：无 q 时只浮现记忆（未沉底，优先置顶/最近更新）
-      items = v2vectors.breath(rows, { limit: topK, kind: kind || undefined });
-    } else {
-      items = await v2vectors.retrieveHybrid(rows, q, { topK, kind: kind || undefined });
+    const q = String(req.query.q || "").trim();
+    let limit = parseInt(req.query.limit, 10);
+    if (!Number.isInteger(limit) || limit < 1) limit = 10;
+    if (limit > 50) limit = 50;
+    let offset = parseInt(req.query.offset, 10);
+    if (!Number.isInteger(offset) || offset < 0) offset = 0;
+
+    let rows = store.list({ status: "active" });
+    const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+    if (terms.length) {
+      rows = rows.filter(e => {
+        const hay = String(e.text || "").toLowerCase();
+        return terms.every(t => hay.includes(t));
+      });
     }
-    reply.send({ ok: true, total: items.length, items });
+    const page = rows.slice(offset, offset + limit).map(e => ({
+      id: e.seq != null ? e.seq : e.id,
+      content: e.text,
+      tags: Array.isArray(e.triggers) ? e.triggers : [],
+      worth: e.worth,
+    }));
+    reply.send({ ok: true, total: rows.length, items: page });
   } catch (err) {
     console.error("[GET /internal/memory-pool/retrieve] error:", err.message);
+    reply.code(500).send({ error: err.message });
+  }
+});
+
+app.post("/internal/memory-pool/tags", async (req, reply) => {
+  try {
+    const { createStore } = require("./memory/memory-v2");
+    const b = req.body || {};
+    const id = String(b.id == null ? "" : b.id).trim();
+    if (!id) return reply.code(400).send({ error: "id 必填：记忆序号 id" });
+    const raw = b.tags !== undefined ? b.tags : b.keywords;
+    let tags = [];
+    if (Array.isArray(raw)) {
+      tags = raw.map(x => String(x || "").trim()).filter(Boolean);
+    } else if (typeof raw === "string") {
+      tags = raw.split(/[,，、;\s]+/).map(x => x.trim()).filter(Boolean);
+    } else {
+      return reply.code(400).send({ error: "tags 必填（关键词数组或逗号分隔字符串）" });
+    }
+    const store = createStore({ config: {} });
+    const e = store.get(id);
+    if (!e) return reply.code(404).send({ error: "找不到这条记忆：id=" + id });
+    const r = store.updateFields(e.id, { triggers: tags });
+    if (!r.ok) return reply.code(400).send({ error: r.error });
+    reply.send({ ok: true, id: e.seq != null ? e.seq : e.id, tags: r.entry.triggers || [] });
+  } catch (err) {
+    console.error("[POST /internal/memory-pool/tags] error:", err.message);
     reply.code(500).send({ error: err.message });
   }
 });
@@ -4609,19 +4630,21 @@ function buildToolsHistory(oldDisabled, oldDesc, oldSchema, newDisabled, newDesc
 }
 
 
+/* [位置:server.js·MANAGED_SERVICES] [后台页服务清单：补齐用途 desc、新增记忆外包工 MCP 与手机状态上报、修正网易云 systemd 名] [2026-11-28] [注释时间 2026-11-28] */
 const MANAGED_SERVICES = [
-  { name: "mcp-tools", type: "systemd", label: "工具集 MCP（8771）" },
-  { name: "zzf-mcp", type: "systemd", label: "远程玩具 MCP（8890）" },
-  { name: "gateway", type: "pm2", label: "网关 gateway" },
-  { name: "state-worker", type: "pm2", label: "状态机 state-worker" },   // 1025：后台页补 state-worker 重启入口（需求池第5条后半）
-
-  { name: "netease-music-mcp", type: "port", port: 3303, label: "网易云 MCP（3303）", cmd: "cd /opt/netease-music-mcp && PORT=3303 nohup node src/http-server.js > http-server.log 2>&1 &", pattern: "netease-music-mcp" },
-  { name: "spicy-monopoly", type: "port", port: 8773, label: "涩涩大富翁 MCP（8773）", cmd: `cd ${PROJECT_ROOT}/spicy-monopoly && SPICY_MONOPOLY_MCP_TRANSPORT=streamable-http SPICY_MONOPOLY_MCP_HOST=${process.env.LISTEN_HOST || "127.0.0.1"} SPICY_MONOPOLY_MCP_PORT=8773 SPICY_MONOPOLY_MCP_PATH=/mcp SPICY_MONOPOLY_MCP_BEARER_TOKEN=${process.env.SPICY_MONOPOLY_MCP_BEARER_TOKEN || ""} nohup node mcp-server.js > mcp_spicy.log 2>&1 &`, pattern: "spicy-monopoly" },
-  { name: "yun-mcp-v2", type: "systemd", label: "云文件 MCP yun（9010）" },
-  { name: "unified-backend", type: "systemd", label: "统一后端（8777）" },
-  { name: "nginx", type: "systemd", label: "nginx 网关（80/443）" },
-  { name: "email-mcp", type: "pm2", label: "邮箱 MCP email-mcp" },
-  { name: "embed-server", type: "pm2", label: "向量服务 embed-server" }
+  { name: "gateway", type: "pm2", label: "聊天主网关", desc: "小手机聊天、唤醒、记忆池与笔记本总入口" },
+  { name: "state-worker", type: "pm2", label: "状态机后台", desc: "独立跑会话状态机压缩，不卡主聊天" },
+  { name: "mcp-tools", type: "systemd", label: "小机工具集 MCP（8771）", desc: "聊天 AI 调用的笔记、记忆、日历、相册等工具" },
+  { name: "memory-worker-mcp", type: "pm2", label: "记忆外包工 MCP（8782）", desc: "给外包免费 AI 跑每日蒸馏和门卫评分" },
+  { name: "unified-backend", type: "systemd", label: "小世界后端（8777）", desc: "待办、用户日记、月历经期、五子棋等小应用" },
+  { name: "phone-api", type: "systemd", label: "手机状态上报（8080）", desc: "接收手机电量、天气与 App 使用记录" },
+  { name: "netease-music", type: "systemd", label: "网易云音乐 MCP（3303）", desc: "查歌、拉歌词、推歌到小手机播放" },
+  { name: "yun-mcp-v2", type: "systemd", label: "云文件助手 MCP（9010）", desc: "读写服务器代码、截图与派子智能体" },
+  { name: "email-mcp", type: "pm2", label: "邮箱 MCP", desc: "收发邮件服务" },
+  { name: "zzf-mcp", type: "systemd", label: "远程玩具 MCP（8890）", desc: "远程玩具控制服务" },
+  { name: "nginx", type: "systemd", label: "nginx 入口（80/443）", desc: "全站 HTTPS 域名反代与静态页面分发" },
+  { name: "embed-server", type: "pm2", label: "本地向量服务", desc: "旧本地向量模型服务（已改用云端，备启）" },
+  { name: "spicy-monopoly", type: "port", port: 8773, label: "涩涩大富翁 MCP（8773）", desc: "大富翁小游戏 MCP（备启）", cmd: `cd ${PROJECT_ROOT}/spicy-monopoly && SPICY_MONOPOLY_MCP_TRANSPORT=streamable-http SPICY_MONOPOLY_MCP_HOST=0.0.0.0 SPICY_MONOPOLY_MCP_PORT=8773 SPICY_MONOPOLY_MCP_PATH=/mcp SPICY_MONOPOLY_MCP_BEARER_TOKEN=${process.env.SPICY_MONOPOLY_MCP_BEARER_TOKEN || ""} nohup node mcp-server.js > mcp_spicy.log 2>&1 &`, pattern: "spicy-monopoly" }
 ];
 
 function readJsonFileSafe(file, fallback) {
@@ -5125,7 +5148,71 @@ app.put("/admin/mcp/servers", { preHandler: mcpManageAuth }, async (req, reply) 
       return o;
     }).filter(function (s) { return s.id && s.name; });
     writeJsonFileAtomic(MCP_SERVERS_CONFIG, { servers: clean });
+    // [位置:server.js·PUT /admin/mcp/servers·全局关停级联] [全局关掉/删除 MCP 服务器时，同步关掉已有会话与预设里对它的开启规则] [2026-11-26：此前仅写 mcp-servers.json，老会话/预设的 mcp_rules 里若曾被打底成 def=on，sessionClientsByRules 会忽略全局 enabled=false 继续补连并注入工具，导致全局 UI 显示关了但模型仍能调；仅对「从开变关 / 被删」的服务器级联，不影响全局本来就关着、事后在单会话显式点开的服务器]
+    try {
+      const nextMap = new Map(clean.map(function (s) { return [s.id, s]; }));
+      const newlyOff = _oldServers
+        .filter(function (s) { return s && s.id && s.enabled !== false && (!nextMap.has(s.id) || nextMap.get(s.id).enabled === false); })
+        .map(function (s) { return String(s.id); });
+      if (newlyOff.length) {
+        const offSet = new Set(newlyOff);
+        // 1) 同步关掉已有会话的 session_cfg（mcp_rules 与旧 mcp_on）
+        if (fs.existsSync(SESSION_CFG_DIR)) {
+          for (const f of fs.readdirSync(SESSION_CFG_DIR)) {
+            if (!f.endsWith(".json")) continue;
+            const fp = path.join(SESSION_CFG_DIR, f);
+            try {
+              const o = JSON.parse(fs.readFileSync(fp, "utf-8"));
+              if (!o || typeof o !== "object") continue;
+              let changed = false;
+              if (o.mcp_rules && o.mcp_rules.servers && typeof o.mcp_rules.servers === "object") {
+                for (const id of newlyOff) {
+                  const sr = o.mcp_rules.servers[id];
+                  if (sr && (sr.def === "on" || (Array.isArray(sr.except) && sr.except.length > 0))) {
+                    o.mcp_rules.servers[id] = { def: "off", except: [] };
+                    changed = true;
+                  }
+                }
+              }
+              if (Array.isArray(o.mcp_on)) {
+                const kept = o.mcp_on.filter(function (k) { const i = String(k).indexOf("::"); return i < 0 || !offSet.has(String(k).slice(0, i)); });
+                if (kept.length !== o.mcp_on.length) { o.mcp_on = kept; changed = true; }
+              }
+              if (changed) writeJsonFileAtomic(fp, o);
+            } catch (e) { /* 单文件异常不阻断保存 */ }
+          }
+        }
+        // 2) 同步关掉会话预设（config/chat-settings.json -> cfg.sess_presets）
+        if (fs.existsSync(CHAT_SETTINGS_FILE)) {
+          try {
+            const cs = JSON.parse(fs.readFileSync(CHAT_SETTINGS_FILE, "utf-8"));
+            const presets = cs && cs.cfg && Array.isArray(cs.cfg.sess_presets) ? cs.cfg.sess_presets : null;
+            let csChanged = false;
+            if (presets) {
+              presets.forEach(function (pr) {
+                if (!pr || typeof pr !== "object") return;
+                if (pr.mcp_rules && pr.mcp_rules.servers && typeof pr.mcp_rules.servers === "object") {
+                  newlyOff.forEach(function (id) {
+                    const sr = pr.mcp_rules.servers[id];
+                    if (sr && (sr.def === "on" || (Array.isArray(sr.except) && sr.except.length > 0))) {
+                      pr.mcp_rules.servers[id] = { def: "off", except: [] };
+                      csChanged = true;
+                    }
+                  });
+                }
+                if (Array.isArray(pr.mcps)) {
+                  const kept = pr.mcps.filter(function (k) { const i = String(k).indexOf("::"); return i < 0 || !offSet.has(String(k).slice(0, i)); });
+                  if (kept.length !== pr.mcps.length) { pr.mcps = kept; csChanged = true; }
+                }
+              });
+            }
+            if (csChanged) writeJsonFileAtomic(CHAT_SETTINGS_FILE, cs);
+          } catch (e) { /* 预设文件异常不阻断保存 */ }
+        }
+      }
+    } catch (e) { console.warn("[PUT /admin/mcp/servers] cascade disable failed:", e && e.message); }
     _mcpClientsCache = null; // 强制下次重载
+    try { require("./mcp/mcp-service").clearExtraClients(); } catch (e) {}
     _mcpProbeCache.clear(); // 11-21：配置变更清探测缓存
     require("./mcp/mcp-tool-loop").invalidateToolsCache(); // 1026：工具缓存同步失效（原工具指纹缓存已随冻结取消删除）
     reply.send({ ok: true, restart: "hot-reload", count: clean.length });
@@ -5139,7 +5226,12 @@ app.put("/admin/mcp/servers", { preHandler: mcpManageAuth }, async (req, reply) 
 // 令牌只存服务端 data/oauth/<provider>.json，前端永远拿不到。
 app.get("/admin/oauth/:provider/start", { preHandler: basicAuth }, async (req, reply) => {
   try {
-    const r = require("./lib/oauth-login").start(String(req.params.provider), {
+    const _p = String(req.params.provider);
+    if (_p === "antigravity" && isAgyCliConfigured()) {
+      const r = await require("./lib/agy-cli-bridge").startLogin();
+      return reply.send({ ok: true, auth_url: r.authUrl, redirect_uri: r.redirectUri, label: r.label });
+    }
+    const r = require("./lib/oauth-login").start(_p, {
       account: String((req.query && req.query.account) || "default"),
     });
     reply.send({ ok: true, auth_url: r.authUrl, redirect_uri: r.redirectUri, label: r.label });
@@ -5150,9 +5242,14 @@ app.get("/admin/oauth/:provider/start", { preHandler: basicAuth }, async (req, r
 
 app.post("/admin/oauth/:provider/exchange", { preHandler: basicAuth }, async (req, reply) => {
   try {
+    const _p = String(req.params.provider);
     const url = String((req.body && (req.body.url || req.body.code)) || "").trim();
-    if (!url) return reply.code(400).send({ error: "缺少回调链接" });
-    const r = await require("./lib/oauth-login").exchange(String(req.params.provider), url, {
+    if (!url) return reply.code(400).send({ error: "缺少回调链接或授权码" });
+    if (_p === "antigravity" && isAgyCliConfigured()) {
+      const r = await require("./lib/agy-cli-bridge").finishLogin(url);
+      return reply.send({ ok: true, status: r });
+    }
+    const r = await require("./lib/oauth-login").exchange(_p, url, {
       account: String((req.body && req.body.account) || "default"),
     });
     reply.send({ ok: true, status: r });
@@ -5164,6 +5261,10 @@ app.post("/admin/oauth/:provider/exchange", { preHandler: basicAuth }, async (re
 app.get("/admin/oauth/:provider/status", { preHandler: basicAuth }, async (req, reply) => {
   try {
     const _p = String(req.params.provider);
+    if (_p === "antigravity" && isAgyCliConfigured()) {
+      const st = require("./lib/agy-cli-bridge").authStatus();
+      return reply.send({ ok: true, status: st, accounts: [st] });
+    }
     const _pool = require("./lib/oauth-pool");
     const _acct = String((req.query && req.query.account) || "default");
     reply.send({ ok: true, status: _pool.statusOf(_p, _acct), accounts: _pool.list(_p) });
@@ -5174,7 +5275,12 @@ app.get("/admin/oauth/:provider/status", { preHandler: basicAuth }, async (req, 
 
 app.post("/admin/oauth/:provider/logout", { preHandler: basicAuth }, async (req, reply) => {
   try {
-    const ok = require("./lib/oauth-login").logout(String(req.params.provider), {
+    const _p = String(req.params.provider);
+    if (_p === "antigravity" && isAgyCliConfigured()) {
+      const ok = require("./lib/agy-cli-bridge").logout();
+      return reply.send({ ok: ok });
+    }
+    const ok = require("./lib/oauth-login").logout(_p, {
       account: String((req.body && req.body.account) || "default"),
     });
     reply.send({ ok: ok });
@@ -5234,7 +5340,12 @@ app.get("/admin/ai-providers", { preHandler: mcpManageAuth }, async (req, reply)
       // token 本体永远不出这个进程。
       {
         const _op = String(p.oauth_provider || "").trim();
-        if (_op) {
+        if (isAgyCliProvider(p)) {
+          try {
+            const _st = require("./lib/agy-cli-bridge").authStatus();
+            prov.oauth_status = Object.assign({}, _st, { accounts: _st.connected ? 1 : 0 });
+          } catch (e) { prov.oauth_status = { connected: false }; }
+        } else if (_op) {
           try {
             // 账号池：默认账号的状态 + 一共挂了几个号；全都没了才算需要重登
             const _list = require("./lib/oauth-pool").list(_op);
@@ -5339,7 +5450,9 @@ app.put("/admin/ai-providers", { preHandler: mcpManageAuth }, async (req, reply)
       });
       // 2026-10-22：订阅登录类的鉴权字段同理——前端漏带就从旧配置带回，别让回存把 Claude 订阅抹成「没有凭证」
       // （事故：phone 配置页 pvFrom 没带 oauth_provider，改存一次就丢，providerHasCredential 变 false，会话静默回退默认模型）
-      ["oauth_provider", "via_anthropic_proxy", "auth_type"].forEach(function (k) {
+      if (p.use_agy_cli === true || p.use_agy_cli === "true") o.use_agy_cli = true;
+      else if (p.use_agy_cli === false || p.use_agy_cli === "false") o.use_agy_cli = false;
+      ["oauth_provider", "via_anthropic_proxy", "auth_type", "use_agy_cli"].forEach(function (k) {
         if (o[k] === undefined && _oldP && _oldP[k] !== undefined) o[k] = _oldP[k];
       });
       return o;
@@ -5974,20 +6087,44 @@ app.get("/admin/services", { preHandler: basicAuth }, async (req, reply) => {
       if (svc.type === "pm2") {
         const app = pm2List.find(p => p && p.name === svc.name);
         const status = app ? ((app.pm2_env && app.pm2_env.status) || "unknown") : "stopped";
-        return { name: svc.name, label: svc.label, type: svc.type, status: status };
+        return { name: svc.name, label: svc.label, desc: svc.desc || "", type: svc.type, status: status };
       }
       if (svc.type === "port") {
         const n = Number(statuses[i] || 0);
         const status = n > 0 ? "running" : "stopped";
-        return { name: svc.name, label: svc.label, type: svc.type, status: status };
+        return { name: svc.name, label: svc.label, desc: svc.desc || "", type: svc.type, status: status };
       }
-      return { name: svc.name, label: svc.label, type: svc.type, status: statuses[i] || "unknown" };
+      return { name: svc.name, label: svc.label, desc: svc.desc || "", type: svc.type, status: statuses[i] || "unknown" };
     });
     reply.send({ services: list });
   } catch (err) {
     console.error("[GET /admin/services] error:", err.message);
     reply.code(500).send({ error: err.message });
   }
+});
+
+/* [位置:server.js·POST /admin/terminal/exec] [后台页终端控制台命令执行接口] [2026-11-28：后台页服务列表下方新增终端控制台，走登录态鉴权执行 shell 命令（30 秒超时、512KB 输出上限）] [注释时间 2026-11-28] */
+app.post("/admin/terminal/exec", { preHandler: basicAuth }, async (req, reply) => {
+  const b = req.body || {};
+  const cmd = String(b.command || "").trim();
+  if (!cmd) return reply.code(400).send({ error: "command 必填" });
+  const cwd = String(b.cwd || "").trim() || __dirname;
+  const timeout = Math.min(60000, Math.max(1000, Number(b.timeout_ms) || 30000));
+  const t0 = Date.now();
+  const { exec } = require("child_process");
+  return new Promise((resolve) => {
+    exec(cmd, { cwd, timeout, maxBuffer: 512 * 1024, shell: "/bin/bash", env: process.env }, (err, stdout, stderr) => {
+      const code = err ? (typeof err.code === "number" ? err.code : 1) : 0;
+      reply.send({
+        ok: code === 0,
+        exit_code: code,
+        stdout: String(stdout || ""),
+        stderr: String(stderr || (err && !stderr ? err.message : "")),
+        duration_ms: Date.now() - t0,
+      });
+      resolve();
+    });
+  });
 });
 
 app.post("/admin/services/:name/:action", { preHandler: basicAuth }, async (req, reply) => {
@@ -7158,25 +7295,24 @@ app.post("/internal/paper", async (req, reply) => {
     reply.code(500).send({ error: err.message });
   }
 });
-// 读留纸：不带参=最近 10 张列表（id/标题/时间/会话）；带 id=N=那一张全文
+// 读留纸：不带参=最近 10 张列表（id/标题/时间/会话）；带 id=N=那一张干净正文（支持 start_line/end_line 分段读与 numbered）
 app.get("/internal/paper/view", async (req, reply) => {
   try {
     const nbBase = _paperNbBase(req);
     if (!nbBase) return reply.code(400).send({ error: "当前会话未绑定笔记本" });
     const papers = require("./lib/papers");
-    const id = String((req.query || {}).id || "").trim();
+    const q = req.query || {};
+    const id = String(q.id || "").trim();
     if (id) {
-      const paperStore = require("./lib/paper-store");
-      const e = paperStore.getEntry(nbBase, id);
-      if (!e) return reply.code(404).send({ error: "纸不存在：id=" + id });
-      // 1003-20：补创建时间（与列表同口径）
-      const _tu = require("./utils/time_utils");
-      const _dp = _tu.getDatePartsInTimeZone(new Date(e.created_at), _tu.resolveTimeZone());
-      return reply.send({ id: e.id, title: e.title || "", summary: e.summary || "", reason: e.reason || "",
-        folder: e.folder || "",
-        created_at: e.created_at, updated_at: e.updated_at || e.created_at,
-        time: _dp.year + "-" + _dp.month + "-" + _dp.day + " " + _dp.hour + ":" + _dp.minute,
-        content: String(e.content || "").trim() });
+      /* [位置:server.js·/internal/paper/view] [单篇读取改走 papers.readPaper] [11-29：去掉冗余系统头与 edit(patch) 保持一致，新增 start_line/end_line 分段读、total_lines/chars/pinned] [注释时间 2026-11-29] */
+      const r = papers.withBaseDir(nbBase, () => papers.readPaper({
+        id,
+        start_line: q.start_line,
+        end_line: q.end_line,
+        numbered: q.numbered === "1" || q.numbered === "true",
+      }));
+      if (!r || !r.ok) return reply.code(r && r.notFound ? 404 : 400).send({ error: (r && r.error) || "读取失败" });
+      return reply.send(r);
     }
     // 1009-10：limit 控制列表张数（默认 10，上限 50），tools_server view_paper 透传
     let limit = parseInt(String((req.query || {}).limit || "10"), 10);
@@ -7212,8 +7348,23 @@ app.get("/internal/paper/query", async (req, reply) => {
     const nbBase = _paperNbBase(req);
     if (!nbBase) return reply.code(400).send({ error: "当前会话未绑定笔记本" });
     const q = req.query || {};
+    let folder = q.folder;
+    if (folder !== undefined && folder !== null && String(folder).trim() !== "") {
+      const resolved = paperFolderRef(folder, nbBase);
+      if (resolved === null) return reply.code(400).send({ error: "没有这个文件夹（fid 要用目录清单里当前的；或直接给完整路径）" });
+      folder = resolved;
+    }
     const papers = require("./lib/papers");
-    reply.send(papers.withBaseDir(nbBase, () => papers.queryPapers({ q: q.q, limit: q.limit, offset: q.offset, folder: q.folder })));
+    reply.send(papers.withBaseDir(nbBase, () => papers.queryPapers({
+      q: q.q,
+      limit: q.limit,
+      offset: q.offset,
+      folder,
+      regex: q.regex === "1" || q.regex === "true",
+      recursive: q.recursive === "1" || q.recursive === "true",
+      with_lines: q.with_lines === "1" || q.with_lines === "true",
+      includeSubfolders: q.include_subfolders === "1" || q.include_subfolders === "true",
+    })));
   } catch (err) {
     console.error("[internal/paper/query] 失败:", err);
     reply.code(500).send({ error: err.message });
@@ -7271,6 +7422,60 @@ app.post("/internal/paper/folder/edit", async (req, reply) => {
     reply.send(Object.assign({ success: true, folder: r.path }, r));
   } catch (err) {
     console.error("[internal/paper/folder/edit] 失败:", err);
+    reply.code(500).send({ error: err.message });
+  }
+});
+/* [位置:server.js·/internal/paper/move & folder/rename & folder/delete] [AI 笔记本移动与文件夹重命名/删除] [11-29：把 lib/papers.js 已有的移动笔记、重命名文件夹、删空文件夹能力接给 AI 工具] [注释时间 2026-11-29] */
+app.post("/internal/paper/move", async (req, reply) => {
+  try {
+    const nbBase = _paperNbBase(req);
+    if (!nbBase) return reply.code(400).send({ error: "当前会话未绑定笔记本" });
+    const b = req.body || {};
+    const rawFolder = b.folder == null ? "" : String(b.folder).trim();
+    let target = "";
+    if (rawFolder) {
+      const ref = paperFolderRef(rawFolder, nbBase);
+      if (ref === null) return reply.code(400).send({ error: "没有这个文件夹（fid 要用目录清单里当前的；或直接给完整路径）" });
+      target = ref;
+    }
+    const papers = require("./lib/papers");
+    const r = papers.withBaseDir(nbBase, () => papers.portalMove(b.id, target, { autoCreate: b.auto_create !== false }));
+    if (!r || !r.ok) return reply.code(400).send({ error: (r && r.error) || "移动失败" });
+    reply.send(Object.assign({ success: true }, r));
+  } catch (err) {
+    console.error("[internal/paper/move] 失败:", err);
+    reply.code(500).send({ error: err.message });
+  }
+});
+app.post("/internal/paper/folder/rename", async (req, reply) => {
+  try {
+    const nbBase = _paperNbBase(req);
+    if (!nbBase) return reply.code(400).send({ error: "当前会话未绑定笔记本" });
+    const b = req.body || {};
+    const ref = paperFolderRef(b.path || b.folder, nbBase);
+    if (!ref) return reply.code(400).send({ error: "没有这个文件夹（fid 要用目录清单里当前的；或直接给完整路径）" });
+    const papers = require("./lib/papers");
+    const r = papers.withBaseDir(nbBase, () => papers.portalFolderRename(ref, b.new_name));
+    if (!r || !r.ok) return reply.code(400).send({ error: (r && r.error) || "重命名失败" });
+    reply.send(Object.assign({ success: true }, r));
+  } catch (err) {
+    console.error("[internal/paper/folder/rename] 失败:", err);
+    reply.code(500).send({ error: err.message });
+  }
+});
+app.post("/internal/paper/folder/delete", async (req, reply) => {
+  try {
+    const nbBase = _paperNbBase(req);
+    if (!nbBase) return reply.code(400).send({ error: "当前会话未绑定笔记本" });
+    const b = req.body || {};
+    const ref = paperFolderRef(b.path || b.folder, nbBase);
+    if (!ref) return reply.code(400).send({ error: "没有这个文件夹（fid 要用目录清单里当前的；或直接给完整路径）" });
+    const papers = require("./lib/papers");
+    const r = papers.withBaseDir(nbBase, () => papers.portalFolderDelete(ref));
+    if (!r || !r.ok) return reply.code(400).send({ error: (r && r.error) || "删除文件夹失败" });
+    reply.send(Object.assign({ success: true }, r));
+  } catch (err) {
+    console.error("[internal/paper/folder/delete] 失败:", err);
     reply.code(500).send({ error: err.message });
   }
 });
@@ -7672,7 +7877,7 @@ app.post("/admin/logs/wake-prompt", { preHandler: basicAuth }, async (req, reply
 
 
 // 1005 补回：永久注入上下文（pinned memories）CRUD
-// [位置:server.js·/admin/logs/pinned*] [永久上下文按 preset_id 隔离读写] [11-25：不传 preset_id 走全局 data/pinned.json，传 preset_id 走 lib/preset-pinned 独立文件；补 counts / clone / scope 清理接口] [注释时间 2026-11-25]
+// [位置:server.js·/admin/logs/pinned*] [永久上下文按 preset_id 隔离读写] [11-28：取消全局默认 data/pinned.json，仅按 preset_id 读写独立文件] [注释时间 2026-11-28]
 function _pinnedPresetId(req) {
   const q = (req.query && req.query.preset_id) || (req.body && req.body.preset_id) || "";
   return String(q || "").trim();
@@ -7701,27 +7906,19 @@ app.delete("/admin/logs/pinned/scope/:preset_id", { preHandler: basicAuth }, asy
 app.get("/admin/logs/pinned", { preHandler: basicAuth }, async (req, reply) => {
   try {
     const pid = _pinnedPresetId(req);
-    if (pid) {
-      const presetPinned = require("./lib/preset-pinned");
-      return reply.send({ list: presetPinned.list(__dirname, pid), preset_id: pid });
-    }
-    const engine = require("./memory/memory-engine");
-    const list = engine.getPinnedMemories ? engine.getPinnedMemories() : [];
-    reply.send({ list });
+    if (!pid) return reply.send({ list: [] });
+    const presetPinned = require("./lib/preset-pinned");
+    return reply.send({ list: presetPinned.list(__dirname, pid), preset_id: pid });
   } catch (err) { reply.code(500).send({ error: err.message }); }
 });
 app.post("/admin/logs/pinned", { preHandler: basicAuth }, async (req, reply) => {
   try {
     const { title, content, order } = req.body || {};
     const pid = _pinnedPresetId(req);
-    if (pid) {
-      const presetPinned = require("./lib/preset-pinned");
-      const mem = await presetPinned.add(__dirname, pid, { title, content, order });
-      return reply.send({ success: true, memory: mem });
-    }
-    const engine = require("./memory/memory-engine");
-    const mem = await engine.addPinnedMemory({ title, content, order }, { allowDeleted: true });
-    reply.send({ success: true, memory: mem });
+    if (!pid) return reply.code(400).send({ error: "请先选择一个预设（全局默认永久上下文已取消）" });
+    const presetPinned = require("./lib/preset-pinned");
+    const mem = await presetPinned.add(__dirname, pid, { title, content, order });
+    return reply.send({ success: true, memory: mem });
   } catch (err) { reply.code(500).send({ error: err.message }); }
 });
 app.put("/admin/logs/pinned/:id", { preHandler: basicAuth }, async (req, reply) => {
@@ -7732,45 +7929,31 @@ app.put("/admin/logs/pinned/:id", { preHandler: basicAuth }, async (req, reply) 
     if (content !== undefined) updates.content = content;
     if (order !== undefined) updates.order = order;
     const pid = _pinnedPresetId(req);
-    if (pid) {
-      const presetPinned = require("./lib/preset-pinned");
-      const mem = await presetPinned.update(__dirname, pid, req.params.id, updates);
-      if (!mem) return reply.code(404).send({ error: "not found" });
-      return reply.send({ success: true, memory: mem });
-    }
-    const engine = require("./memory/memory-engine");
-    const mem = await engine.updatePinnedMemory(req.params.id, updates);
+    if (!pid) return reply.code(400).send({ error: "请先选择一个预设（全局默认永久上下文已取消）" });
+    const presetPinned = require("./lib/preset-pinned");
+    const mem = await presetPinned.update(__dirname, pid, req.params.id, updates);
     if (!mem) return reply.code(404).send({ error: "not found" });
-    reply.send({ success: true, memory: mem });
+    return reply.send({ success: true, memory: mem });
   } catch (err) { reply.code(500).send({ error: err.message }); }
 });
 app.post("/admin/logs/pinned/reorder", { preHandler: basicAuth }, async (req, reply) => {
   try {
     const ids = (req.body || {}).ids;
     const pid = _pinnedPresetId(req);
-    if (pid) {
-      const presetPinned = require("./lib/preset-pinned");
-      const list = await presetPinned.reorder(__dirname, pid, ids);
-      if (!list) return reply.code(400).send({ error: "无效的排序数据" });
-      return reply.send({ success: true, list });
-    }
-    const engine = require("./memory/memory-engine");
-    const list = await engine.reorderPinnedMemory(ids);
+    if (!pid) return reply.code(400).send({ error: "请先选择一个预设（全局默认永久上下文已取消）" });
+    const presetPinned = require("./lib/preset-pinned");
+    const list = await presetPinned.reorder(__dirname, pid, ids);
     if (!list) return reply.code(400).send({ error: "无效的排序数据" });
-    reply.send({ success: true, list });
+    return reply.send({ success: true, list });
   } catch (err) { reply.code(500).send({ error: err.message }); }
 });
 app.delete("/admin/logs/pinned/:id", { preHandler: basicAuth }, async (req, reply) => {
   try {
     const pid = _pinnedPresetId(req);
-    if (pid) {
-      const presetPinned = require("./lib/preset-pinned");
-      const ok = await presetPinned.remove(__dirname, pid, req.params.id);
-      return reply.send({ ok });
-    }
-    const engine = require("./memory/memory-engine");
-    const ok = await engine.deletePinnedMemory(req.params.id);
-    reply.send({ ok });
+    if (!pid) return reply.code(400).send({ error: "请先选择一个预设（全局默认永久上下文已取消）" });
+    const presetPinned = require("./lib/preset-pinned");
+    const ok = await presetPinned.remove(__dirname, pid, req.params.id);
+    return reply.send({ ok });
   } catch (err) { reply.code(500).send({ error: err.message }); }
 });
 
@@ -8169,25 +8352,101 @@ app.put("/admin/chat-settings", { preHandler: basicAuth }, async (req, reply) =>
 
 // [位置:server.js·/admin/world-pages] [小世界页面清单（只读）] [10-24：手机「我的 → 小世界」列出他用 world 工具摆的页面；实现见 lib/world-pages.js（注意：这是 AI 的 world 沙盒目录，和旧门户 workspace/index.html「小世界·月下」无关）] [注释时间 2026-10-24]
 app.get("/admin/world-pages", { preHandler: basicAuth }, async (req, reply) => {
-  try { reply.send({ ok: true, pages: require("./lib/world-pages").list() }); }
+  try {
+    const wp = require("./lib/world-pages");
+    const secret = getSessionSecret();
+    const pages = wp.list().map(p => ({ ...p, share: wp.buildShareUrl(secret, p.path) }));
+    reply.send({ ok: true, pages, sandboxShare: wp.buildSandboxShareUrl(secret) });
+  }
   catch (err) { reply.code(500).send({ error: err.message }); }
 });
 
-// [2026-11-25：小世界右上角 + 上传 HTML 页面，落盘为 little-world/apps/world/<name>/index.html]
+// [位置:server.js·/admin/world-pages/upload] [小世界新建/上传文件] [2026-11-25：小世界右上角 + 上传 HTML 页面；2026-11-27改：改为编辑页直接粘贴新建，支持 {name, ext, content} 与旧 base64 {name, data}，允许 .html/.md/.txt/.json，HTML 落 <name>/index.html，其余落 <name><ext>]
+const WORLD_ALLOWED_EXT = new Set([".html", ".md", ".txt", ".json"]);
 app.post("/admin/world-pages/upload", { preHandler: basicAuth }, async (req, reply) => {
   try {
-    const { name, data } = req.body || {};
-    if (!name || !data) return reply.code(400).send({ ok: false, msg: "缺名字或内容" });
-    const safe = String(name).replace(/[^\w\u4e00-\u9fa5.-]/g, "_").slice(0, 40);
+    const { name, data, content, ext } = req.body || {};
+    const rawText = (typeof content === "string")
+      ? content
+      : (data ? Buffer.from(String(data).replace(/^data:[^;]+;base64,/, ""), "base64").toString("utf8") : "");
+    if (!name || !rawText.trim()) return reply.code(400).send({ ok: false, msg: "缺名字或内容" });
+    let e = String(ext || ".html").trim().toLowerCase();
+    if (!e.startsWith(".")) e = "." + e;
+    if (!WORLD_ALLOWED_EXT.has(e)) return reply.code(400).send({ ok: false, msg: "不支持的文件类型" });
+    const baseName = String(name).trim().replace(/\.(?:html?|md|txt|json)$/i, "");
+    const safe = baseName.replace(/[^\w\u4e00-\u9fa5.-]/g, "_").replace(/^\.+/, "").slice(0, 40);
     if (!safe) return reply.code(400).send({ ok: false, msg: "名字无效" });
-    const dir = path.join(__dirname, "little-world", "apps", "world", safe);
-    await fs.promises.mkdir(dir, { recursive: true });
-    const html = Buffer.from(String(data).replace(/^data:[^;]+;base64,/, ""), "base64").toString("utf8");
-    if (!/<html|<!doctype/i.test(html.slice(0, 200))) return reply.code(400).send({ ok: false, msg: "看起来不像 HTML" });
-    await fs.promises.writeFile(path.join(dir, "index.html"), html, "utf8");
-    reply.send({ ok: true, path: safe + "/" });
+    const root = path.join(__dirname, "little-world", "apps", "world");
+    await fs.promises.mkdir(root, { recursive: true });
+    if (e === ".html") {
+      const dir = path.join(root, safe);
+      await fs.promises.mkdir(dir, { recursive: true });
+      await fs.promises.writeFile(path.join(dir, "index.html"), rawText, "utf8");
+      return reply.send({ ok: true, path: safe + "/" });
+    }
+    const fname = safe + e;
+    await fs.promises.writeFile(path.join(root, fname), rawText, "utf8");
+    reply.send({ ok: true, path: fname });
   } catch (err) { reply.code(500).send({ ok: false, msg: err.message }); }
 });
+
+// [位置:server.js·/admin/world-pages/delete] [小世界删除页面或文件] [2026-11-27：小世界列表长按气泡两段确认删除；仅允许删除 little-world/apps/world/ 下的目录型页面或单文件，防路径穿越与符号链接]
+app.post("/admin/world-pages/delete", { preHandler: basicAuth }, async (req, reply) => {
+  try {
+    const rawPath = String((req.body && req.body.path) || "").trim();
+    if (!rawPath) return reply.code(400).send({ ok: false, msg: "缺少目标路径" });
+    const norm = rawPath.replace(/^\/+/, "").replace(/\/+$/, "");
+    if (!norm || norm.includes("..") || norm.includes("\\") || norm.includes("\0") || norm.split("/").some(s => !s || s === "." || s.startsWith("."))) {
+      return reply.code(400).send({ ok: false, msg: "路径无效" });
+    }
+    const root = path.join(__dirname, "little-world", "apps", "world");
+    let realRoot;
+    try { realRoot = fs.realpathSync(root); } catch (_) { return reply.code(404).send({ ok: false, msg: "目录不存在" }); }
+    const target = path.resolve(realRoot, norm);
+    if (target === realRoot || !target.startsWith(realRoot + path.sep)) {
+      return reply.code(400).send({ ok: false, msg: "路径超出范围" });
+    }
+    let st;
+    try { st = fs.lstatSync(target); } catch (_) { return reply.code(404).send({ ok: false, msg: "文件不存在" }); }
+    if (st.isSymbolicLink()) return reply.code(400).send({ ok: false, msg: "不支持删除符号链接" });
+    const realTarget = fs.realpathSync(target);
+    if (realTarget === realRoot || !realTarget.startsWith(realRoot + path.sep)) {
+      return reply.code(400).send({ ok: false, msg: "路径超出范围" });
+    }
+    if (st.isDirectory()) {
+      await fs.promises.rm(realTarget, { recursive: true, force: false });
+    } else if (st.isFile()) {
+      if (path.basename(realTarget) === "index.html" && path.dirname(realTarget) === realRoot) {
+        return reply.code(400).send({ ok: false, msg: "不能删除入口文件" });
+      }
+      await fs.promises.unlink(realTarget);
+    } else {
+      return reply.code(400).send({ ok: false, msg: "不支持的文件类型" });
+    }
+    return reply.send({ ok: true, deleted: rawPath });
+  } catch (err) { reply.code(500).send({ ok: false, msg: err.message }); }
+});
+
+// [位置:server.js·/w/:key/* & /ws/:key/*] [小世界按页独立路径钥匙免登录访问] [11-26：经 nginx /heartbeat/ 反代直达网关，
+// 无需改 nginx.conf；每页用独立 HMAC 钥匙隔离，相对路径子资源（图片/PDF/CSS/JS）同前缀自动放行，跨页不可复用，并保留 CSP sandbox 隔离]
+function serveWorldShare(req, reply) {
+  const r = require("./lib/world-pages").resolveShareFile(getSessionSecret(), req.url);
+  if (r.status === 301) return reply.code(301).redirect(r.redirect);
+  if (r.status !== 200) {
+    return reply.code(r.status).type("text/plain; charset=utf-8").send(r.error || "Forbidden");
+  }
+  if (r.sandboxCsp) {
+    reply.header("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-popups allow-modals");
+  }
+  reply.header("X-Content-Type-Options", "nosniff");
+  reply.header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+  reply.header("Content-Length", String(r.size));
+  reply.type(r.mime);
+  return reply.send(fs.createReadStream(r.file));
+}
+app.get("/w/:key/*", serveWorldShare);
+app.get("/ws/:key", serveWorldShare);
+app.get("/ws/:key/*", serveWorldShare);
 
 // ================= [位置:server.js·会话杂项接口] [会话改名/人设/归档/置顶/锁定唤醒/分支/当前会话 + 子智能体详情/状态/终止] [2026-11-03 server.js 拆分批 2：路由整段（原 8630-8891 行）已拆到 routes/session-misc.js，归档名单读写拆到 lib/session-archive.js，逻辑未改；SESSION_NAMES_FILE 别处也用（约 5354 行），定义留在这里] [注释时间 2026-11-03]
 // 会话改名映射跨设备同步（存 data/session-names.json）
@@ -8296,8 +8555,9 @@ app.listen({ port: PORT, host: process.env.LISTEN_HOST || "127.0.0.1" }, (err, a
       setInterval(() => { scanTodoReminders(); }, 15000).unref();
       wakeUpLastHeartbeat = Date.now();
       try { if (memoryDistill) memoryDistill.start(); } catch (e) { console.error("[memory-distill] 启动失败:", e && e.message); }
-      try { if (memorySummary) memorySummary.start(); } catch (e) { console.error("[memory-summary] 启动失败:", e && e.message); }
-      try { if (memoryBackfill) memoryBackfill.start(); } catch (e) { console.error("[memory-backfill] 启动失败:", e && e.message); }
+      /* 2026-11-28：两块总结与老数据重跑下线，不再启动定时调度 */
+      // try { if (memorySummary) memorySummary.start(); } catch (e) {}
+      // try { if (memoryBackfill) memoryBackfill.start(); } catch (e) {}
       console.log('心跳状态已恢复');
     } catch (e) {
       console.error("[wake-scheduler] 启动失败:", e && e.message);

@@ -120,9 +120,8 @@ module.exports = function registerMemoryV2Admin(app, deps) {
       if (!content) return reply.code(400).send({ error: "content 必填" });
 
       if (b.direct === true) {
-        /* [位置:routes/memory-v2-admin.js·POST entries direct] [手动新增直通入库] [需求:11-06：记忆池没有新增入口，要能自己写一条；手写的就是要的，直通不让人再审自己；但池里已经有一条很像的先提示一句（b.force=true 表示确认要加），入库成功后后台静默补评分；顺带支持 event 与关键词（原报错文案停在只收 fact/rule 的旧年代）] [注释时间 2026-11-06] */
-        const kind = KIND_MAP[String(b.category || "").trim()] || null;
-        if (!kind) return reply.code(400).send({ error: "category 必须是 fact/rule/event" });
+        /* [位置:routes/memory-v2-admin.js·POST entries direct] [手动新增直通入库（去分类默认 event）] [2026-11-28：记忆池不再分分类，不传 category 默认 event] [注释时间 2026-11-28] */
+        const kind = KIND_MAP[String(b.category || "").trim()] || "event";
         // 查重：不硬拦，只回 409 + 相似条目，前端弹一句"还加吗"；向量服务慢/挂了就放行（2.5s 上限）
         if (b.force !== true && admission && typeof admission.checkSimilar === "function") {
           let similar = [];

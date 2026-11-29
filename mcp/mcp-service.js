@@ -47,6 +47,13 @@ function toolKey(serverId, toolName) { return String(serverId) + "::" + String(t
 
 /* [位置:mcp-service.js·sessionClients] [补建全局停用服务器的客户端] [createClients 只建全局启用的；会话里单独开了某个全局停用服务器的工具时，要为它补一个客户端（按 id 复用连接）] [注释时间 2026-10-21] */
 const _extraClients = new Map(); // serverId -> McpServerClient
+function clearExtraClients(serverIds) {
+  if (Array.isArray(serverIds) && serverIds.length) {
+    serverIds.forEach((id) => _extraClients.delete(String(id)));
+  } else {
+    _extraClients.clear();
+  }
+}
 function sessionClients(serverClients, sessionOn, configPath) {
   const out = serverClients.slice();
   if (!sessionOn || !configPath) return out;
@@ -256,6 +263,7 @@ module.exports = {
   toolKey,
   sessionClients,
   sessionClientsByRules,
+  clearExtraClients,
   loadTools,
   toOpenAITools,
   callToolByExposedName

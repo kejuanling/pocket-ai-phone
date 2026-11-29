@@ -125,12 +125,12 @@ test("摘要上限 500：501 字被截到 500", () => {
   assert.equal(paperStore.getEntry(tmp, r.id).summary.length, 500);
 });
 
-test("目录行摘要显示 200 字（原来是 80）", () => {
-  const r = papers.savePaper({ title: "目录宽度", summary: Array.from({ length: 300 }, (_, i) => String(i % 10)).join(""), content: "正文" });
+test("目录行摘要显示 500 字（原来是 200）", () => {
+  const r = papers.savePaper({ title: "目录宽度", summary: Array.from({ length: 550 }, (_, i) => String(i % 10)).join(""), content: "正文" });
   const row = papers.indexLines(80).find(x => String(x).startsWith(r.id + "｜"));
   assert.equal(!!row, true);
   const sum = String(row).split("｜")[2];
-  assert.equal(sum.length, 200);
+  assert.equal(sum.length, 500);
 });
 
 test("splitBody 是纯函数，单篇输入原样返回", () => {

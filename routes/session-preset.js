@@ -81,6 +81,16 @@ module.exports = function (app, deps) {
         const seen = (Array.isArray(preset.mcp_seen) && preset.mcp_seen.length) ? preset.mcp_seen : preset.mcps;
         steps.push(['工具', function () { return call('PUT', '/admin/session-mcp', { session_id: sid, exact: true, on: preset.mcps.slice(0, 1000), seen: seen.slice(0, 1000) }); }]);
       }
+      /* [位置:routes/session-preset.js·按需工具绑定] [预设的按需加载开关与常驻工具复制到新会话] [11-26：无论工具来源是跟随全局还是自选，均独立落到会话 mcp_lazy/mcp_pinned] [注释时间 2026-11-26] */
+      if (preset.mcp_lazy === true || (Array.isArray(preset.mcp_pinned) && preset.mcp_pinned.length)) {
+        steps.push(['按需工具', async function () {
+          cfg.saveMcpLazy(sid, {
+            lazy: preset.mcp_lazy === true,
+            pinned: Array.isArray(preset.mcp_pinned) ? preset.mcp_pinned.slice(0, 500) : [],
+          });
+          try { require('../mcp/mcp-tool-loop').invalidateToolsCache(sid); } catch (e) {}
+        }]);
+      }
       if (preset.av || preset.style) steps.push(['头像和主题', async function () { cfg.saveLook(sid, { avatar: preset.av, style: preset.style }); }]);
       /* [位置:routes/session-preset.js·永久上下文绑定] [预设独立永久上下文与开关落到会话] [11-25：用预设建会话时绑定 preset:<id> 作用域与独立开关 perm_on，彻底与全局 pinned.json 及跨窗口开关解耦] [注释时间 2026-11-25] */
       steps.push(['永久上下文', async function () { cfg.savePinnedScope(sid, { scope: 'preset:' + preset.id, enabled: preset.perm_on === true }); }]);

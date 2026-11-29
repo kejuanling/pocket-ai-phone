@@ -16,10 +16,25 @@ const judgeAdapter = require("../memory/judge-adapter");
 app.get("/admin/memory-judge/prompt", { preHandler: basicAuth }, async (req, reply) => {
   try {
     const c = judgeAdapter.getJudgePromptConfig();
-    const out = { template: c.effective, custom_set: !!c.custom, default_template: c.default_template };
+    let autoApprove = false;
+    try { const fc = fs.readJsonSync(CFG_FILE); autoApprove = !!(fc && fc.judge_auto_approve); } catch (_) {}
+    const out = { template: c.effective, custom_set: !!c.custom, default_template: c.default_template, auto_approve: autoApprove };
     // 11-08：批量评分状态（当前攒批数 / 每批条数）——设置页「入库判定」卡显示进度用
     if (admission && typeof admission.judgeBatchStats === "function") out.batch = admission.judgeBatchStats();
     reply.send(out);
+  } catch (err) { reply.code(500).send({ error: err.message }); }
+});
+
+/* [位置:routes/memory-judge-prompt.js·POST auto-approve] [门卫自动通过开关] [2026-11-28：前端记忆池设置「入库判定」开关，控制门卫/外包 MCP 评完不重复且评分 >= 0.6 时自动入池] [注释时间 2026-11-28] */
+app.post("/admin/memory-judge/auto-approve", { preHandler: basicAuth }, async (req, reply) => {
+  try {
+    const enabled = !!(req.body && req.body.enabled);
+    let cfg = {};
+    try { cfg = fs.readJsonSync(CFG_FILE); } catch (_) { cfg = {}; }
+    if (!cfg || typeof cfg !== "object") cfg = {};
+    cfg.judge_auto_approve = enabled;
+    fs.writeJsonSync(CFG_FILE, cfg, { spaces: 2 });
+    reply.send({ ok: true, auto_approve: enabled });
   } catch (err) { reply.code(500).send({ error: err.message }); }
 });
 app.post("/admin/memory-judge/prompt", { preHandler: basicAuth }, async (req, reply) => {

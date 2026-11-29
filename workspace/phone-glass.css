@@ -64,6 +64,11 @@
 .sk-moon{position:absolute;left:0;top:0;width:38px;height:38px;margin:-19px 0 0 -19px;border-radius:50%;opacity:0;transition:transform 30s linear,opacity 20s linear;
   box-shadow:inset -11px 3px 0 0 #fff7e4,0 0 22px 4px rgba(255,247,228,.38);transform:rotate(-18deg)}
 #skyc{position:absolute;inset:0}
+/* [位置:phone-glass.css·#waterc] [桌面动态水波焦散画布] [2026-11-28：铺满 #sky 底层并在开启时隐藏静态 SVG 水纹 #ripple、DOM 月亮与旧 CSS 椭圆云 .sk-lcloud（改由水波着色器采样做倒影折射），极简布局下隐藏] [注释时间 2026-11-28] */
+#waterc{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none}
+#device.water-on #ripple{opacity:0}
+#device.water-on .sk-lune{opacity:0!important}
+#device.water-on .sk-lcloud{opacity:0!important;display:none!important}
 /* [位置:phone-glass.css·app-open 冻结天空] [打开 app 时暂停天空 CSS 动画] [2026-11-01 性能批 1：.sk-breath 是全屏 soft-light 无限动画、云团还带 blur 无限动画，会透过半透明窗口持续参与全屏合成；app 打开时统一暂停，保留最后一帧] [注释时间 2026-11-01] */
 #device.app-open #sky *{animation-play-state:paused}
 /* [位置:phone-glass.css·app-open 冻结桌面/锁屏动画] [打开 app 时暂停桌面与锁屏的无限 CSS 动画] [2026-11-03 发烫批 3：服务器真浏览器实测——聊天页底下的桌面层虽然 opacity:0，hw-live（桌面组件 live 圆点）/ beat（「在一起」卡片心跳）/ hint（锁屏上滑提示）三个无限动画照跑，聊天页空闲主线程占用 157ms/秒；只暂停这三类所在的 #home/#lock（含 ::before/::after）后降到 1ms/秒，滚动帧率不变。批 1 只管了 #sky，这里补全；关 app 摘掉 app-open 后自动恢复播放] [注释时间 2026-11-03] */

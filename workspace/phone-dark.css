@@ -23,9 +23,9 @@
 #device[data-theme="dark"] .th-card small{color:rgba(232,230,223,.46)}
 #device[data-theme="dark"] .dy .cover{filter:brightness(.5) saturate(.85)}
 /* 聊天页：极简样式的一套深色（对方气泡颜色由 phone-bubble.js 的 eff() 处理） */
-#device[data-theme="dark"] .tkmin{--bme:#2b2b2b;--bme-ink:#e9e9e9;--bai-ink:#e9e9e9;--mn-bg:#191919;--mn-ink:#e9e9e9;--mn-ink2:rgba(233,233,233,.68);--mn-ink3:rgba(233,233,233,.52);--mn-line:rgba(255,255,255,.10);--mn-user:#2b2b2b;--mn-acc:#d88a6a;--acc2:#a85f45;--glass:rgba(255,255,255,.055);--glass2:rgba(255,255,255,.085)}
-#device[data-theme="dark"] .tkmin .tk-av{background:#272727}
-/* [位置:phone-dark.css·极简夜间配色] [中性灰底 + 日间赤陶重点] [2026-11-16：极简主题的重点色就是日间橙，夜间不再另起暖金；底色/正文/用户消息/输入框全部收成中性灰，不偏蓝也不偏棕；赤陶橙只用于 Markdown、发送、选中、录音等重点。底 #191919、正文 #e9e9e9、用户消息与输入框 #2b2b2b，弱字 .52；重点 #d88a6a] [注释时间 2026-11-16] */
+#device[data-theme="dark"] .tkmin{--bme:#1a1a1d;--bme-ink:#e9e9e9;--bai-ink:#e9e9e9;--mn-bg:#09090b;--mn-ink:#e9e9e9;--mn-ink2:rgba(233,233,233,.68);--mn-ink3:rgba(233,233,233,.52);--mn-line:rgba(255,255,255,.10);--mn-user:#1a1a1d;--mn-acc:#d88a6a;--acc2:#a85f45;--glass:rgba(255,255,255,.055);--glass2:rgba(255,255,255,.085)}
+#device[data-theme="dark"] .tkmin .tk-av{background:#1c1c20}
+/* [位置:phone-dark.css·极简夜间配色] [墨黑底 + 日间赤陶重点] [2026-11-16 定日间赤陶重点；2026-11-26 压黑为墨黑系：底 #09090b、正文 #e9e9e9、用户消息 #1a1a1d、输入框 #161619（聚焦 #1c1c20），弱字 .52；重点 #d88a6a] [注释时间 2026-11-26 更新] */
 #device[data-theme="dark"] .tkmin{--md-tint:216,138,106;--md-acc:#d88a6a;--md-code:#dba08a}   /* 2026-11-16：夜间 markdown 从暖金改为日间赤陶的同色相提亮版 */
 #device[data-theme="dark"] .tkmin .b.md .mdh.l1{color:#d88a6a}
 #device[data-theme="dark"] .tkmin .b.md .md-pre,#device[data-theme="dark"] .tkmin .b.md .md-code{background:rgba(var(--md-tint),.07)}
@@ -34,9 +34,9 @@
 #device[data-theme="dark"] .tkmin .b.md em{color:rgba(216,138,106,.94);background:linear-gradient(transparent 62%,rgba(var(--md-tint),.15) 0)}
 #device[data-theme="dark"] .tkmin .b.md ul li::marker,#device[data-theme="dark"] .tkmin .b.md ol li::marker{color:rgba(216,138,106,.78)}
 /* [位置:phone-dark.css·极简夜间控件] [顶栏/输入框/录音/多选] [与中性灰底同一套层级：顶栏半透明灰、输入框实灰、重点只走赤陶橙；浅橙底上的勾用深色保证可辨] [注释时间 2026-11-16] */
-#device[data-theme="dark"] .tkmin .tk-top .tk-cb,#device[data-theme="dark"] .tkmin .tk-nm{background:rgba(28,28,28,.82);border-color:rgba(255,255,255,.13);box-shadow:0 1px 3px rgba(0,0,0,.18)}
-#device[data-theme="dark"] .tkmin .composer .field{background:#252525;border-color:rgba(255,255,255,.20);box-shadow:0 1px 2px rgba(0,0,0,.18)}
-#device[data-theme="dark"] .tkmin .composer .field:focus-within{background:#2b2b2b;border-color:rgba(216,138,106,.46);box-shadow:0 1px 2px rgba(0,0,0,.18)}
+#device[data-theme="dark"] .tkmin .tk-top .tk-cb,#device[data-theme="dark"] .tkmin .tk-nm{background:rgba(20,20,23,.86);border-color:rgba(255,255,255,.12);box-shadow:0 1px 3px rgba(0,0,0,.32)}
+#device[data-theme="dark"] .tkmin .composer .field{background:#161619;border-color:rgba(255,255,255,.16);box-shadow:0 1px 2px rgba(0,0,0,.28)}
+#device[data-theme="dark"] .tkmin .composer .field:focus-within{background:#1c1c20;border-color:rgba(216,138,106,.48);box-shadow:0 1px 2px rgba(0,0,0,.28)}
 #device[data-theme="dark"] .tkmin .field .tk-send{box-shadow:none}
 #device[data-theme="dark"] .tkmin.recording .composer .field{background:rgba(216,138,106,.10)}
 #device[data-theme="dark"] .tkmin.msel .msel-on.b[data-r]::after{border-color:var(--mn-acc);background:var(--mn-acc) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 12.5l4 4 8-9' fill='none' stroke='%232b1c17' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/15px no-repeat}
@@ -104,9 +104,9 @@
 #device[data-theme="dark"] .tkmin .cd-opt.on{background:var(--cd-acc-soft);border-color:rgba(196,136,112,.45);color:#dfa68f}
 #device[data-theme="dark"] .tkmin .cd-sl .cd-slh b{color:#dfa68f}
 #device[data-theme="dark"] .tkmin .cd-sl input[type=range]::-webkit-slider-runnable-track{background:linear-gradient(to right,var(--cd-acc) var(--p),rgba(255,255,255,.14) var(--p))}
-#device[data-theme="dark"] .tkmin .cd-sl input[type=range]::-webkit-slider-thumb{background:#262626;border-color:var(--cd-acc);box-shadow:none}
+#device[data-theme="dark"] .tkmin .cd-sl input[type=range]::-webkit-slider-thumb{background:#1a1a1d;border-color:var(--cd-acc);box-shadow:none}
 #device[data-theme="dark"] .tkmin .cd-sl input[type=range]::-moz-range-track{background:rgba(255,255,255,.14)}
-#device[data-theme="dark"] .tkmin .cd-sl input[type=range]::-moz-range-thumb{background:#262626;border-color:var(--cd-acc);box-shadow:none}
+#device[data-theme="dark"] .tkmin .cd-sl input[type=range]::-moz-range-thumb{background:#1a1a1d;border-color:var(--cd-acc);box-shadow:none}
 #device[data-theme="dark"] .tkmin .cd-in{background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.12)}
 #device[data-theme="dark"] .tkmin .cd-in:focus{background:rgba(255,255,255,.07);border-color:rgba(196,136,112,.55)}
 #device[data-theme="dark"] .tkmin .cd-btn,#device[data-theme="dark"] .tkmin .cd-go{
@@ -127,3 +127,6 @@
 
 /* [位置:phone-dark.css·宽屏应用页图标] [夜间 .cs-ag 底座质感] [10-31：宽屏「应用」页（.cs-ag）的图标底座沿用日间白色斜向渐变与内高光，深底上发白发灰；文字/描边色已随 --k-4e5a78/--k-566079 在窗口夜间变量表反转，这里只收底座——照「夜间桌面」段的参数（去白渐变、深玻璃、0.5px 冷白描边、一线内高光），跟手机桌面夜间图标统一] [注释时间 2026-10-31] */
 #device[data-theme="dark"] .cs-ag .app-ic .sq{background-image:none;border-color:rgba(214,226,240,.16);box-shadow:0 4px 14px rgba(4,7,12,.22),inset 0 1px 0 rgba(224,232,244,.08)}
+/* [位置:phone-dark.css·根底色跟随夜间] [2026-11-26：同步压深 html/body 根底色，避免 iOS 状态栏与回弹露出浅蓝 #dfe8f3] */
+html.ph-dark,html.ph-dark body{background-color:#0f121b}
+html.min-layout.ph-dark,html.min-layout.ph-dark body{background-color:#09090b}

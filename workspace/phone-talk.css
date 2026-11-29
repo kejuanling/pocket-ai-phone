@@ -137,7 +137,7 @@
 .tk-cb svg{width:21px;height:21px;stroke:var(--ink);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .tk-who{display:flex;flex-direction:column;align-items:center;gap:6px}
 .tk .tk-av{width:64px;height:64px;padding:0;border:0;box-shadow:0 0 0 3px rgba(255,255,255,calc(.92*var(--wk))),0 8px 20px rgba(96,120,160,.24);transition:width .32s var(--spring),height .32s var(--spring),opacity .25s,margin .32s var(--spring)}
-.tk-nm{display:inline-flex;align-items:center;gap:2px;height:30px;padding:0 10px 0 14px;border-radius:999px;font:400 14px var(--hfont,var(--sans));letter-spacing:.06em;color:var(--ink);background:var(--glass2);-webkit-backdrop-filter:blur(20px) saturate(160%);backdrop-filter:blur(20px) saturate(160%);border:.5px solid var(--line);box-shadow:0 4px 12px rgba(96,120,160,.12);margin-top:-14px;position:relative;transition:margin .32s var(--spring)}
+.tk-nm{display:inline-flex;align-items:center;gap:2px;height:30px;padding:0 14px;border-radius:999px;font:400 14px var(--hfont,var(--sans));letter-spacing:.06em;color:var(--ink);background:var(--glass2);-webkit-backdrop-filter:blur(20px) saturate(160%);backdrop-filter:blur(20px) saturate(160%);border:.5px solid var(--line);box-shadow:0 4px 12px rgba(96,120,160,.12);margin-top:-14px;position:relative;transition:margin .32s var(--spring)}
 .tk-nm svg{width:13px;height:13px;stroke:var(--ink3);fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
 .tk.mini .tk-av{width:0;height:0;opacity:0;margin-top:0}
 .tk.mini .tk-nm{margin-top:7px}
@@ -167,7 +167,7 @@
 
 /* 气泡里的字：照大聊天页（15px / 行高 1.72 / 段落间距 8px / 引用 / 加粗 / 动作描写淡一点） */
 .tk .b{font-size:15px;line-height:1.72;letter-spacing:.01em}
-.tk .b.md p{margin:0 0 10px;white-space:pre-wrap}.tk .b.md p:last-child{margin-bottom:0}
+.tk .b.md p{margin:0 0 10px;white-space:pre-wrap}.tk .b.md p:last-child,.tk:not(.tkmin) .b.md p:last-of-type{margin-bottom:0}
 .tk .b.md strong{font-weight:600}
 .tk .b.md blockquote{margin:10px 0 6px;padding:8px 12px;border-left:2px solid rgba(var(--md-tint),.5);border-radius:0 8px 8px 0;background:rgba(var(--md-tint),.055);color:var(--ink2)}
 /* [位置:phone-talk.css·.mn-row.trace] [极简 trace 折叠行] [11-18：极简主题 trace 改回折叠行（云朵 + 此刻 + 箭头），默认收起；展开后不用左侧细竖线，直接沿用原 .trq-b 的浅底色圆角块（rgba(--md-tint,.055)、8px 圆角、.92em 字号），支持长按选字] [注释时间 2026-11-18] */
@@ -454,7 +454,7 @@
 .tk .tk-nm{transition:height .32s var(--spring),padding .32s var(--spring),font-size .32s,margin .32s var(--spring)}
 .tk.mini .tk-who{gap:0}
 .tk.mini .tk-av{margin:0}
-.tk.mini .tk-nm{height:44px;margin-top:0;padding:0 14px 0 20px;font-size:15px;box-shadow:0 4px 14px rgba(96,120,160,.14)}
+.tk.mini .tk-nm{height:44px;margin-top:0;padding:0 18px;font-size:15px;box-shadow:0 4px 14px rgba(96,120,160,.14)}
 /* 103 发送键收进输入框里，贴右下角 */
 .tk .field{align-items:flex-end}
 .tk .field textarea{min-width:0}
@@ -567,7 +567,7 @@
 .tk .tk-nm{transition:height .4s cubic-bezier(.22,.9,.24,1),padding .4s cubic-bezier(.22,.9,.24,1),font-size .3s ease,box-shadow .3s ease}
 .tk.mini .tk-who{gap:6px;transform:translateY(-70px)}
 .tk.mini .tk-av{width:64px;height:64px;margin:0;opacity:0;transform:scale(.35) translateY(30px);pointer-events:none}
-.tk.mini .tk-nm{height:44px;margin-top:0;padding:0 14px 0 20px;font-size:15px}
+.tk.mini .tk-nm{height:44px;margin-top:0;padding:0 18px;font-size:15px}
 /* 120 回到最新 */
 .tk-jb{position:absolute;right:14px;bottom:calc(var(--sab,0px) + 86px);z-index:6;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--glass2,rgba(255,255,255,calc(.8*var(--wk))));-webkit-backdrop-filter:blur(20px) saturate(160%);backdrop-filter:blur(20px) saturate(160%);border:.5px solid var(--line,rgba(255,255,255,calc(.9*var(--wk))));box-shadow:0 6px 18px rgba(96,120,160,.2);opacity:0;transform:translateY(10px) scale(.9);pointer-events:none;transition:opacity .25s,transform .3s cubic-bezier(.22,.9,.24,1)}
 .tk-jb.show{opacity:1;transform:none;pointer-events:auto}
@@ -598,9 +598,16 @@
 .tk .b.lifted{transform:scale(1.012)}
 .tk .tk-img.lifted,.tk .tk-stk.lifted{transform:scale(1.015)}
 .tk-ov .tk-menu{transition:transform .3s cubic-bezier(.2,1.25,.35,1)}
-/* 132 往上翻在拉更早的：顶上一个小转圈 */
-.tk.loading-old .tk-msgs::before{content:"";position:sticky;top:6px;display:block;width:18px;height:18px;margin:0 auto -18px;border-radius:50%;border:2px solid rgba(125,156,207,.25);border-top-color:var(--acc);animation:tkspin .8s linear infinite;z-index:3}
-@keyframes tkspin{to{transform:rotate(360deg)}}
+/* [位置:phone-talk.css·.tk-oldbar] [往上翻拉更早消息：浏览器风格顶部流光进度条 + 禁原生锚定防跳顶] [2026-11-26：替代原先被 flex 压扁成小棍子的转圈，改成浏览器顶部条条一条一条划过去的样式；定位在安全区顶缘，不挤压消息流、不参与滚动；.tk-msgs 关 overflow-anchor 避免浏览器原生滚动锚定和前端按消息 id 精确锚定打架] */
+.tk .tk-msgs{overflow-anchor:none}
+.tk-oldbar{position:absolute;left:0;right:0;top:var(--sat,0px);height:3px;z-index:20;overflow:hidden;pointer-events:none;background:rgba(125,156,207,.16);background:color-mix(in srgb,var(--acc) 16%,transparent);opacity:0;transform:scaleY(.35);transform-origin:top;transition:opacity .2s ease,transform .2s ease}
+.tk.loading-old .tk-oldbar{opacity:1;transform:scaleY(1)}
+.tk-oldbar i{position:absolute;top:0;bottom:0;left:0;width:42%;border-radius:999px;background:var(--acc);background:linear-gradient(90deg,transparent 0%,color-mix(in srgb,var(--acc) 62%,transparent) 20%,var(--acc) 78%,color-mix(in srgb,var(--acc) 82%,#fff) 100%);box-shadow:0 0 8px color-mix(in srgb,var(--acc) 55%,transparent);transform:translateX(-115%);will-change:transform}
+.tk.loading-old .tk-oldbar i:first-child{animation:tkold1 1.4s cubic-bezier(.42,0,.22,1) infinite}
+.tk.loading-old .tk-oldbar i:last-child{width:26%;opacity:.86;animation:tkold2 1.4s cubic-bezier(.42,0,.22,1) .56s infinite}
+@keyframes tkold1{0%{transform:translateX(-115%) scaleX(.72)}48%{transform:translateX(92%) scaleX(1.18)}100%{transform:translateX(250%) scaleX(.78)}}
+@keyframes tkold2{0%{transform:translateX(-125%) scaleX(.84)}54%{transform:translateX(155%) scaleX(1.12)}100%{transform:translateX(400%) scaleX(.72)}}
+@media (prefers-reduced-motion:reduce){.tk.loading-old .tk-oldbar i{animation:none;width:100%;transform:none;opacity:.75}}
 /* 137 / 140 多选（照旧 chat）：顶上「取消 · 已选 N 条 · 全选」，底下「导出 · 标星 · 删除」；选中的在屏幕左边一个 ✓，气泡描一圈 */
 .tk.msel .composer{visibility:hidden}
 .tk.msel .tk-top{opacity:0;pointer-events:none}
@@ -712,6 +719,19 @@ button.tk-fc{font:inherit;text-align:left;-webkit-appearance:none;appearance:non
 .ses-pop .mcs .mci svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .ses-pop .mcs label{flex:1;min-width:0;font-size:16px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ses-pop .mcs .mcp{flex:none;padding:3px 11px;border-radius:999px;font-size:12.5px;color:var(--ink2);background:rgba(125,156,207,.12);border:.5px solid rgba(125,156,207,.32)}
+/* [位置:phone-talk.css·.mc-lazy/.mc-pin] [会话 MCP 抽屉按需加载开关与常驻标签样式] [11-26：顶部细线分隔 + 工具行圆角矩形常驻标签，日夜高对比适配] [注释时间 2026-11-26] */
+.ses-pop .mc-lazy{padding:11px 4px 13px;margin-bottom:2px;border-bottom:.5px solid rgba(120,135,165,.18);cursor:pointer}
+.ses-pop .mc-lazy label{font-size:15px;font-weight:500;color:var(--ink)}
+.ses-pop .mc-pin{flex:none;height:22px;padding:0 8px;margin-right:8px;border-radius:7px;font:500 11px/21px var(--sans);letter-spacing:.2px;color:var(--ink2);background:transparent;border:.5px solid rgba(120,135,165,.34);transition:background .16s,color .16s,border-color .16s}
+.ses-pop .mc-pin.on{color:var(--sel-ring);background:rgba(125,156,207,.16);border-color:rgba(125,156,207,.55)}
+.ses-pop .mcs .mcp.has-pin{color:var(--sel-ring);background:rgba(125,156,207,.16);border-color:rgba(125,156,207,.45)}
+#device[data-theme="dark"] .ses-pop .mc-lazy{border-bottom-color:rgba(165,184,218,.16)}
+#device[data-theme="dark"] .ses-pop .mc-pin{color:rgba(218,226,242,.66);border-color:rgba(165,184,218,.28)}
+#device[data-theme="dark"] .ses-pop .mc-pin.on{color:#dce8ff;background:rgba(130,168,232,.24);border-color:rgba(145,182,245,.58)}
+#device[data-theme="dark"] .ses-pop .mcs .mcp.has-pin{color:#dce8ff;background:rgba(130,168,232,.22);border-color:rgba(145,182,245,.5)}
+/* [位置:phone-talk.css·.mc-lazy-tip] [聊天抽屉按需加载全关提示] [11-28：工具全关时开按需给一行克制灰字提示，日夜适配] [注释时间 2026-11-28] */
+.ses-pop .mc-lazy-tip{padding:8px 4px 10px;font-size:12px;line-height:1.45;color:var(--ink3,var(--ink2));border-bottom:.5px solid rgba(120,135,165,.14)}
+#device[data-theme="dark"] .ses-pop .mc-lazy-tip{color:rgba(218,226,242,.56);border-bottom-color:rgba(165,184,218,.14)}
 
 .tk-ps .st-body{display:flex;flex-direction:column;gap:12px}
 
@@ -750,13 +770,13 @@ button.tk-fc{font:inherit;text-align:left;-webkit-appearance:none;appearance:non
    [位置:phone-talk.css·.tkmin] [极简聊天样式] [无气泡无头像：他的话是整行纯文字、你的话是浅灰块；思考行/工具行内联；平整暖白背景；颜色统一成一套（暖白底 + 深炭字 + 赤陶点缀）] [注释时间 2026-10-21]
    只在 .content.chat.tkmin 下生效，气泡样式的规则一条不动。
    2026-10-31：聊天外观的变量只对气泡主题生效——文字颜色 / 透明度 / 模糊 / 阴影在极简里一律定回极简自己的值（文字色跟 --bai-ink/--bme-ink，夜间自动跟深色字），只有字号 --tk-fs 两种主题通用。 */
-.tkmin{--mn-line2:rgba(31,30,29,.16);--tk-ai-ink:var(--bai-ink);--tk-me-ink:var(--bme-ink);--tk-ai-a:1;--tk-me-a:1;--tk-ai-bl:0px;--tk-me-bl:0px;--tk-ai-sh:.16;--tk-me-sh:.3;--bme:#f0eee6;--bme-ink:#1f1e1d;--bai:transparent;--bai-ink:#1f1e1d;--mn-bg:#faf9f5;--mn-ink:#1f1e1d;--mn-ink2:rgba(31,30,29,.62);--mn-ink3:rgba(31,30,29,.4);--mn-line:rgba(31,30,29,.09);--mn-user:#f0eee6;--mn-acc:#c96442;
+.tkmin{--mn-line2:rgba(26,26,25,.15);--tk-ai-ink:var(--bai-ink);--tk-me-ink:var(--bme-ink);--tk-ai-a:1;--tk-me-a:1;--tk-ai-bl:0px;--tk-me-bl:0px;--tk-ai-sh:.16;--tk-me-sh:.3;--bme:#ececea;--bme-ink:#1a1a19;--bai:transparent;--bai-ink:#1a1a19;--mn-bg:#f9f9f7;--mn-ink:#1a1a19;--mn-ink2:rgba(26,26,25,.64);--mn-ink3:rgba(26,26,25,.44);--mn-line:rgba(26,26,25,.09);--mn-user:#ececea;--mn-acc:#c96442;
   --ink:var(--mn-ink);--ink2:var(--mn-ink2);--ink3:var(--mn-ink3);--acc:var(--mn-acc);--sel-ring:var(--acc);--acc2:#e3a58f;--glass:rgba(255,255,255,.72);--glass2:rgba(255,255,255,.78);--line:var(--mn-line);--md-tint:201,100,66;--md-code:#a84e30;   /* --md-tint/--md-code：极简日间 md 装饰色与行内代码跟赤陶（夜间在 phone-dark.css 覆盖），不再继承 .tk 的 #4d6fa8 蓝 */
   background:var(--mn-bg)!important;color:var(--mn-ink)}
 #device.hascbg .content.chat.tkmin::before{display:none}
 .tkmin .tk-top .tk-cb,.tkmin .tk-nm{border-color:var(--mn-line);box-shadow:0 1px 3px rgba(31,30,29,.06)}   /* 顶栏按钮/名字的底色与毛玻璃见下方 .6 + blur(16px) 那条（10-30：原来这里也写了 .85 底色 + 无模糊，被后面整条盖掉，属死写法） */
 .tkmin .composer .field,.tkmin .composer .plus{background:rgba(255,255,255,calc(.85*var(--wk)));border-color:var(--mn-line);box-shadow:0 1px 3px rgba(31,30,29,.06);-webkit-backdrop-filter:none;backdrop-filter:none}
-.tkmin .tk-av{box-shadow:none;background:#ece9df;color:var(--mn-ink2)}
+.tkmin .tk-av{box-shadow:none;background:#ececea;color:var(--mn-ink2)}
 .tkmin .stamp{color:var(--mn-ink3);font-size:11.5px;margin:32px 0 12px}   /* [11-18：时间戳上间距拉大、上比下大——改前视觉上 14 / 下 34（.tkmin .tk-g 组间距 22px 不折叠叠加所致），下大上小、时间戳像贴着上面那组；现在上 32 / 下 20（.tkmin .stamp+.tk-g 覆盖回 8px，特异性压过 747 行组间距），上远下近、时间戳归属它下面那组消息；基础规则在 phone-apps.css 是 14/8，气泡主题在 phone-bubble.css 另有 12/6，这里只动极简] */
 .tkmin .stamp+.tk-g{margin-top:8px}
 /* 消息流 */
@@ -905,8 +925,9 @@ button.tk-fc{font:inherit;text-align:left;-webkit-appearance:none;appearance:non
 .tkmin.recording .tk-hold{color:var(--mn-acc)}
 
 /* [位置:phone-talk.css·聊天字体] [聊天页整页（气泡/极简通用）的字体跟「配置 → 聊天外观 → 聊天字体」走] [--cfont=英文字体(可不指定)+中文字体；把 --hfont 在聊天页里改成它，页面里所有 var(--hfont) 的地方（菜单、抽屉、标题）一起变（phone-skin.css 有条 .win :not(input):not(textarea){font-family:var(--hfont)} 管着窗口里所有元素，所以改字体只能改 --hfont，直接写 font-family 会被它压住）；输入框原来是系统黑体，也跟着；思考行/工具行/思考内容的英文固定用 Inter(--cchain)；代码块仍是等宽] [注释时间 2026-10-22] */
-.tk{--hfont:var(--cfont);font-family:var(--cfont)}
-.tk .field textarea{font-family:var(--cfont)}
+.tk{--hfont:var(--cfont);font-family:var(--cfont);font-weight:var(--cweight,400)}
+.tk .field textarea{font-family:var(--cfont);font-weight:var(--cweight,400)}
+.lk-pv .b{font-weight:var(--cweight,400)}
 .tk .mn-row,.tk .mn-b,.tk-dw .think{--hfont:var(--cchain)}
 /* [位置:phone-talk.css·极简字号] [极简里他的字、我的气泡字号完全跟「聊天外观 → 字号」滑块走（#device .tk .b{font-size:var(--tk-fs,15px)}），这里不再另设；输入框 17px 保持（≥16px 才不会被 iOS 放大页面）] [注释时间 2026-10-22] */
 
@@ -1081,9 +1102,9 @@ button.tk-fc{font:inherit;text-align:left;-webkit-appearance:none;appearance:non
 .dw-drag *{animation:none!important;transition:none!important}
 /* [位置:phone-talk.css·极简消息列表 mask] [滚动容器 mask 常驻搬家（滚动降级方案已撤销）] [2026-10-27 拍板按建议来（子智能体性能调查 1、2 条）；同天用户两刀：「顶部一闪一闪」「顶部原本有暗角的」→ 暗角常驻搬家；再一刀「滚动中顶栏按钮变实底这个去掉，恢复到原来的」→ 摘 blur / 换实底 / 过渡整套撤销，毛玻璃滚动时原样保留。留下的只有：极简的暗角从滚动容器上的 mask 搬到 .tk-fade 常驻静态渐变（视觉一样，不再每帧合成遮罩）] [注释时间 2026-10-27 三改] */
 /* [位置:phone-talk.css·.tk-fade] [极简的顶部暗角（常驻）] [2026-10-27：顶部原本有暗角的——把它从滚动容器上的 mask 搬到这块不动的静态渐变上，形状和原 mask 完全一致（.tk .tk-msgs 原mask：透明0→透明 sat+40→实 sat+120；.tk.mini：sat+30→sat+76），视觉效果一样，但不参与滚动合成。透明端的颜色无所谓（alpha=0），日夜一条通吃] [注释时间 2026-10-27 改] */
-.tk-fade{position:absolute;left:0;right:0;top:0;height:calc(var(--sat,0px) + 122px);z-index:4;pointer-events:none;display:none;background:linear-gradient(var(--mn-bg,#faf9f5) 0,var(--mn-bg,#faf9f5) calc(var(--sat,0px) + 40px),rgba(250,249,245,0) calc(var(--sat,0px) + 121px))}
+.tk-fade{position:absolute;left:0;right:0;top:0;height:calc(var(--sat,0px) + 122px);z-index:4;pointer-events:none;display:none;background:linear-gradient(var(--mn-bg,#f9f9f7) 0,var(--mn-bg,#f9f9f7) calc(var(--sat,0px) + 40px),rgba(249,249,247,0) calc(var(--sat,0px) + 121px))}
 .tkmin .tk-fade{display:block}
-.tkmin.mini .tk-fade{background:linear-gradient(var(--mn-bg,#faf9f5) 0,var(--mn-bg,#faf9f5) calc(var(--sat,0px) + 30px),rgba(250,249,245,0) calc(var(--sat,0px) + 75px))}
+.tkmin.mini .tk-fade{background:linear-gradient(var(--mn-bg,#f9f9f7) 0,var(--mn-bg,#f9f9f7) calc(var(--sat,0px) + 30px),rgba(249,249,247,0) calc(var(--sat,0px) + 75px))}
 
 
 
@@ -1125,10 +1146,17 @@ button.tk-fc{font:inherit;text-align:left;-webkit-appearance:none;appearance:non
 /* 工具组里嵌套的行不再重复显示缩略图（组头已汇总显示）[10-27] */
 .mn-row.tools>.mn-b .tk-timgs{display:none}
 
-/* [位置:phone-talk.css·.dw-fit 抽屉内容跟高] [抽屉拉高后里面的内容盒子跟着长] [10-28：抽屉都能拉高，但里面的列表/预览盒子有写死的上限（模型选择 .mp-sc 52vh、状态机/子进程预览 .smpv 46-56vh、wake 原文 340px…），抽屉拉到 78%/全屏时它们还是原来那么高、底下空一大片；phone-sheetdrag.js 在抽屉高于自然高度时给 pane 加 dw-fit，这里放开上限并让它们占满剩余高度（外层 .sb / .box 都是 flex:1 的滚动容器，内容再长也是整体滚）] [注释时间 2026-10-28] */
-.dw-fit.dw-fit .mp-sc,.dw-fit.dw-fit .smpv,.dw-fit.dw-fit .tk-ps .smpv,.dw-fit.dw-fit .pv-tl,.dw-fit.dw-fit .wk5-raw,.dw-fit.dw-fit .wk5-ps{max-height:none}
-.dw-fit.dw-fit .sb:has(>.mp-sc){display:flex;flex-direction:column}
-.dw-fit.dw-fit .sb>.mp-sc{flex:1 1 auto;min-height:0}
+/* [位置:phone-talk.css·.dw-fit 抽屉内容跟高] [抽屉拉高后仅文本/列表滚动窗口跟随拉高] [10-28：放开固定 max-height 上限；2026-11-26：全局抽屉统一规则——拉高时仅文本滚动窗口（textarea/.pv-fd>textarea/.dp-l/.fm-l/.mp-sc/.smpv 等）随抽屉撑满剩余高度，其余分类/标签/设置/底部按钮保持原高贴底，不再在按钮下方留大片空白] [注释时间 2026-10-28；2026-11-26 扩全抽屉规则] */
+.dw-fit.dw-fit .mp-sc,.dw-fit.dw-fit .dp-l,.dw-fit.dw-fit .smpv,.dw-fit.dw-fit .tk-ps .smpv,.dw-fit.dw-fit .pv-tl,.dw-fit.dw-fit .wk5-raw,.dw-fit.dw-fit .wk5-ps{max-height:none}
+.dw-fit.dw-fit .sb:has(>textarea),.dw-fit.dw-fit .sb:has(>.pv-fd>textarea),.dw-fit.dw-fit .sb:has(>.mp-sc),.dw-fit.dw-fit .sb:has(>.dp-l),.dw-fit.dw-fit .sb:has(>.fm-l){display:flex;flex-direction:column}
+.dw-fit.dw-fit .sb:has(>textarea)>*,.dw-fit.dw-fit .sb:has(>.pv-fd>textarea)>*,.dw-fit.dw-fit .sb:has(>.mp-sc)>*,.dw-fit.dw-fit .sb:has(>.dp-l)>*,.dw-fit.dw-fit .sb:has(>.fm-l)>*{flex:0 0 auto}
+.dw-fit.dw-fit .sb>textarea{flex:1 1 auto;min-height:120px;max-height:none!important}
+.dw-fit.dw-fit .sb>.pv-fd:has(>textarea){flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+.dw-fit.dw-fit .sb>.pv-fd>textarea{flex:1 1 auto;min-height:110px;max-height:none!important}
+.dw-fit.dw-fit .sb>.mp-sc,.dw-fit.dw-fit .sb>.dp-l,.dw-fit.dw-fit .sb>.fm-l{flex:1 1 auto;min-height:0;overflow-y:auto}
+.dw-fit.dw-fit .opt:has(>textarea){display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
+.dw-fit.dw-fit .opt:has(>textarea)>*{flex:0 0 auto}
+.dw-fit.dw-fit .opt>textarea{flex:1 1 auto;min-height:120px;max-height:none!important}
 .dw-fit.dw-fit .opt>.smpv,.dw-fit.dw-fit>.smpv{flex:1 1 auto;min-height:0}
 
 /* [位置:phone-talk.css·.tk-ts] [名字旁的日期时间] [10-30：气泡样式每组头像+名字旁加日期时间，淡色小字不抢名字。三改（要手写体、再细一点、不要垂直居中、中间用空格不用点）：字体 Dancing Script（用户从 12 款预览里挑的第 8 款，fonts/en-hand/dancing-script.woff2，字体名 PHTime）；.tk-nt 里名字与时间 align-items:baseline 底对齐，不再各自居中；me 一侧 row-reverse 保持「名字挨着头像」；注意 phone-skin.css:8 有条 .win:not(..) *:not(input):not(textarea){font-family:var(--hfont)}，直接写 font-family 压不过，得在 .tk-ts 上重设 --hfont] [注释时间 2026-10-30] */
@@ -1290,17 +1318,144 @@ html #device .ses-pop.tk-cfg .nw#tkStSave{background:rgba(125,156,207,.16);color
 .tk-prm-ro i.del{color:#c0554a}
 .tk-prm-ro i svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 #tkPrmBd .meta{padding:14px 6px;font-size:12.5px;line-height:1.7;color:var(--ink3)}
-/* ---------- 输入框选择器 + 滑杆（2026-11-02：设置 → 主题 → 月夜玻璃 → 输入框，#device[data-ib]；玻璃=旧 chat glass 主题无边框全透明；月光河=旧 chat 皎月（chat.html:13092）全透明+底边细线；圆角/高度滑杆对三种预设通用。全部 .tk:not(.tkmin) 前缀，极简输入框不沾） ---------- */
-/* [位置:phone-talk.css·输入框圆角/高度] [滑杆变量：--ibr（8-24 默认 21）、--ibh（44-64 默认 44）] [#device 前缀压住 phone-apps.css .field 的固定 min-height:40px/border-radius:21px（现值=默认值，不调=零变化）] [注释时间 2026-11-02] */
-#device .tk:not(.tkmin) .composer .field{border-radius:var(--ibr,21px);min-height:var(--ibh,44px)}
-/* [位置:phone-talk.css·输入框·玻璃] [旧 chat 玻璃输入栏原版移植（phone-glass.css「聊天玻璃气泡+玻璃输入框」）] [2026-11-02：第一版做成全透明和月光河没差，翻旧 chat 重抄——玻璃=毛玻璃板：32% 白底+blur(20px)saturate(180%)（旧版 22px，按 #29 发烫顾虑收在 20px 级）+85% 白 0.5px 细边+顶部 1px 内高光+24px 浮起阴影；聚焦底色加浓到 50%、高光到 95%；+ 按钮同款玻璃质感；带 #device 前缀盖回 1051 行的 backdrop-filter:none] [注释时间 2026-11-02] */
-#device[data-ib=glass] .tk:not(.tkmin) .composer .field{background:rgba(255,255,255,calc(.32*var(--wk)));border-color:rgba(255,255,255,calc(.85*var(--wk)));-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);box-shadow:0 6px 24px rgba(96,120,160,.1),inset 0 1px 0 rgba(255,255,255,calc(.9*var(--wk)))}
-#device[data-ib=glass] .tk:not(.tkmin) .composer .field:focus-within{background:rgba(255,255,255,calc(.5*var(--wk)));box-shadow:0 6px 24px rgba(96,120,160,.12),inset 0 1px 0 rgba(255,255,255,calc(.95*var(--wk)))}
-#device[data-ib=glass] .tk:not(.tkmin) .composer .plus{background:rgba(255,255,255,calc(.32*var(--wk)));border-color:rgba(255,255,255,calc(.85*var(--wk)));-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);box-shadow:0 6px 18px rgba(96,120,160,.1),inset 0 1px 0 rgba(255,255,255,calc(.9*var(--wk)))}
-/* [位置:phone-talk.css·输入框·月光河] [全透明，只留底边一条细线（颜色跟文字色 20%，日夜自动）；圆角默认收到 60%，滑杆仍可调] [注释时间 2026-11-02] */
-#device[data-ib=moon] .tk:not(.tkmin) .composer .field,
-#device[data-ib=moon] .tk:not(.tkmin) .composer .field:focus-within{background:transparent;box-shadow:none;border-color:transparent;border-bottom:1px solid color-mix(in srgb,var(--ink) 20%,transparent);border-radius:calc(var(--ibr,21px)*.6)}
-#device[data-ib=moon] .tk:not(.tkmin) .composer .field:focus-within{border-bottom-color:color-mix(in srgb,var(--ink) 32%,transparent)}
+/* ---------- 输入框完整 DIY 样式（2026-11-26：删旧胶囊/玻璃/月光河预设，默认即第一种胶囊，真机 .composer 与主题预览 .lk-ibw 100% 同源变量驱动） ---------- */
+#device .tk:not(.tkmin) .composer .field,
+#device .lk-pv .lk-ibw .field{
+  position:relative;isolation:isolate;
+  border-radius:var(--ibr,21px);min-height:var(--ibh,44px);
+  border-color:transparent;
+  background:color-mix(in srgb,var(--ib-c,#fff) calc(var(--ib-a,62)*1%),transparent);
+  box-shadow:0 3px 12px rgba(70,90,130,var(--ib-sh,.08));
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+}
+#device .tk:not(.tkmin) .composer .field:focus-within{
+  background:color-mix(in srgb,var(--ib-c,#fff) calc(min(100,var(--ib-a,62)*1.08)*1%),transparent);
+  box-shadow:0 3px 12px rgba(70,90,130,var(--ib-sh,.08));
+}
+#device .tk.recording:not(.tkmin) .composer .field{background:rgba(125,156,207,.22)}
+#device .tk:not(.tkmin) .composer>.plus,
+#device .lk-pv .lk-ibw .lk-plus{
+  position:relative;isolation:isolate;
+  width:var(--ibh,44px);height:var(--ibh,44px);border-radius:50%;
+  border-color:transparent;
+  background:color-mix(in srgb,var(--ib-c,#fff) calc(var(--ib-a,62)*1%),transparent);
+  box-shadow:0 3px 12px rgba(70,90,130,var(--ib-sh,.08));
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+}
+#device[data-ib-plus="bare"] .tk:not(.tkmin) .composer>.plus,
+#device[data-ib-plus="bare"] .lk-pv .lk-ibw .lk-plus,
+#device .tk:not(.tkmin) .composer .field.multi .plus{
+  background:transparent!important;border-color:transparent!important;box-shadow:none!important;
+  -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
+}
+#device[data-ib-plus="bare"] .tk:not(.tkmin) .composer>.plus::after,
+#device[data-ib-plus="bare"] .lk-pv .lk-ibw .lk-plus::after,
+#device .tk:not(.tkmin) .composer .field.multi .plus::after{display:none!important}
+/* 背景模糊 */
+#device.ibbl .tk:not(.tkmin) .composer .field,
+#device.ibbl .lk-pv .lk-ibw .field,
+#device.ibbl:not([data-ib-plus="bare"]) .tk:not(.tkmin) .composer>.plus,
+#device.ibbl:not([data-ib-plus="bare"]) .lk-pv .lk-ibw .lk-plus{
+  -webkit-backdrop-filter:blur(var(--ib-bl,0px)) saturate(165%);
+  backdrop-filter:blur(var(--ib-bl,0px)) saturate(165%);
+}
+/* 图案背景 */
+#device.ibpat .tk:not(.tkmin) .composer .field,
+#device.ibpat .tk:not(.tkmin) .composer .field:focus-within,
+#device.ibpat .lk-pv .lk-ibw .field,
+#device.ibpat:not([data-ib-plus="bare"]) .tk:not(.tkmin) .composer>.plus,
+#device.ibpat:not([data-ib-plus="bare"]) .lk-pv .lk-ibw .lk-plus{
+  background-color:transparent;
+  background-image:var(--ib-pat,none);
+  background-size:var(--ib-pat-sz,22px 22px);
+  background-repeat:repeat;
+}
+/* 文字色 · 占位字色 · 按钮图标色（真机与预览同源） */
+#device .tk:not(.tkmin) .composer .field textarea{color:var(--ib-ink,var(--ink))}
+#device .tk:not(.tkmin) .composer .field textarea::placeholder{color:color-mix(in srgb,var(--ib-ink,var(--ink)) 48%,transparent);opacity:1}
+#device .lk-pv .lk-ibw .field span{color:color-mix(in srgb,var(--ib-ink,var(--ink)) 55%,transparent)}
+#device .tk:not(.tkmin) .composer .field .tk-send svg,
+#device .lk-pv .lk-ibw .lk-send svg{stroke:var(--ib-sendink,#242b3d)!important}
+#device .tk:not(.tkmin) .composer .tk-send.stop::before{background:var(--ib-sendink,#242b3d)}
+#device .tk.hold:not(.tkmin) .composer .tk-hold{color:var(--ib-ink,var(--ink))}
+#device .tk.hold:not(.tkmin) .composer .tk-kb svg{stroke:color-mix(in srgb,var(--ib-sendink,#242b3d) 72%,transparent)}
+#device .tk:not(.tkmin) .composer>.plus svg,
+#device .lk-pv .lk-ibw .lk-plus svg{stroke:var(--ib-plusink,#242b3d)}
+#device .tk:not(.tkmin) .composer .field.multi .plus svg{stroke:var(--ib-sendink,#242b3d)}
+/* 边框模式 1：全包边 · 单线 */
+#device[data-ib-bm="full"][data-ib-ls="solid"] .tk:not(.tkmin) .composer .field::after,
+#device[data-ib-bm="full"][data-ib-ls="solid"] .lk-pv .lk-ibw .field::after,
+#device[data-ib-bm="full"][data-ib-ls="solid"]:not([data-ib-plus="bare"]) .tk:not(.tkmin) .composer>.plus::after,
+#device[data-ib-bm="full"][data-ib-ls="solid"]:not([data-ib-plus="bare"]) .lk-pv .lk-ibw .lk-plus::after{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-sizing:border-box;
+  border:var(--ib-lw,.5px) solid color-mix(in srgb,var(--ib-lc,#2a3042) calc(var(--ib-lo,14)*1%),transparent);
+}
+/* 边框模式 1：全包边 · 虚线/波浪/双线（SVG 轮廓） */
+.tk:not(.tkmin) .composer .ib-framed::after,
+.lk-pv .lk-ibw .ib-framed::after{
+  content:"";position:absolute;left:-8px;top:-8px;width:calc(100% + 16px);height:calc(100% + 16px);pointer-events:none;
+  background:var(--ib-fr,none) 0 0/100% 100% no-repeat;
+}
+#device .tk:not(.tkmin) .composer .ib-wave,
+#device .tk:not(.tkmin) .composer .ib-wave:focus-within,
+#device .lk-pv .lk-ibw .ib-wave{background:transparent!important;box-shadow:none!important}
+.tk:not(.tkmin) .composer .ib-wave::after,
+.lk-pv .lk-ibw .ib-wave::after{z-index:-1;filter:drop-shadow(0 3px 10px rgba(70,90,130,var(--ib-sh,.08)))}
+/* 边框模式 2：下划线（笔直横线，右端停在发送按钮左边） */
+#device[data-ib-bm="line"] .tk:not(.tkmin) .composer .field::after,
+#device[data-ib-bm="line"] .lk-pv .lk-ibw .field::after{
+  content:"";position:absolute;left:12px;right:45px;bottom:5px;border-radius:0;pointer-events:none;box-sizing:border-box;
+}
+#device[data-ib-bm="line"] .tk:not(.tkmin) .composer .field.multi::after,
+#device[data-ib-bm="line"] .lk-pv .lk-ibw .field.multi::after{left:44px;bottom:6px}
+#device[data-ib-bm="line"] .tk.hold:not(.tkmin) .composer .field::after{right:calc(var(--ibh,44px)*.78 + 10px)}
+#device[data-ib-bm="line"][data-ib-ls="solid"] .tk:not(.tkmin) .composer .field::after,
+#device[data-ib-bm="line"][data-ib-ls="solid"] .lk-pv .lk-ibw .field::after{
+  height:var(--ib-lw,1px);border-radius:99px;
+  background:color-mix(in srgb,var(--ib-lc,#2a3042) calc(var(--ib-lo,35)*1%),transparent);
+}
+#device[data-ib-bm="line"][data-ib-ls="double"] .tk:not(.tkmin) .composer .field::after,
+#device[data-ib-bm="line"][data-ib-ls="double"] .lk-pv .lk-ibw .field::after{
+  bottom:4px;height:calc(max(.75px,var(--ib-lw,1px)*.75)*2 + 2.5px);
+  border-top:max(.75px,calc(var(--ib-lw,1px)*.75)) solid color-mix(in srgb,var(--ib-lc,#2a3042) calc(var(--ib-lo,35)*1%),transparent);
+  border-bottom:max(.75px,calc(var(--ib-lw,1px)*.75)) solid color-mix(in srgb,var(--ib-lc,#2a3042) calc(var(--ib-lo,35)*1%),transparent);
+}
+#device[data-ib-bm="line"][data-ib-ls="dash"] .tk:not(.tkmin) .composer .field::after,
+#device[data-ib-bm="line"][data-ib-ls="dash"] .lk-pv .lk-ibw .field::after,
+#device[data-ib-bm="line"][data-ib-ls="wave"] .tk:not(.tkmin) .composer .field::after,
+#device[data-ib-bm="line"][data-ib-ls="wave"] .lk-pv .lk-ibw .field::after{
+  bottom:3px;height:var(--ib-line-h,6px);
+  background:var(--ib-line-svg,none) left center/var(--ib-line-sz,12px 6px) repeat-x;
+}
+/* 边框模式 3：上下线（顶底笔直平行线） */
+#device[data-ib-bm="tb"] .tk:not(.tkmin) .composer .field::after,
+#device[data-ib-bm="tb"] .lk-pv .lk-ibw .field::after{
+  content:"";position:absolute;left:12px;right:12px;top:3px;bottom:3px;border-radius:0;pointer-events:none;box-sizing:border-box;
+}
+#device[data-ib-bm="tb"][data-ib-ls="solid"] .tk:not(.tkmin) .composer .field::after,
+#device[data-ib-bm="tb"][data-ib-ls="solid"] .lk-pv .lk-ibw .field::after{
+  border-top:var(--ib-lw,1px) solid color-mix(in srgb,var(--ib-lc,#2a3042) calc(var(--ib-lo,35)*1%),transparent);
+  border-bottom:var(--ib-lw,1px) solid color-mix(in srgb,var(--ib-lc,#2a3042) calc(var(--ib-lo,35)*1%),transparent);
+}
+#device[data-ib-bm="tb"][data-ib-ls="double"] .tk:not(.tkmin) .composer .field::after,
+#device[data-ib-bm="tb"][data-ib-ls="double"] .lk-pv .lk-ibw .field::after{
+  --_dl:color-mix(in srgb,var(--ib-lc,#2a3042) calc(var(--ib-lo,35)*1%),transparent);
+  --_dw:max(.75px,calc(var(--ib-lw,1px)*.75));
+  background:
+    linear-gradient(var(--_dl),var(--_dl)) 0 0/100% var(--_dw) no-repeat,
+    linear-gradient(var(--_dl),var(--_dl)) 0 calc(var(--_dw) + 2.5px)/100% var(--_dw) no-repeat,
+    linear-gradient(var(--_dl),var(--_dl)) 0 calc(100% - var(--_dw) - 2.5px)/100% var(--_dw) no-repeat,
+    linear-gradient(var(--_dl),var(--_dl)) 0 100%/100% var(--_dw) no-repeat;
+}
+#device[data-ib-bm="tb"][data-ib-ls="dash"] .tk:not(.tkmin) .composer .field::after,
+#device[data-ib-bm="tb"][data-ib-ls="dash"] .lk-pv .lk-ibw .field::after,
+#device[data-ib-bm="tb"][data-ib-ls="wave"] .tk:not(.tkmin) .composer .field::after,
+#device[data-ib-bm="tb"][data-ib-ls="wave"] .lk-pv .lk-ibw .field::after{
+  top:2px;bottom:2px;
+  background:
+    var(--ib-line-svg,none) left top/var(--ib-line-sz,12px 6px) repeat-x,
+    var(--ib-line-svg,none) left bottom/var(--ib-line-sz,12px 6px) repeat-x;
+}
 
 /* [位置:phone-talk.css·.lk-hd] [设置页预览里的头像名字行] [与真机 tk-hd 同构（34px 圆钮+名字·日期）；头像开关（#device[data-av]）管真机和预览两处——只藏圆钮，名字日期保留（消息归属还看得清）] [注释时间 2026-11-02] */
 .lk-pv .lk-hd{display:flex;align-items:center;gap:11px;margin:2px 0 0}
@@ -1312,51 +1467,132 @@ html #device .ses-pop.tk-cfg .nw#tkStSave{background:rgba(125,156,207,.16);color
 .lk-pv .lk-hd.me{flex-direction:row-reverse;margin-top:14px}
 .lk-pv .lk-grp .lk-hd.me{margin-top:0}
 .lk-pv .lk-hd.me i{background:linear-gradient(135deg,#e0a2b0,#c98598)}
-#device[data-av="0"] .tk:not(.tkmin) .tk-hd .av,#device[data-av="0"] .lk-pv .lk-hd i{display:none}
-/* [位置:phone-talk.css·头像位置气泡左侧] [2026-11-23：avPos='side'——AI 头像在第一条气泡左侧、我的头像在第一条气泡右侧（顶对齐），时间居中如微信时间条，隐藏气泡上方名字行；仅在显示头像时生效，聊天页与主题预览同步切换] */
-#device[data-avpos="side"]:not([data-av="0"]) .tk:not(.tkmin) .tk-g.top{display:grid;column-gap:9px;row-gap:0;align-items:start}
-#device[data-avpos="side"]:not([data-av="0"]) .tk:not(.tkmin) .tk-g.top.ai{grid-template-columns:auto minmax(0,1fr)}
-#device[data-avpos="side"]:not([data-av="0"]) .tk:not(.tkmin) .tk-g.top.me{grid-template-columns:minmax(0,1fr) auto}
-#device[data-avpos="side"]:not([data-av="0"]) .tk:not(.tkmin) .tk-g.top .tk-hd,
-#device[data-avpos="side"]:not([data-av="0"]) .tk:not(.tkmin) .tk-g.top .tk-nt{display:contents}
-#device[data-avpos="side"]:not([data-av="0"]) .tk:not(.tkmin) .tk-g.top .tk-un{display:none}
-#device[data-avpos="side"]:not([data-av="0"]) .tk:not(.tkmin) .tk-g.top .tk-ts{grid-column:1 / -1;grid-row:1;justify-self:center;margin:0 0 10px;padding:2px 9px;border-radius:999px;font-size:11.5px;line-height:1.4;background:color-mix(in srgb,rgb(var(--cbg-tint-top,var(--sh))) 42%,transparent)}
-#device[data-avpos="side"]:not([data-av="0"]) .tk:not(.tkmin) .tk-g.top.ai .tk-hd .av{grid-column:1;grid-row:2;align-self:start}
-#device[data-avpos="side"]:not([data-av="0"]) .tk:not(.tkmin) .tk-g.top.ai .col{grid-column:2;grid-row:2;justify-self:start}
-#device[data-avpos="side"]:not([data-av="0"]) .tk:not(.tkmin) .tk-g.top.me .tk-hd .av{grid-column:2;grid-row:2;align-self:start}
-#device[data-avpos="side"]:not([data-av="0"]) .tk:not(.tkmin) .tk-g.top.me .col{grid-column:1;grid-row:2;justify-self:end}
-#device[data-avpos="side"]:not([data-av="0"]) .tk:not(.tkmin) .tk-g.top .tk-tri{grid-column:2;grid-row:3;justify-self:start;margin-top:4px}
-#device[data-avpos="side"]:not([data-av="0"]) .tk:not(.tkmin) .tk-g.top.me .tk-tri{grid-column:1;justify-self:end}
-#device[data-avpos="side"]:not([data-av="0"]) .tk:not(.tkmin) .tk-g.top .tk-trcard{grid-column:1 / -1;grid-row:4;margin-top:6px}
-/* 主题预览同步「气泡左侧」布局 */
-#device[data-avpos="side"]:not([data-av="0"]) .lk-pv .lk-grp{display:grid;column-gap:8px;row-gap:0;align-items:start}
-#device[data-avpos="side"]:not([data-av="0"]) .lk-pv .lk-grp.ai{grid-template-columns:auto minmax(0,1fr)}
-#device[data-avpos="side"]:not([data-av="0"]) .lk-pv .lk-grp.me{grid-template-columns:minmax(0,1fr) auto}
-#device[data-avpos="side"]:not([data-av="0"]) .lk-pv .lk-grp .lk-hd,
-#device[data-avpos="side"]:not([data-av="0"]) .lk-pv .lk-grp .lk-nt{display:contents}
-#device[data-avpos="side"]:not([data-av="0"]) .lk-pv .lk-grp .lk-nm{display:none}
-#device[data-avpos="side"]:not([data-av="0"]) .lk-pv .lk-grp .lk-tm{grid-column:1 / -1;grid-row:1;justify-self:center;margin:0 0 8px;padding:1px 8px;border-radius:999px;font-size:11px;line-height:1.4;background:rgba(255,255,255,.35)}
-#device.cbgdark[data-avpos="side"]:not([data-av="0"]) .lk-pv .lk-grp .lk-tm{background:rgba(0,0,0,.22)}
-#device[data-avpos="side"]:not([data-av="0"]) .lk-pv .lk-grp.ai .lk-hd i{grid-column:1;grid-row:2;align-self:start}
-#device[data-avpos="side"]:not([data-av="0"]) .lk-pv .lk-grp.ai .lk-col{grid-column:2;grid-row:2;justify-self:start;margin-top:0}
-#device[data-avpos="side"]:not([data-av="0"]) .lk-pv .lk-grp.me .lk-hd i{grid-column:2;grid-row:2;align-self:start}
-#device[data-avpos="side"]:not([data-av="0"]) .lk-pv .lk-grp.me .lk-col{grid-column:1;grid-row:2;justify-self:end;margin-top:0}
+/* [位置:phone-talk.css·按气泡形状联动头像与时间戳] [2026-11-26：
+   1) AI/我的头像开关独立（data-av-ai / data-av-me），关闭头像时时间戳照常按形状规则显示；所有气泡形状均隐藏名字；
+   2) 默认圆角（def）：每条气泡旁配独立头像（.tk-brow flex），居中时间条（5分钟/跨天）；
+   3) 经典收角（sms）：头像保留在整组最上面一行（.tk-hd），居中时间条（5分钟/跨天）；
+   4) 小尾巴（tailsvg）：头像贴最后一条气泡尾巴旁底对齐（grid align-self:end），气泡内右下角显示相对时间差（just now / Nmin ago / HH:mm）+ 我方双勾，跨天/≥5小时中间补日期线。
+   真实聊天页与主题预览（.lk-pv）完全同步。] */
+.tk:not(.tkmin) .tk-g.top .tk-un,.tk:not(.tkmin) .tk-g.top .tk-ts{display:none}
+.tk:not(.tkmin) .stamp{display:table;margin:14px auto 8px;padding:2px 10px;border-radius:999px;font-size:11.5px;line-height:1.45;letter-spacing:.02em;color:var(--ink2);background:color-mix(in srgb,rgb(var(--cbg-tint-top,var(--sh))) 52%,transparent)}
+#device.cbgdark .tk:not(.tkmin) .stamp{color:rgba(240,244,255,.78);background:rgba(0,0,0,.26)}
+.tk:not(.tkmin) .stamp.cmp-row{background:none}
+#device[data-bs-ai="tailsvg"][data-bs-me="tailsvg"] .tk:not(.tkmin) .stamp.st-min{display:none}
+
+/* 预览居中时间条 */
+.lk-pv .lk-stamp{display:table;margin:0 auto 9px;padding:1.5px 9px;border-radius:999px;font-size:11px;line-height:1.4;color:rgba(42,48,66,.72);background:rgba(255,255,255,.42)}
+#device.cbgdark .lk-pv .lk-stamp{color:rgba(240,244,255,.8);background:rgba(0,0,0,.24)}
+#device[data-bs-ai="tailsvg"] .lk-pv .lk-stamp.ai,
+#device[data-bs-me="tailsvg"] .lk-pv .lk-stamp.me,
+#device[data-bs-ai="tailsvg"][data-bs-me="tailsvg"] .lk-pv .lk-stamp.both{display:none}
+
+/* 行裹层缺省穿透（sms / tailsvg 无额外盒模型） */
+.tk:not(.tkmin) .tk-brow,.lk-pv .tk-brow{display:contents}
+.tk:not(.tkmin) .tk-bav,.lk-pv .tk-bav{display:none}
+
+/* 气泡内右下角时间差与双勾（仅 tailsvg 显示） */
+.tk-bt{display:none;align-items:center;gap:3px;font-size:10.5px;line-height:1;opacity:.64;white-space:nowrap;user-select:none;-webkit-user-select:none;letter-spacing:.01em}
+.tk-bt .tk-chk{width:13px;height:9px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;opacity:.9}
+.tk:not(.tkmin) .b[data-bs="tailsvg"],.lk-pv .b[data-bs="tailsvg"],.tk:not(.tkmin) .b[data-bs="tailsvg"].md p:last-of-type,.tk:not(.tkmin) .b[data-bs="tailsvg"] .tk-qbody{display:flow-root}
+.tk:not(.tkmin) .b[data-bs="tailsvg"] .tk-bt,.lk-pv .b[data-bs="tailsvg"] .tk-bt{display:inline-flex;float:right;margin:5px -2px -2px 9px}
+
+/* ---------- 形状 1：默认圆角（def）— 每条气泡旁有头像（顶对齐） ---------- */
+#device[data-bs-ai="def"] .tk:not(.tkmin) .tk-g.top.ai:not(.live) .tk-hd .av,
+#device[data-bs-me="def"] .tk:not(.tkmin) .tk-g.top.me .tk-hd .av{display:none}
+#device[data-bs-ai="def"] .tk:not(.tkmin) .tk-g.top.ai:not(.live) .tk-hd:not(:has(.tk-tri)),
+#device[data-bs-me="def"] .tk:not(.tkmin) .tk-g.top.me .tk-hd:not(:has(.tk-tri)){display:none}
+#device[data-bs-ai="def"] .tk:not(.tkmin) .tk-g.top.ai:not(.live) .col,
+#device[data-bs-me="def"] .tk:not(.tkmin) .tk-g.top.me .col{width:100%;max-width:100%}
+#device[data-bs-ai="def"] .tk:not(.tkmin) .tk-g.top.ai:not(.live) .tk-brow{display:flex;align-items:flex-start;gap:9px;width:100%;max-width:100%}
+#device[data-bs-me="def"] .tk:not(.tkmin) .tk-g.top.me .tk-brow{display:flex;flex-direction:row-reverse;align-items:flex-start;gap:9px;width:100%;max-width:100%}
+#device[data-bs-ai="def"] .tk:not(.tkmin) .tk-g.top.ai:not(.live) .tk-brow+.tk-brow{margin-top:var(--bgap-ai,4px)}
+#device[data-bs-me="def"] .tk:not(.tkmin) .tk-g.top.me .tk-brow+.tk-brow{margin-top:var(--bgap-me,4px)}
+#device[data-bs-ai="def"] .tk:not(.tkmin) .tk-g.top.ai:not(.live) .tk-brow>.b{margin-top:0;max-width:min(var(--bmaxw-ai,90%),calc(100% - 43px))}
+#device[data-bs-me="def"] .tk:not(.tkmin) .tk-g.top.me .tk-brow>.b{margin-top:0;max-width:min(var(--bmaxw-me,80%),calc(100% - 43px))}
+#device[data-bs-ai="def"][data-av-ai="0"] .tk:not(.tkmin) .tk-g.top.ai:not(.live) .tk-brow>.b{max-width:var(--bmaxw-ai,90%)}
+#device[data-bs-me="def"][data-av-me="0"] .tk:not(.tkmin) .tk-g.top.me .tk-brow>.b{max-width:var(--bmaxw-me,80%)}
+#device[data-bs-ai="def"]:not([data-av-ai="0"]) .tk:not(.tkmin) .tk-g.top.ai:not(.live) .tk-bav,
+#device[data-bs-me="def"]:not([data-av-me="0"]) .tk:not(.tkmin) .tk-g.top.me .tk-bav{display:grid;width:34px;height:34px;font-size:13px;flex:none;margin:0;box-shadow:none}
+/* def 流式 live 态：头像贴气泡左侧顶对齐 */
+#device[data-bs-ai="def"] .tk:not(.tkmin) .tk-g.top.ai.live{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:9px;align-items:start}
+#device[data-bs-ai="def"] .tk:not(.tkmin) .tk-g.top.ai.live .tk-hd{display:contents}
+#device[data-bs-ai="def"] .tk:not(.tkmin) .tk-g.top.ai.live .tk-hd .av{grid-column:1;grid-row:1;align-self:start}
+#device[data-bs-ai="def"] .tk:not(.tkmin) .tk-g.top.ai.live .col{grid-column:2;grid-row:1;justify-self:start}
+#device[data-bs-ai="def"][data-av-ai="0"] .tk:not(.tkmin) .tk-g.top.ai.live{grid-template-columns:minmax(0,1fr);column-gap:0}
+#device[data-bs-ai="def"][data-av-ai="0"] .tk:not(.tkmin) .tk-g.top.ai.live .tk-hd .av{display:none}
+#device[data-bs-ai="def"][data-av-ai="0"] .tk:not(.tkmin) .tk-g.top.ai.live .col{grid-column:1}
+
+/* 预览：def 每条气泡旁头像 */
+.lk-pv .tk-bav{width:30px;height:30px;border-radius:50%;flex:none;place-items:center;font-style:normal;font-size:12px;color:#fff;background:linear-gradient(135deg,#8fa8d8,#6d84b8)}
+.lk-pv .tk-bav.me{background:linear-gradient(135deg,#e0a2b0,#c98598)}
+#device[data-bs-ai="def"] .lk-pv .lk-grp.ai .lk-hd,
+#device[data-bs-me="def"] .lk-pv .lk-grp.me .lk-hd{display:none}
+#device[data-bs-ai="def"] .lk-pv .lk-grp.ai .lk-col,
+#device[data-bs-me="def"] .lk-pv .lk-grp.me .lk-col{margin-top:0;width:100%;max-width:100%}
+#device[data-bs-ai="def"] .lk-pv .lk-grp.ai .tk-brow{display:flex;align-items:flex-start;gap:8px;width:100%;max-width:100%}
+#device[data-bs-me="def"] .lk-pv .lk-grp.me .tk-brow{display:flex;flex-direction:row-reverse;align-items:flex-start;gap:8px;width:100%;max-width:100%}
+#device[data-bs-ai="def"] .lk-pv .lk-grp.ai .tk-brow+.tk-brow{margin-top:var(--bgap-ai,4px)}
+#device[data-bs-me="def"] .lk-pv .lk-grp.me .tk-brow+.tk-brow{margin-top:var(--bgap-me,4px)}
+#device[data-bs-ai="def"] .lk-pv .lk-grp.ai .tk-brow>.b{margin-top:0;max-width:min(var(--bmaxw-ai,90%),calc(100% - 38px))}
+#device[data-bs-me="def"] .lk-pv .lk-grp.me .tk-brow>.b{margin-top:0;max-width:min(var(--bmaxw-me,80%),calc(100% - 38px))}
+#device[data-bs-ai="def"][data-av-ai="0"] .lk-pv .lk-grp.ai .tk-brow>.b{max-width:var(--bmaxw-ai,90%)}
+#device[data-bs-me="def"][data-av-me="0"] .lk-pv .lk-grp.me .tk-brow>.b{max-width:var(--bmaxw-me,80%)}
+#device[data-bs-ai="def"]:not([data-av-ai="0"]) .lk-pv .lk-grp.ai .tk-bav,
+#device[data-bs-me="def"]:not([data-av-me="0"]) .lk-pv .lk-grp.me .tk-bav{display:grid}
+
+/* ---------- 形状 2：经典收角（sms）— 头像在整组最上面一行 ---------- */
+#device[data-bs-ai="sms"][data-av-ai="0"] .tk:not(.tkmin) .tk-g.top.ai .tk-hd .av,
+#device[data-bs-me="sms"][data-av-me="0"] .tk:not(.tkmin) .tk-g.top.me .tk-hd .av{display:none}
+#device[data-bs-ai="sms"][data-av-ai="0"] .tk:not(.tkmin) .tk-g.top.ai .tk-hd:not(:has(.tk-tri)),
+#device[data-bs-me="sms"][data-av-me="0"] .tk:not(.tkmin) .tk-g.top.me .tk-hd:not(:has(.tk-tri)){display:none}
+#device[data-bs-ai="sms"][data-av-ai="0"] .lk-pv .lk-grp.ai .lk-hd,
+#device[data-bs-me="sms"][data-av-me="0"] .lk-pv .lk-grp.me .lk-hd{display:none}
+#device[data-bs-ai="sms"][data-av-ai="0"] .lk-pv .lk-grp.ai .lk-col,
+#device[data-bs-me="sms"][data-av-me="0"] .lk-pv .lk-grp.me .lk-col{margin-top:0}
+
+/* ---------- 形状 3：小尾巴（tailsvg）— 头像贴最后一条气泡尾巴旁（底对齐） ---------- */
+#device[data-bs-ai="tailsvg"] .tk:not(.tkmin) .tk-g.top.ai{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px;row-gap:0;align-items:end}
+#device[data-bs-me="tailsvg"] .tk:not(.tkmin) .tk-g.top.me{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:10px;row-gap:0;align-items:end}
+#device[data-bs-ai="tailsvg"] .tk:not(.tkmin) .tk-g.top.ai .tk-hd,
+#device[data-bs-ai="tailsvg"] .tk:not(.tkmin) .tk-g.top.ai .tk-nt,
+#device[data-bs-me="tailsvg"] .tk:not(.tkmin) .tk-g.top.me .tk-hd,
+#device[data-bs-me="tailsvg"] .tk:not(.tkmin) .tk-g.top.me .tk-nt{display:contents}
+#device[data-bs-ai="tailsvg"] .tk:not(.tkmin) .tk-g.top.ai .tk-hd .av{grid-column:1;grid-row:1;align-self:end}
+#device[data-bs-ai="tailsvg"] .tk:not(.tkmin) .tk-g.top.ai .col{grid-column:2;grid-row:1;justify-self:start}
+#device[data-bs-ai="tailsvg"] .tk:not(.tkmin) .tk-g.top.ai .tk-tri{grid-column:2;grid-row:2;justify-self:start;margin-top:4px}
+#device[data-bs-ai="tailsvg"] .tk:not(.tkmin) .tk-g.top.ai .tk-trcard{grid-column:1 / -1;grid-row:3;margin-top:6px}
+#device[data-bs-me="tailsvg"] .tk:not(.tkmin) .tk-g.top.me .col{grid-column:1;grid-row:1;justify-self:end}
+#device[data-bs-me="tailsvg"] .tk:not(.tkmin) .tk-g.top.me .tk-hd .av{grid-column:2;grid-row:1;align-self:end}
+#device[data-bs-ai="tailsvg"][data-av-ai="0"] .tk:not(.tkmin) .tk-g.top.ai{grid-template-columns:minmax(0,1fr);column-gap:0}
+#device[data-bs-ai="tailsvg"][data-av-ai="0"] .tk:not(.tkmin) .tk-g.top.ai .tk-hd .av{display:none}
+#device[data-bs-ai="tailsvg"][data-av-ai="0"] .tk:not(.tkmin) .tk-g.top.ai .col,
+#device[data-bs-ai="tailsvg"][data-av-ai="0"] .tk:not(.tkmin) .tk-g.top.ai .tk-tri{grid-column:1}
+#device[data-bs-me="tailsvg"][data-av-me="0"] .tk:not(.tkmin) .tk-g.top.me{grid-template-columns:minmax(0,1fr);column-gap:0}
+#device[data-bs-me="tailsvg"][data-av-me="0"] .tk:not(.tkmin) .tk-g.top.me .tk-hd .av{display:none}
+
+/* 预览：tailsvg 头像贴尾气泡旁底对齐 */
+#device[data-bs-ai="tailsvg"] .lk-pv .lk-grp.ai{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:9px;row-gap:0;align-items:end}
+#device[data-bs-me="tailsvg"] .lk-pv .lk-grp.me{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:9px;row-gap:0;align-items:end}
+#device[data-bs-ai="tailsvg"] .lk-pv .lk-grp.ai .lk-hd,
+#device[data-bs-me="tailsvg"] .lk-pv .lk-grp.me .lk-hd{display:contents}
+#device[data-bs-ai="tailsvg"] .lk-pv .lk-grp.ai .lk-hd i{grid-column:1;grid-row:1;align-self:end}
+#device[data-bs-ai="tailsvg"] .lk-pv .lk-grp.ai .lk-col{grid-column:2;grid-row:1;justify-self:start;margin-top:0}
+#device[data-bs-me="tailsvg"] .lk-pv .lk-grp.me .lk-col{grid-column:1;grid-row:1;justify-self:end;margin-top:0}
+#device[data-bs-me="tailsvg"] .lk-pv .lk-grp.me .lk-hd i{grid-column:2;grid-row:1;align-self:end}
+#device[data-bs-ai="tailsvg"][data-av-ai="0"] .lk-pv .lk-grp.ai{grid-template-columns:minmax(0,1fr);column-gap:0}
+#device[data-bs-ai="tailsvg"][data-av-ai="0"] .lk-pv .lk-grp.ai .lk-hd i{display:none}
+#device[data-bs-ai="tailsvg"][data-av-ai="0"] .lk-pv .lk-grp.ai .lk-col{grid-column:1}
+#device[data-bs-me="tailsvg"][data-av-me="0"] .lk-pv .lk-grp.me{grid-template-columns:minmax(0,1fr);column-gap:0}
+#device[data-bs-me="tailsvg"][data-av-me="0"] .lk-pv .lk-grp.me .lk-hd i{display:none}
 /* [位置:phone-talk.css·.lk-ibw] [设置页预览迷你输入栏（1:1 复刻聊天页 composer）] [2026-11-02：预览要和聊天页输入框一样——plus 36px 猫 / field 用同一套圆角高度背景变量 / send 44px 纸飞机，尺寸全部照抄真机（.composer .plus 36px 见 phone-apps.css、.tk-send 44px 见上方 183 行、field 内边距 0 5px 0 15px 同款）；三档预设规则与真机 .composer 并排复刻；预览底固定浅色，不做 cbgdark 反色（真机深背景下输入栏变色由 --tk-sendink 机制管，预览不涉及）] [注释时间 2026-11-02] */
+.lk-pvib::after{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(to bottom,rgba(var(--cbg-tint-bot,var(--sh)),.18) 0%,rgba(var(--cbg-tint-bot,var(--sh)),.52) 100%)}
 .lk-pv .lk-ibw{display:flex;align-items:flex-end;gap:8px;margin:10px 2px 0}
-.lk-pv .lk-ibw .lk-plus{width:var(--ibh,44px);height:var(--ibh,44px);margin-bottom:0;border-radius:50%;flex:none;display:grid;place-items:center;background:rgba(255,255,255,calc(.62*var(--wk)));border:.5px solid rgba(255,255,255,calc(.95*var(--wk)));box-shadow:0 3px 10px rgba(96,120,160,.12)}   /* [2026-11-06] 真机 .plus 改成跟输入框等高（--ibh），预览同步；圆钮与输入框底边齐平 */
-.lk-pv .lk-ibw .lk-plus svg{width:calc(var(--ibh,44px)*.6);height:calc(var(--ibh,44px)*.6);stroke:var(--ink);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.lk-pv .lk-ibw .field{flex:1;min-width:0;display:flex;align-items:flex-end;gap:6px;min-height:var(--ibh,44px);padding:0 5px 0 15px;border-radius:var(--ibr,21px);background:rgba(255,255,255,calc(.62*var(--wk)));border:.5px solid rgba(42,48,66,.14);box-shadow:0 3px 10px rgba(96,120,160,.08)}
-.lk-pv .lk-ibw .field span{flex:1;align-self:stretch;display:flex;align-items:center;font-size:max(var(--tk-fs,15px),16px);letter-spacing:.02em;color:var(--ink3);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}   /* [2026-11-06 对齐真机] 真机 textarea 是 font-size:max(--tk-fs,16px)（phone-talk.css:1090）且文字在框里垂直居中；预览原来 15px、还跟着 align-items:flex-end 贴底，所以看着"字更小、位置更低" */
-#device[data-theme="dark"]:not(.cbgdark) .lk-pv .lk-ibw .field{background:rgba(255,255,255,.72);border-color:rgba(42,48,66,.16)}
-#device[data-theme="dark"]:not(.cbgdark) .lk-pv .lk-ibw .field span{color:rgba(42,48,66,.62)}
-#device[data-theme="dark"]:not(.cbgdark) .lk-pv .lk-ibw .lk-plus{background:rgba(255,255,255,.72);border-color:rgba(42,48,66,.16)}
-#device[data-theme="dark"]:not(.cbgdark) .lk-pv .lk-ibw .lk-plus svg,#device[data-theme="dark"]:not(.cbgdark) .lk-pv .lk-ibw .lk-send svg{stroke:#33406a}
-/* [2026-11-02：发送键没有蓝底——真机 1058 行把发送键去底成裸飞机（23px，颜色跟 --tk-sendink 反背景深浅），预览照抄 183 行旧蓝底是抄错对象；预览浅底=--tk-sendink 默认深蓝 #33406a，同真机浅背景观感] */
-.lk-pv .lk-ibw .lk-send{width:34px;height:34px;margin:0 5px 5px 4px;flex:none;display:grid;place-items:center;background:none;box-shadow:none}   /* [2026-11-06 对齐真机] 真机气泡主题的发送键是 34×34、贴着输入框右下角（margin 0 5px 5px 4px，phone-talk.css:420），图标 23px（1074 行）。预览原来抄的是旧「蓝球 44×44」那版（183 行），盒子比真机大一圈，所以看着按钮和输入框的比例不对 */
-.lk-pv .lk-ibw .lk-send svg{width:23px;height:23px;stroke:var(--tk-btnink,#33406a);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-#device[data-ib=glass] .lk-pv .lk-ibw .field{background:rgba(255,255,255,calc(.32*var(--wk)));border-color:rgba(255,255,255,calc(.85*var(--wk)));-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);box-shadow:0 6px 24px rgba(96,120,160,.1),inset 0 1px 0 rgba(255,255,255,calc(.9*var(--wk)))}
-#device[data-ib=glass] .lk-pv .lk-ibw .lk-plus{background:rgba(255,255,255,calc(.32*var(--wk)));border-color:rgba(255,255,255,calc(.85*var(--wk)));-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);box-shadow:0 6px 18px rgba(96,120,160,.1),inset 0 1px 0 rgba(255,255,255,calc(.9*var(--wk)))}
-#device[data-ib=moon] .lk-pv .lk-ibw .field{background:transparent;border-color:transparent;box-shadow:none;border-bottom:1px solid color-mix(in srgb,var(--ink) 20%,transparent);border-radius:calc(var(--ibr,21px)*.6)}
+.lk-pv .lk-ibw .lk-plus{width:var(--ibh,44px);height:var(--ibh,44px);margin-bottom:0;border-radius:50%;flex:none;display:grid;place-items:center;border:.5px solid transparent}
+.lk-pv .lk-ibw .lk-plus svg{width:calc(var(--ibh,44px)*.6);height:calc(var(--ibh,44px)*.6);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.lk-pv .lk-ibw .field{flex:1;min-width:0;display:flex;align-items:flex-end;gap:6px;min-height:var(--ibh,44px);padding:0 5px 0 15px;border:.5px solid transparent}
+.lk-pv .lk-ibw .field span{flex:1;align-self:stretch;display:flex;align-items:center;font-size:max(var(--tk-fs,15px),16px);letter-spacing:.02em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.lk-pv .lk-ibw .lk-send{width:34px;height:34px;margin:0 5px 5px 4px;flex:none;display:grid;place-items:center;background:none;box-shadow:none;opacity:.48}
+.lk-pv .lk-ibw .lk-send svg{width:23px;height:23px;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 /* [位置:phone-talk.css·预览旧类名兼容] [旧缓存 HTML 的 tk-send 也按裸飞机压平] [手机上还跑着旧 phone-pages.js（按钮 class=tk-send）时，全局 183 蓝底/395 蓝飞机 !important 会命中预览按钮（预览不在 .tk 内、躲开 1058 去底规则）→ 蓝球；这里同 important+更高特异性压回裸飞机，缓存自然过期后可删] [注释时间 2026-11-02] */
 .lk-pv .lk-ibw .tk-send{background:none!important;box-shadow:none!important;border-radius:0}
 .lk-pv .lk-ibw .tk-send svg{width:23px!important;height:23px!important;stroke:var(--tk-btnink,#33406a)!important}
@@ -1743,8 +1979,11 @@ html #device .ses-pop.tk-cfg .nw#tkStSave{background:rgba(125,156,207,.16);color
 .tk-ad .adrm:disabled{opacity:.5}
 @media (prefers-reduced-motion:reduce){.tk-ad .adc,.tk-ad .adv,.tk-alarm,.tk-ad .adseg::before,.tk-ad .adsw,.tk-ad .adsw::after,.tk-ad .adpw,.tk-ad .adpi,.tk-ad .adpt em{transition-duration:.01s!important}.tk-alarm.fly,#tkMore.bump{animation:none}}
 
-/* [位置:phone-talk.css·.tk-ver / .tk-vin / .tk-eo] [同会话版本条「‹ 2/3 ›」与编辑弹窗「仅保存」开关] [11-10：版本条挂在有版本的用户消息下面，小而淡，箭头 24px 热区、按下缩一下；切换后后面的内容整体淡入上浮（.tk-vin，逐组错开）；版本数增加那一次条本身轻弹（.tk-ver.pop）；开关用圆角矩形（用户偏好：不做圆的），按下滑块带弹簧；减弱动态时全部关动画] [注释时间 2026-11-10] */
-.tk-ver{display:inline-flex;align-items:center;gap:1px;height:24px;margin:4px 2px 0;border-radius:8px;color:var(--ink3);font-size:11.5px;line-height:1;user-select:none;-webkit-user-select:none;transition:opacity .2s}
+/* [位置:phone-talk.css·.tk-ver / .tk-vin / .tk-eo] [同会话双层版本条「‹ 2/3 ›」与编辑弹窗「仅保存」开关] [11-10 初版；2026-11-26 改为双层挂载（用户编辑挂用户下、AI 重生成挂 AI 下），颜色随聊天背景深浅 #device.cbgdark 自适应，防夜间浅壁纸看不清；默认圆角带侧边头像时 AI 侧版本条与气泡左沿对齐] [注释时间 2026-11-10；2026-11-26 改] */
+.tk-ver{display:inline-flex;align-items:center;gap:1px;height:24px;margin:4px 2px 0;border-radius:8px;color:rgba(34,42,62,.58);font-size:11.5px;line-height:1;user-select:none;-webkit-user-select:none;transition:opacity .2s}
+#device.cbgdark .tk-ver{color:rgba(255,255,255,.64)}
+#device[data-bs-ai="def"]:not([data-av-ai="0"]) .tk:not(.tkmin) .tk-g.top.ai .tk-ver-ai{margin-left:45px}
+#device[data-bs-me="def"]:not([data-av-me="0"]) .tk:not(.tkmin) .tk-g.top.me .tk-ver-user{margin-right:45px}
 .tk-ver button{display:grid;place-items:center;min-width:24px;height:24px;padding:0;border:0;border-radius:8px;background:none;color:inherit;font:inherit;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;transition:background .18s,transform .22s var(--spring),opacity .18s}
 .tk-ver button:active{transform:scale(.88);background:rgba(125,156,207,.16)}
 .tk-ver button[disabled]{opacity:.28;pointer-events:none}
@@ -1776,13 +2015,54 @@ html #device .ses-pop.tk-cfg .nw#tkStSave{background:rgba(125,156,207,.16);color
 .tk-lb.show .x{opacity:.94;transform:none}
 .tk-lb .x svg{width:15px;height:15px;stroke:#fff;stroke-width:1.8;fill:none;stroke-linecap:round}
 
-/* [位置:phone-talk.css·极简「…」菜单原点] [从「更多」按钮右上角长出来、并压住这个按钮] [11-20：菜单要以那个按钮为起点——菜单的右上角就是起点、从那儿变大，位置直接遮挡住按钮。只改极简，月夜玻璃那条 .tk-mo .tk-pan 一字不动] [注释时间 2026-11-20] */
-html.min-layout .tk-mo .tk-pan{top:calc(var(--sat) + 8px);right:14px;left:auto;width:min(300px,calc(100% - 28px));max-height:78%;transform-origin:100% 0}
-html.min-layout .tk-mo:not(.show) .tk-pan{transform:scale(.76)}
-
-/* 极简下这个面板是实色纸面（月夜玻璃保持毛玻璃不动）：面板右上角要压住「更多」按钮，底下的三个点不能透出来 */
-html.min-layout .tk-mo .tk-pan{background:#ffffff}
-html.min-layout #device[data-theme="dark"] .tk-mo .tk-pan{background:#222222}
+/* [位置:phone-talk.css·极简「…」菜单下移磨砂] [2026-11-26：下移至顶栏按钮下方露出顶栏按钮，改为半透明磨砂玻璃材质（适配日夜）] */
+html.min-layout .tk-mo .tk-pan{top:calc(var(--sat) + 60px);right:14px;left:auto;width:min(300px,calc(100% - 28px));max-height:74%;transform-origin:100% 0;background:rgba(255,255,255,.74);-webkit-backdrop-filter:blur(26px) saturate(170%);backdrop-filter:blur(26px) saturate(170%);border:.5px solid rgba(255,255,255,.62);box-shadow:0 18px 46px rgba(30,40,65,.18)}
+html.min-layout .tk-mo:not(.show) .tk-pan{transform:scale(.84)}
+html.min-layout #device[data-theme="dark"] .tk-mo .tk-pan{background:rgba(18,18,22,.76);border-color:rgba(255,255,255,.12);box-shadow:0 18px 46px rgba(0,0,0,.52)}
+/* [位置:phone-talk.css·聊天页顶部会话菜单下移磨砂] [2026-11-26：点击会话标题弹出的 .ses-pop .box 统一下移露出顶栏三按钮，改为半透明磨砂材质；2026-11-27 补排除 .tk-cfg 避免覆盖状态机配置弹窗的居中定位] */
+#device .tk .ses-pop:not(.cf):not(.mcp):not(.sub):not(.tk-cfg) .box{top:calc(var(--sat,0px) + 60px);background:rgba(var(--sh),.72);-webkit-backdrop-filter:blur(26px) saturate(170%);backdrop-filter:blur(26px) saturate(170%);border:.5px solid rgba(255,255,255,.55);box-shadow:0 18px 46px rgba(30,40,65,.18)}
+#device[data-theme="dark"] .tk .ses-pop:not(.cf):not(.mcp):not(.sub):not(.tk-cfg) .box{background:rgba(26,28,36,.68);border-color:rgba(255,255,255,.14);box-shadow:0 18px 46px rgba(0,0,0,.38)}
+html.min-layout #device .tk .ses-pop:not(.cf):not(.mcp):not(.sub):not(.tk-cfg) .box{background:rgba(255,255,255,.74);-webkit-backdrop-filter:blur(26px) saturate(170%);backdrop-filter:blur(26px) saturate(170%);border:.5px solid rgba(255,255,255,.62)}
+html.min-layout #device[data-theme="dark"] .tk .ses-pop:not(.cf):not(.mcp):not(.sub):not(.tk-cfg) .box{background:rgba(18,18,22,.76);border-color:rgba(255,255,255,.12)}
+/* [位置:phone-talk.css·气泡顶栏与加号八宫格跟随 AI 气泡] [2026-11-26：顶栏三按钮与加号八宫格默认跟随 AI 气泡底色/透明度/模糊度/字色，八宫格按钮文字改柔和灰字] */
+#device .tk:not(.tkmin) .tk-top .tk-cb,
+#device .tk:not(.tkmin) .tk-top .tk-nm{background:color-mix(in srgb,var(--bai,#f6f9ff) calc(var(--tk-ai-a,1)*100%),transparent);-webkit-backdrop-filter:blur(max(var(--tk-ai-bl,0px),12px)) saturate(160%);backdrop-filter:blur(max(var(--tk-ai-bl,0px),12px)) saturate(160%);border:.5px solid color-mix(in srgb,var(--tk-ai-ink,var(--bai-ink,var(--ink))) 16%,transparent);color:var(--tk-ai-ink,var(--bai-ink,var(--ink)))}
+#device .tk:not(.tkmin) .tk-top .tk-cb svg{stroke:var(--tk-ai-ink,var(--bai-ink,var(--ink)))}
+#device .tk:not(.tkmin) .tk-top .tk-nm svg{stroke:color-mix(in srgb,var(--tk-ai-ink,var(--bai-ink,var(--ink))) 62%,transparent)}
+#device .tk:not(.tkmin) .tk-plus i{background:color-mix(in srgb,var(--bai,#f6f9ff) calc(var(--tk-ai-a,1)*100%),transparent);-webkit-backdrop-filter:blur(max(var(--tk-ai-bl,0px),12px)) saturate(160%);backdrop-filter:blur(max(var(--tk-ai-bl,0px),12px)) saturate(160%);border:.5px solid color-mix(in srgb,var(--tk-ai-ink,var(--bai-ink,var(--ink))) 16%,transparent);box-shadow:0 4px 14px rgba(40,52,80,.12)}
+#device .tk:not(.tkmin) .tk-plus svg{stroke:var(--tk-ai-ink,var(--bai-ink,var(--ink)))}
+#device .tk:not(.tkmin) .tk-plus span{color:#5e6574}
+#device.cbgdark .tk:not(.tkmin) .tk-plus span{color:rgba(210,216,228,.76);text-shadow:0 1px 4px rgba(0,0,0,.45)}
+/* [位置:phone-talk.css·极简用户操作条与消息吸顶占位] [2026-11-26：极简用户气泡下方右对齐「时间差 + 复制 + …」；双主题最新用户消息吸顶弹性占位] */
+.tkmin .mn-act.me{justify-content:flex-end;margin:calc(var(--tk-fs,15px)*.18) calc(var(--tk-fs,15px)*-.3) 0 0}
+.tkmin .mn-act.me .mn-tm{font-size:11px;line-height:1;color:var(--mn-ink3);margin-right:4px;white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:.01em}
+.tk-pinpad{flex:none;width:100%;height:0;pointer-events:none}
+/* [位置:phone-talk.css·输入栏图标精修与手写体英文占位符] [2026-11-26：猫猫与发送图标缩小调细，占位符用会话抽屉 Love 同款 PH Hand 字体；手写体 x-height 偏小且基线偏高，字号按 --tk-fs 放大并修正单行空态行高/内边距使占位字视觉垂直居中] */
+#device .tk:not(.tkmin) .composer>.plus,
+#device .lk-pv .lk-ibw .lk-plus{width:34px;overflow:visible}
+#device .tk:not(.tkmin) .composer>.plus svg,
+#device .lk-pv .lk-ibw .lk-plus svg{width:21px;height:21px;stroke-width:1.4;overflow:visible;filter:drop-shadow(0 2px 6px rgba(70,90,130,var(--ib-sh,.08)))}
+#device .tk:not(.tkmin) .composer>.plus svg:first-child path:first-of-type,
+#device .lk-pv .lk-ibw>.lk-plus svg path:first-of-type,
+#device .tk:not(.tkmin) .composer>.plus svg+svg path,
+#device .tk:not(.tkmin) .composer>.plus svg+svg circle{fill:color-mix(in srgb,var(--ib-c,#fff) calc(var(--ib-cat-a,var(--ib-a,62))*1%),transparent)}
+#device .tk:not(.tkmin) .composer .field.multi .plus,
+#device .lk-pv .lk-ibw .field.multi .lk-plus{width:34px;height:34px;margin:4px 0 4px -6px;background:transparent!important;border-color:transparent!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+#device .tk:not(.tkmin) .composer .field.multi .plus svg,
+#device .lk-pv .lk-ibw .field.multi .lk-plus svg{width:21px;height:21px;stroke-width:1.4;stroke:var(--ib-sendink,#242b3d);filter:none}
+#device .tk:not(.tkmin) .composer .field.multi .plus svg path,
+#device .tk:not(.tkmin) .composer .field.multi .plus svg circle,
+#device .lk-pv .lk-ibw .field.multi .lk-plus svg path{fill:none!important}
+.lk-pv .lk-ibw .field.multi{flex-wrap:wrap;align-items:flex-end;padding:0 5px 2px 15px}
+.lk-pv .lk-ibw .field.multi span{flex:1 0 100%;align-self:auto;padding:9px 6px 2px 0;line-height:calc(var(--ib-phfs,clamp(20px,calc(var(--tk-fs,15px)*1.48),26px))*1.3)}
+.lk-pv .lk-ibw .field.multi .lk-send{margin:0 5px 4px auto}
+#device .tk:not(.tkmin) .composer .field .tk-send svg,
+#device .lk-pv .lk-ibw .lk-send svg{width:19px!important;height:19px!important;stroke-width:1.4!important}
+#device .tk .field textarea{font-size:var(--tk-fs,15px)}
+#device .tk:not(.tkmin) .composer .field textarea:placeholder-shown{line-height:calc(var(--ib-phfs,clamp(20px,calc(var(--tk-fs,15px)*1.48),26px))*1.3);padding:9px 0 5px}
+#device .tkmin .composer .field textarea:placeholder-shown{line-height:calc(var(--ib-phfs,clamp(20px,calc(var(--tk-fs,15px)*1.48),26px))*1.3);min-height:0;padding:2px 8px 0 4px}
+#device .tk .field textarea::placeholder{font-family:"PH Hand",Georgia,serif;font-size:var(--ib-phfs,clamp(20px,calc(var(--tk-fs,15px)*1.48),26px));line-height:inherit;letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#device .lk-pv .lk-ibw .field span{font-family:"PH Hand",Georgia,serif;font-size:var(--ib-phfs,clamp(20px,calc(var(--tk-fs,15px)*1.48),26px));line-height:1.3;letter-spacing:.02em;padding-top:2px}
 
 /* [位置:phone-talk.css·tk-qbar] [气泡主题引用预览条：输入框上方独立层] [2026-11-24：旧版 flex:1 0 100% 把 textarea 的单行宽度挤成 0；改为绝对定位于 field 上方，不再参与输入框、多行按钮行的 flex 排版。保留发送者前缀、单行截断、圆角矩形取消按钮和 quoteDark 明暗判定；独立高可读磨砂底 + 细边 + transform/opacity 出现动效。极简主题不启用] [注释时间 2026-11-23；2026-11-24 改] */
 .tk:not(.tkmin) .composer .field .tk-qbar{--qink:#1e2433;--qink2:rgba(30,36,51,.76);--qbg:rgba(250,249,246,.94);--qline:rgba(30,36,51,.13);--qacc:#6679a8;position:absolute;left:8px;right:8px;bottom:calc(100% + 8px);z-index:5;display:flex;align-items:center;gap:7px;flex:none;width:auto;max-width:none;min-width:0;box-sizing:border-box;margin:0;padding:7px 8px 7px 10px;border:.5px solid var(--qline);border-left:2px solid var(--qacc);border-radius:12px;background:var(--qbg);color:var(--qink);box-shadow:0 6px 18px rgba(31,42,66,.12);-webkit-backdrop-filter:blur(18px) saturate(1.1);backdrop-filter:blur(18px) saturate(1.1);font-size:12.5px;line-height:20px;transform-origin:50% 100%;animation:tkqbar-in .2s cubic-bezier(.2,.8,.2,1)}

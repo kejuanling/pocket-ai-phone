@@ -25,11 +25,9 @@ const EMBED_TIMEOUT_MS = 12000;
 let vectorCache = null;
 let vibeVectorCache = null;
 
-// event 的 vibe 是注入链语义补充；fact/rule 不依赖 triggers/vibe。
+/* [位置:memory/memory-v2-vectors.js·embedText] [纯正文向量嵌入] [2026-11-28：记忆池去分类去 vibe，向量嵌入统一用纯正文 text] [注释时间 2026-11-28] */
 function embedText(r) {
-  const base = String(r && r.kind || "") + "：" + String(r && r.text || "");
-  const vibe = r && r.kind === "event" && typeof r.vibe === "string" && r.vibe.trim() ? r.vibe.trim() : null;
-  return base + (vibe ? "，情景：" + vibe : "");
+  return String(r && r.text || "").trim();
 }
 
 function vecMap() {

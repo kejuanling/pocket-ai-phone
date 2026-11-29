@@ -88,15 +88,22 @@ P.sheet=function(win,o){
       if(!v&&!urls.length){ P.shake(sh); return; }
     } else if(!v){ P.shake(sh); return; }
     sending=true; btn.disabled=true; btn.classList.add('busy');
+    /* [位置:phone-kit.js·P.sheet doneSubmit] [提交成功后立即通知清理草稿] [2026-11-26：带图发日记异步接口常超 400ms，phone-draft.js 旧版固定 400ms 轮询判断失效导致下次新建遗留上次正文；成功时显式打标、触发 ph:submitted 并清空输入框后再 close] */
+    function doneSubmit(){
+      el.dataset.submitted='1';
+      try{ el.dispatchEvent(new CustomEvent('ph:submitted')); }catch(_){}
+      ta.value='';
+      close();
+    }
     var ret;
     try{ ret=gd?o.onSubmit(v,urls):o.onSubmit(v); }
     catch(e){ sending=false; btn.disabled=false; btn.classList.remove('busy'); throw e; }
     if(ret===false){ sending=false; btn.disabled=false; btn.classList.remove('busy'); return; }
     if(ret&&typeof ret.then==='function'){
-      ret.then(function(){ close(); },function(){ sending=false; btn.disabled=false; btn.classList.remove('busy'); P.shake(sh); });
+      ret.then(function(){ doneSubmit(); },function(){ sending=false; btn.disabled=false; btn.classList.remove('busy'); P.shake(sh); });
       return;
     }
-    close();
+    doneSubmit();
   });
   /* [位置:phone-kit.js·P.sheet 键盘避让] [发表器抬 bottom 不占 transform] [10-28：发表器接拉高后 transform 归拖动用，键盘避让改抬 bottom（skin 的 .kbup 规则被内联覆盖，行为不变）；短输入板保持原 transform 方式。10-31：两档化（自然高⇄满高），不记档] [注释时间 2026-10-28；2026-10-31 两档化] */
   var unkb=null;
@@ -309,7 +316,7 @@ function hasAny(){ if(read()) return true; var L=['ph.look.v2','ph.bubble.v1','p
 function clearLegacy(){ LEGACY.forEach(function(k){ try{ localStorage.removeItem(k); }catch(e){} }); }
 P.chatTheme={KEY:KEY,
   /* SCHEMA：字段缺省唯一定义点。look=气泡细调全字段（原 phone-pages·LDEF；PatG=生成器参数串 g1|款式|角度|透明度|底色|色1,色2,色3|色带宽，Pat='gen' 时生效；Ls 线框样式 none/solid/dash/wave、Lw 粗细px、Lc 颜色空=跟气泡色、PatS 密度=tile边长px、PatC 图案色）、bubble=气泡底色/圆角/背景（原 phone-bubble·DEF）；bgimg/style/cn/en 为原散键缺省 */
-  SCHEMA:{look:{sync:0,aiA:100,meA:100,aiBl:0,meBl:0,aiSh:16,meSh:30,aiInk:'',meInk:'',fs:15,bs:'def',ib:'def',ibr:21,ibh:44,av:1,avPos:'top',aiMaxW:90,meMaxW:80,aiLs:'none',aiLw:2,aiLd:50,aiLc:'',aiLo:100,aiHsqR:11,meLs:'none',meLw:2,meLd:50,meLc:'',meLo:100,meHsqR:11,aiPat:'none',aiPatS:16,aiPatC:'',mePat:'none',mePatS:16,mePatC:'',aiPatG:'',mePatG:'',aiPatO:100,mePatO:100},   /* [2026-11-16 批2 E7] look 加 aiLo/meLo 线框透明度（缺省 100=原样，老存档没这字段渲染零变化）；[2026-11-17] 加 aiHsqR/meHsqR 两方两圆方角固定值（缺省 11 已确定；老存档缺字段读缺省，选了 hsq 的边会从旧公式≈4.5 变 11——即本次改动目的）；[2026-11-23] 加 aiMaxW/meMaxW（气泡最大宽度，缺省 90/80）与 avPos（头像位置 top/side，缺省 top） */
+  SCHEMA:{look:{sync:0,aiA:100,meA:100,aiBl:0,meBl:0,aiSh:16,meSh:30,aiInk:'',meInk:'',fs:15,bs:'def',ibCustom:0,ibr:21,ibh:44,ibSh:8,ibBm:'full',ibLs:'solid',ibLw:0.5,ibLd:50,ibLo:14,ibLc:'',ibBgType:'solid',ibBg:'',ibA:62,ibBl:0,ibPat:'none',ibPatG:'',ibPatS:22,ibPatO:100,ibPatC:'',ibInk:'',ibBtnInk:'',ibPhFs:0,ibTwoRow:0,av:1,aiAv:1,meAv:1,aiMaxW:90,meMaxW:80,aiLs:'none',aiLw:2,aiLd:50,aiLc:'',aiLo:100,aiSmsR:5,meLs:'none',meLw:2,meLd:50,meLc:'',meLo:100,meSmsR:5,aiPat:'none',aiPatS:16,aiPatC:'',mePat:'none',mePatS:16,mePatC:'',aiPatG:'',mePatG:'',aiPatO:100,mePatO:100},   /* [2026-11-16 批2 E7] look 加 aiLo/meLo 线框透明度；[2026-11-23] 加 aiMaxW/meMaxW；[2026-11-26] 删旧输入框三选 ib，默认跟随 AI 气泡材质与字色（ibCustom=0），支持完整 DIY（ibBm·ibLs·ibLw·ibLd·ibLo·ibLc·ibBgType·ibBg·ibA·ibBl·ibPatG·ibSh·ibInk·ibBtnInk） */
     bubble:{me:'#7298d6',ai:'#f6f9ff',a:1,aiR:15,meR:15,shadow:true,blur:0,bg:'',bgDark:false,clear:100,veil:0},bgimg:'',style:'bubble',cn:'',en:'',
     /* [2026-11-14 第 27 条] cthemes=自定义主题存档：[{id,name,ts,look,bubble,bgimg}]（月夜玻璃三段快照，bgimg 只存地址），上限 20 条、新的在前；缺省 []，旧数据无此段照常读 */
     cthemes:[]},

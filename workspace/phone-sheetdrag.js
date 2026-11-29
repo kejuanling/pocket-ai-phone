@@ -42,7 +42,10 @@
         if(pane.style.height) return true;
         var h=pane.parentNode, r=h&&h.getBoundingClientRect?h.getBoundingClientRect():null, H=(r&&r.height)||window.innerHeight||800;
         if(pane.getBoundingClientRect().height>H*.62) return true;
-        var sc=pane.querySelector('.sb,.sc,.tl,.pg-sc'); return !!(sc&&sc.scrollHeight>sc.clientHeight+4);
+        /* 2026-11-26：同步检测内部 textarea 与列表滚动容器的溢出——文本被裁的抽屉（标星编辑/编辑候选/记忆等）也可拉高，短文本抽屉仍保持矮抽屉不可拉高 */
+        var scs=pane.querySelectorAll('.sb,.sc,.tl,.pg-sc,textarea,.mp-sc,.dp-l,.smpv,.fm-l,.wk5-raw,.wk5-ps,.pv-tl');
+        for(var k=0;k<scs.length;k++) if(scs[k].scrollHeight>scs[k].clientHeight+4) return true;
+        return false;
       };
       legacy(pane,close,function(){ return !tall(); });
       return stretch(pane,close,Object.assign({},opts.stretch,{gate:tall}));
@@ -141,7 +144,9 @@
       if(nat){ if(!pane.style.height) natH=pane.scrollHeight||0; pane.style.maxHeight='none'; if(curLv===0) cur=Math.max(96,Math.min(natH,pxOf(levels[1],1))); }
       var h0=cur||pane.getBoundingClientRect().height;
       d={y:e.clientY,id:e.pointerId,h0:h0,t:performance.now(),raw:0};
-      drag=true; pane.classList.add('dw-fit');   /* 拖动期间内容盒子就跟着高度放开，落回最低档再摘 */
+      drag=true;
+      /* 2026-11-26：自然档起手先不加 dw-fit（避免轻点或往下拖关时，文本框下方按钮/设置行瞬跳出屏底）；真正往上拉过阈值或落入满高档再开 */
+      if(curLv>0) pane.classList.add('dw-fit');
       /* 起手这一次重排：把高度撑到最高档，之后所有帧只动 transform */
       maxPx=capPx();
       pane.style.transition='none';
@@ -155,6 +160,7 @@
       if(!d||e.pointerId!==d.id) return;
       var raw=e.clientY-d.y, visual=d.h0-raw;      /* 往上拉（raw<0）=> 露得更高 */
       d.raw=raw;
+      if(raw<-10&&!pane.classList.contains('dw-fit')) pane.classList.add('dw-fit');
       if(visual>maxPx) visual=maxPx+(1-Math.exp(-(visual-maxPx)/90))*6;          /* 到顶：轻微阻尼 */
       else if(visual<minPx){ var over=minPx-visual; visual=minPx-(1-Math.exp(-over/90))*34; }   /* 低于最低档：橡皮筋，松手可关 */
       frame(visual);
@@ -174,6 +180,8 @@
       var visualNow=maxPx-pendingY;              /* 最后一帧露出的高度（pointerdown 时已初始化成当前档） */
       var idx=snapIdx(isFinite(visualNow)&&visualNow>0?visualNow:dd.h0);
       var target=pxOf(levels[idx],idx);   /* 必须带 idx：nat 分支靠 i===0 识别自然档，漏传会算成 hostH*levels[0]=0（10-28 起就有的老 bug） */
+      if(idx>0) pane.classList.add('dw-fit');
+      else if(curLv===0) pane.classList.remove('dw-fit');
       /* 落位：先让 transform 平滑过渡到目标视觉位置（纯合成层，丝滑），到位后再一次性切真实 height */
       pane.style.transition=TF_SPRING;
       pane.style.transform='translateY('+Math.round(maxPx-target)+'px)';

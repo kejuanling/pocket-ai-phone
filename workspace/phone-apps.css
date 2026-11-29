@@ -106,7 +106,10 @@
 @keyframes shspin{to{transform:rotate(360deg)}}
 
 /* ================= 日记 · 朋友圈 ================= */
-.dy .topbar{position:absolute;top:0;left:0;right:0;z-index:6;padding:calc(var(--sat) + 8px) 12px 8px;display:flex;align-items:center;justify-content:space-between;transition:background .3s,box-shadow .3s,backdrop-filter .3s}
+/* [位置:phone-apps.css·.dy .topbar] [提升顶栏合成层并扩大返回/写日记按钮热区] [2026-11-26：修复返回与编辑按钮点击不灵敏——顶栏独立合成层压在 .scroll/.cover 之上、中间空白穿透不挡封面滚动、两钮 ::after 各扩 10px 触控热区且 touch-action:manipulation] */
+.dy .topbar{position:absolute;top:0;left:0;right:0;z-index:12;padding:calc(var(--sat) + 8px) 12px 8px;display:flex;align-items:center;justify-content:space-between;pointer-events:none;transform:translateZ(0);-webkit-transform:translateZ(0);transition:background .3s,box-shadow .3s,backdrop-filter .3s}
+.dy .topbar .back,.dy .topbar .ibtn{position:relative;z-index:2;pointer-events:auto;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.dy .topbar .back::after,.dy .topbar .ibtn::after{content:"";position:absolute;inset:-10px}
 .dy .topbar .ttl{position:absolute;left:0;right:0;text-align:center;font-weight:600;font-size:16px;opacity:0;transition:opacity .25s;pointer-events:none}
 .dy .topbar.solid{background:rgba(var(--sh),.78);-webkit-backdrop-filter:blur(22px) saturate(170%);backdrop-filter:blur(22px) saturate(170%);box-shadow:0 .5px 0 rgba(42,48,66,.08)}
 .dy .topbar.solid .ttl{opacity:1}

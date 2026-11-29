@@ -90,4 +90,23 @@ module.exports = function registerMemoryReviewRoutes(app, { basicAuth, admission
     if (!r.ok) return reply.code(400).send({ error: r.error });
     return reply.send({ success: true, action: "rejected_by_review", reason: r.reason });
   });
+
+  /* [位置:routes/memory-review.js·approve-all] [待审队列一键入池] [2026-11-28：待审页加「一键入池」按钮，批量将全部 pending_review 候选（不含 manual_direct）裁决通过入库] [注释时间 2026-11-28] */
+  app.post("/admin/memory-review/queue/approve-all", auth, async (req, reply) => {
+    if (!ready()) return reply.code(503).send({ error: "memory-v2 admission 未初始化" });
+    const list = admission.executorMain.listQueue("pending_review").filter((q) => q.source !== "manual_direct");
+    let approved = 0;
+    let failed = 0;
+    const errors = [];
+    for (const q of list) {
+      const r = admission.resolveReview(q.id, "approve", {});
+      if (r && r.ok) {
+        approved++;
+      } else {
+        failed++;
+        errors.push({ id: q.id, error: (r && r.error) || "approve failed" });
+      }
+    }
+    return reply.send({ success: true, total: list.length, approved, failed, errors: errors.slice(0, 10) });
+  });
 };

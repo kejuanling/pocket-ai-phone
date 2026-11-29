@@ -33,9 +33,12 @@ P.chatStyle={LIST:[{id:'bubble',name:'气泡',desc:'默认 · 蓝色气泡，头
     {id:'noserif',name:'思源宋体',desc:'宋体 · 稳，像书',fam:'"CF Noto Serif"',css:'fonts/chat/noserif/f.css',tail:SERIF},
     {id:'zhuque',name:'朱雀仿宋',desc:'仿宋 · 秀气',fam:'"CF Zhuque"',css:'fonts/chat/zhuque/f.css',tail:SERIF},
     {id:'pingfang',name:'苹方',desc:'苹果黑体 · 手机自带',fam:'"PingFang SC","Heiti SC"',tail:SANS},
+    {id:'pingfang-light',name:'苹方 · 细体',desc:'苹果细黑体 · 轻盈清爽',fam:'"PingFang SC","Heiti SC"',tail:SANS,w:300},
     {id:'misans',name:'MiSans',desc:'黑体 · 清爽',fam:'"CF MiSans"',css:'fonts/chat/misans/f.css',tail:'"PingFang SC",'+SANS}];
   var EN=[
     {id:'none',name:'不指定',desc:'英文跟着中文字体走',fam:''},
+    {id:'phhand',name:'PH Hand',desc:'Pocket 同款优雅英文手写体',fam:'"PH Hand"'},
+    {id:'dancing',name:'Dancing Script',desc:'柔和连笔英文手写体',fam:'"PHTime"'},
     {id:'spectral',name:'Spectral',desc:'细、优雅',fam:'"CF Spectral"'},
     {id:'crimson',name:'Crimson Pro',desc:'偏小、秀气',fam:'"CF Crimson"'},
     {id:'newsreader',name:'Newsreader',desc:'最像 Claude 的回复字',fam:'"CF Newsreader"'}];
@@ -55,8 +58,140 @@ P.chatStyle={LIST:[{id:'bubble',name:'气泡',desc:'默认 · 蓝色气泡，头
     apply:function(){ var cn=P.chatFont.item('cn'), en=P.chatFont.item('en'); link(EN_CSS); if(cn.css) link(cn.css);
       var s=document.documentElement.style;
       s.setProperty('--cfont',(en.fam?en.fam+',':'')+cn.fam+','+cn.tail);
-      s.setProperty('--cchain','"CF Inter",'+cn.fam+','+cn.tail); }};
+      s.setProperty('--cchain','"CF Inter",'+cn.fam+','+cn.tail);
+      s.setProperty('--cweight',String(cn.w||400)); }};
   P.chatFont.apply();
+
+  /* [位置:phone-set.js·P.globalFont] [全局界面字体：大标题 / 正文与列表项 / 副标题与提示字 / 英文与数字] [2026-11-28：与聊天页字体（P.chatFont）彻底拆开；四档各自独立存本机 ph.gfont.v1，空值=跟随默认，不覆盖聊天页正文与 Pocket 手写体] [注释时间 2026-11-28] */
+  var GF_KEY='ph.gfont.v1';
+  var GF_CN=[
+    {id:'default',name:'跟随默认',desc:'保持界面原本默认字体',fam:'',tail:''},
+    {id:'pingfang-ultralight',name:'苹方 · 纤细',desc:'苹果纤细黑体 · 轻盈克制',fam:'"PingFang SC","Heiti SC"',tail:SANS,w:200}
+  ].concat(CN);
+  var GF_EN=[
+    {id:'default',name:'跟随默认',desc:'跟随中文或系统默认数字字体',fam:''},
+    {id:'inter',name:'Inter',desc:'现代无衬线 · 清晰利落',fam:'"CF Inter"'}
+  ].concat(EN.filter(function(x){ return x.id!=='none'; }));
+  var GF_SLOTS=[
+    {key:'title',name:'大标题',desc:'页面顶栏、弹窗标题、大号主标题',kind:'cn',samp:'主题与外观'},
+    {key:'body',name:'正文与列表项',desc:'设置行主文字、按钮、输入框',kind:'cn',samp:'这是一段常规界面文字与列表项'},
+    {key:'sub',name:'副标题与提示字',desc:'说明小灰字、分组小标、时间与占位提示',kind:'cn',samp:'动态水波 · 23:40 · 随手取用的工具与记录'},
+    {key:'en',name:'英文与数字',desc:'界面英文标签、日期数字与计数',kind:'en',samp:'together since 2026.07.02 · 177'}
+  ];
+  var GF_WEIGHTS=[
+    {id:'',name:'默认'},
+    {id:'200',name:'纤细'},
+    {id:'300',name:'细体'},
+    {id:'400',name:'常规'},
+    {id:'500',name:'中等'},
+    {id:'600',name:'半粗'}
+  ];
+  var GF_WS_MAP={
+    'default':['','200','300','400','500','600'],
+    'pingfang':['','200','300','400','500','600'],
+    'pingfang-light':['','200','300','400','500','600'],
+    'pingfang-ultralight':['','200','300','400','500','600'],
+    'inter':['','400','600'],
+    'spectral':['','400','600'],
+    'crimson':['','400','600'],
+    'newsreader':['','400','500'],
+    'phhand':['','400'],
+    'dancing':['','400']
+  };
+  function gfAllowedWeights(id){ return GF_WS_MAP[id]||['','400']; }
+  function gfRead(){
+    var o={title:'default',body:'default',sub:'default',en:'default',w:{title:'',body:'',sub:'',en:''}};
+    try{
+      var j=JSON.parse(localStorage.getItem(GF_KEY)||'null');
+      if(j&&typeof j==='object'){
+        GF_SLOTS.forEach(function(sl){
+          if(j[sl.key]) o[sl.key]=String(j[sl.key]);
+          if(j.w&&j.w[sl.key]) o.w[sl.key]=String(j.w[sl.key]);
+        });
+      }
+    }catch(e){}
+    return o;
+  }
+  function gfSave(o){ try{ localStorage.setItem(GF_KEY,JSON.stringify(o)); }catch(e){} }
+  function gfList(kind){ return kind==='en'?GF_EN:GF_CN; }
+  function gfItem(kind,id){ return pick(gfList(kind),id||'default'); }
+  function gfWeightName(val){
+    for(var i=0;i<GF_WEIGHTS.length;i++) if(GF_WEIGHTS[i].id===String(val||'')) return GF_WEIGHTS[i].name;
+    return '默认';
+  }
+  P.globalFont={
+    SLOTS:GF_SLOTS, CN:GF_CN, EN:GF_EN, WEIGHTS:GF_WEIGHTS,
+    getAll:gfRead,
+    get:function(key){ return gfRead()[key]||'default'; },
+    getWeight:function(key){ return (gfRead().w&&gfRead().w[key])||''; },
+    allowedWeights:function(key,id){
+      var fid=id||P.globalFont.get(key);
+      return gfAllowedWeights(fid);
+    },
+    weightName:gfWeightName,
+    item:function(kind,id){ return gfItem(kind,id); },
+    nameOf:function(key){
+      var sl=GF_SLOTS.filter(function(x){ return x.key===key; })[0];
+      if(!sl) return '跟随默认';
+      var st=gfRead(), nm=gfItem(sl.kind,st[key]).name, w=st.w&&st.w[key];
+      return w?(nm+' · '+gfWeightName(w)):nm;
+    },
+    famAttr:function(kind,id){
+      var x=gfItem(kind,id);
+      if(x.id==='default') return 'var(--sans)';
+      var f=x.fam?x.fam+',':'';
+      return (f+(kind==='cn'?x.tail:'-apple-system,sans-serif')).replace(/"/g,"'");
+    },
+    preload:function(kind){ var L=gfList(kind); link(EN_CSS); L.forEach(function(x){ if(x.css) link(x.css); }); },
+    summary:function(){
+      var st=gfRead(), cnt=0, last='';
+      GF_SLOTS.forEach(function(sl){
+        var hasF=st[sl.key]&&st[sl.key]!=='default', hasW=!!(st.w&&st.w[sl.key]);
+        if(hasF||hasW){ cnt++; last=P.globalFont.nameOf(sl.key); }
+      });
+      if(!cnt) return '默认';
+      if(cnt===1) return last;
+      return '已自定 '+cnt+' 项';
+    },
+    set:function(key,id){
+      var st=gfRead(), nid=id||'default';
+      st[key]=nid;
+      if(st.w&&st.w[key]&&gfAllowedWeights(nid).indexOf(st.w[key])<0) st.w[key]='';
+      gfSave(st); P.globalFont.apply();
+    },
+    setWeight:function(key,w){
+      var st=gfRead(), nw=String(w||'');
+      if(nw&&gfAllowedWeights(st[key]||'default').indexOf(nw)<0) return;
+      if(!st.w) st.w={}; st.w[key]=nw; gfSave(st); P.globalFont.apply();
+    },
+    reset:function(){
+      gfSave({title:'default',body:'default',sub:'default',en:'default',w:{title:'',body:'',sub:'',en:''}}); P.globalFont.apply();
+    },
+    apply:function(){
+      var st=gfRead(), r=document.documentElement, s=r.style;
+      var enIt=gfItem('en',st.en), enFam=(enIt.id!=='default'&&enIt.fam)?enIt.fam:'';
+      if(enFam){ link(EN_CSS); s.setProperty('--gf-en',enFam+',var(--sans)'); s.setProperty('--hnum',enFam+',var(--sans)'); r.setAttribute('data-gf-en','1'); }
+      else { s.removeProperty('--gf-en'); s.removeProperty('--hnum'); r.removeAttribute('data-gf-en'); }
+      var enW=(st.w&&st.w.en)||'';
+      if(enW){ s.setProperty('--gf-en-w',enW); r.setAttribute('data-gf-en-w','1'); }
+      else { s.removeProperty('--gf-en-w'); r.removeAttribute('data-gf-en-w'); }
+      ['title','body','sub'].forEach(function(k){
+        var it=gfItem('cn',st[k]), customW=(st.w&&st.w[k])||'';
+        if(it.id!=='default'&&it.fam){
+          if(it.css) link(it.css);
+          s.setProperty('--gf-'+k,(enFam?enFam+',':'')+it.fam+','+it.tail);
+          r.setAttribute('data-gf-'+k,'1');
+        }else{
+          s.removeProperty('--gf-'+k);
+          r.removeAttribute('data-gf-'+k);
+        }
+        var effW=customW||(it.w?String(it.w):'');
+        if(effW){ s.setProperty('--gf-'+k+'-w',effW); r.setAttribute('data-gf-'+k+'-w','1'); }
+        else { s.removeProperty('--gf-'+k+'-w'); r.removeAttribute('data-gf-'+k+'-w'); }
+      });
+    }
+  };
+  P.globalFont.apply();
 })();
 
 /* ---- 公共：确认弹窗 ---- */
@@ -74,11 +209,26 @@ P.confirm=function(win,o,ok){
 /* [位置:phone-set.js·P.appear] [外观：跟随时间 / 一直白天 / 一直夜晚] [主题页选，存本机 ph_appear；「跟随时间」读天空层的 data-night（按日出日落算），天空层还没算出来之前按 19:00~06:00 兜底；夜里 #device 加 data-theme="dark"，颜色全在 phone-dark.css；切换时 #device 临时带 ap-fade 做 0.45 秒颜色过渡] [注释时间 2026-10-22] */
 var AP_KEY='ph_appear', apMode=(function(){ var v=''; try{ v=localStorage.getItem(AP_KEY)||''; }catch(e){} return v==='day'||v==='night'?v:'auto'; })(), apDark=null, apTimer=0;
 function apWant(){ if(apMode==='night') return true; if(apMode==='day') return false; if(D.hasAttribute('data-night')) return true; if(P.skyReady) return false; var h=new Date().getHours(); return h>=19||h<6; }
-function apSync(){ var d=apWant(); if(d===apDark) return; var first=apDark===null; apDark=d;
+/* [位置:phone-set.js·apSyncBar] [状态栏 theme-color 同步] [2026-11-27：状态栏只跟随全局主题（极简布局夜间 #09090b / 日间 #f3f3f1，气泡小手机布局夜间 #0f121b / 日间 #e6eef8），不再受局部聊天样式或抽屉开关干扰，并用重建 meta 节点强制 iOS Safari/PWA 重绘] */
+var _lastBarC='';
+function apSyncBar(){ var d=!!apDark, root=document.documentElement; root.classList.toggle('ph-dark',d);
+  var isMinLay=root.classList.contains('min-layout')||(!root.classList.contains('wide')&&(P.appLayout?P.appLayout.get()==='min':(P.chatStyle&&P.chatStyle.get()==='min')));
+  var c=d?(isMinLay?'#09090b':'#0f121b'):(isMinLay?'#f3f3f1':'#e6eef8');
+  if(c!==_lastBarC){
+    _lastBarC=c;
+    var oldM=document.querySelector('meta[name="theme-color"]');
+    var nm=document.createElement('meta'); nm.name='theme-color'; nm.content=c;
+    if(oldM&&oldM.parentNode){ oldM.parentNode.replaceChild(nm,oldM); } else if(document.head){ document.head.appendChild(nm); }
+  }
+  root.style.backgroundColor=c;
+  if(document.body) document.body.style.backgroundColor=c; }
+function apSync(){ var d=apWant(); if(d===apDark){ apSyncBar(); return; } var first=apDark===null; apDark=d;
   if(!first){ D.classList.add('ap-fade'); clearTimeout(apTimer); apTimer=setTimeout(function(){ D.classList.remove('ap-fade'); },480); }
   if(d) D.setAttribute('data-theme','dark'); else D.removeAttribute('data-theme');
+  apSyncBar();
+  if(P.sky&&P.sky.update) P.sky.update();
   if(P.bubble&&P.bubble.refresh) P.bubble.refresh(); }
-P.appear={LIST:[['auto','跟随时间'],['day','白天'],['night','夜晚']],get:function(){ return apMode; },isDark:function(){ return !!apDark; },sync:apSync,
+P.appear={LIST:[['auto','跟随时间'],['day','白天'],['night','夜晚']],get:function(){ return apMode; },isDark:function(){ return !!apDark; },sync:apSync,syncBar:apSyncBar,
   set:function(m){ apMode=m==='day'||m==='night'?m:'auto'; try{ localStorage.setItem(AP_KEY,apMode); }catch(e){} apSync(); }};
 apSync();
 if(S.calm) D.classList.add('calm');

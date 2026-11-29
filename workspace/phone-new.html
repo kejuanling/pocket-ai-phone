@@ -6,11 +6,26 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#e6eef8">
+<script>/* [位置:phone-new.html·首屏状态栏色同步] [2026-11-27：首帧即按本机布局与昼夜同步 theme-color 与根底色，避免 iOS 状态栏锁在气泡浅蓝 #e6eef8] */
+try{
+  var _w=window.matchMedia&&matchMedia("(min-width:760px)").matches;
+  var _ap=localStorage.getItem("ph_appear")||"auto";
+  var _h=new Date().getHours();
+  var _dk=_ap==="night"||(_ap!=="day"&&(_h>=19||_h<6));
+  var _ct=JSON.parse(localStorage.getItem("ph.chattheme.v1")||"null");
+  var _lay=(_ct&&_ct.layout)||(_ct&&_ct.style)||localStorage.getItem("ph_chat_style")||"";
+  var _mn=!_w&&_lay==="min";
+  var _c=_dk?(_mn?"#09090b":"#0f121b"):(_mn?"#f3f3f1":"#e6eef8");
+  var _m=document.querySelector('meta[name="theme-color"]'); if(_m) _m.setAttribute("content",_c);
+  document.documentElement.style.backgroundColor=_c;
+  if(_dk) document.documentElement.classList.add("ph-dark");
+  if(_mn) document.documentElement.classList.add("min-layout");
+}catch(e){}</script>
 <script>/* [位置:phone-new.html·宽屏标记] [宽屏（iPad/电脑）模式：窗口 ≥760px 宽就给 html 加 wide，去掉手机外框，改成微信 iPad 那种左右双栏；样式在 phone-wide.css，逻辑在 phone-wide.js] [10-28] [注释时间 2026-10-28] */
 try{ if(window.matchMedia&&matchMedia("(min-width:760px)").matches) document.documentElement.classList.add("wide"); }catch(e){}</script>
 <link rel="apple-touch-icon" href="/push-icon-192.png">
 <link rel="icon" href="/push-icon-192.png">
-<title>小手机 · 新版预览</title>
+<title>Rime</title>
 <style>
 :root{
   --ink:#2a3042;--ink2:rgba(42,48,66,.62);--ink3:rgba(42,48,66,.38);
@@ -30,6 +45,9 @@ try{ if(window.matchMedia&&matchMedia("(min-width:760px)").matches) document.doc
 }
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;background:#dfe8f3;color:var(--ink);font-family:var(--sans);overflow:hidden;overscroll-behavior:none;-webkit-font-smoothing:antialiased;-webkit-user-select:none;user-select:none}
+html.ph-dark,html.ph-dark body{background:#0f121b}
+html.min-layout,html.min-layout body{background:#f3f3f1}
+html.min-layout.ph-dark,html.min-layout.ph-dark body{background:#09090b}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 /* 壁纸：同一色系的冰蓝白，想换成照片就改 --wall */
 #device{--wall:linear-gradient(180deg,#eef4fb 0%,#e0eaf5 48%,#c9d8ea 100%);
@@ -199,7 +217,6 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 <link rel="stylesheet" href="phone-wf.css">
 <link rel="stylesheet" href="phone-jot.css">
 <link rel="stylesheet" href="phone-wide.css">
-<link rel="stylesheet" href="phone-trace.css">
 <link rel="stylesheet" href="phone-notes.css">
 <link rel="stylesheet" href="phone-drawer.css">
 <link rel="stylesheet" href="phone-dark.css">
@@ -367,7 +384,6 @@ var APPS={
   pulse:{n:'后台',i:'pulse',d:'他在你看不见的时候做的事。'},
   set:{n:'设置',i:'set',d:'外观、模型、语音……'},
   theme:{n:'主题',i:'theme',d:'头像名称、聊天主题、字体字号、触感震动。'},
-  trace:{n:'痕迹',i:'trace',d:'他写下的此刻，都收在这里。'},   /* [位置:phone-new.html·APPS.trace] [痕迹 app] [11-07：游戏胶囊删除换痕迹（trace_notes 可读页）；d 是 app 简介文案] [注释时间 2026-11-07] */
   wake:{n:'唤醒',i:'wake'},
   mem:{n:'记忆池',i:'mem'},
   tools:{n:'工具集',i:'tools'},
@@ -378,9 +394,8 @@ var APPS={
 function icon(id,k,idx){ var a=APPS[id]; return '<button class="app-ic tap '+(k||'')+'" '+(a.go?'data-go="'+a.go+'"':'data-app="'+id+'"')+' style="--i:'+(idx||0)+'"><div class="wrap"><div class="sq"><svg viewBox="0 0 24 24">'+ICON[a.i]+'</svg></div>'+(a.badge?'<div class="badge">'+a.badge+'</div>':'')+'</div><span>'+a.n+'</span></button>'; }
 /* [位置:phone-new.html·order] [桌面第一页顺序] [11-16：待办/唤醒/标星/记忆池/信封从桌面撤下（都有卡片等价入口，点卡片直接进页面），桌面图标只剩 笔记本/工具集/永久上下文；信封 App 同日整个删除（C1）] [注释时间 2026-11-16] */
 var order=['note','tools','perm'], gi=0;   /* 桌面第一页顺序 */
-/* [位置:phone-new.html·appOrder] [宽屏「应用」页顺序·注册表唯一来源] [批次4a：宽屏顺序原来硬编码在 phone-chats.js 的 APP_ORDER，和这里的 APPS/desktop order 三处各一份，加删 app 要改多处还容易漏（电话死项就是这么留下的）。收拢到这里，挂 window.PH.appOrder 给 phone-chats.js 引用；tests/ui/app_registry_check.js 每次构建前核对本表与 APPS 一致] [注释时间 2026-11-14] */
-/* [位置:phone-new.html·appOrder] [宽屏「应用」页顺序·注册表唯一来源] [批次4a：宽屏顺序原来硬编码在 phone-chats.js 的 APP_ORDER，和这里的 APPS/desktop order 三处各一份，加删 app 要改多处还容易漏（电话死项就是这么留下的）。收拢到这里，挂 window.PH.appOrder 给 phone-chats.js 引用；tests/ui/app_registry_check.js 每次构建前核对本表与 APPS 一致。11-16 批1：撤下 待办/唤醒/标星/后台/记忆池/信封（桌面卡片等价入口），应用页同步收窄] [注释时间 2026-11-16 改] */
-var appOrder=['todo','note','cal','diary','wake','mem','tools','star','perm','trace','pulse','theme','set'];   /* [位置:phone-new.html·appOrder] [宽屏应用页补回真页面] [11-20 晚：第四页只剩 7 个，把注册表里有真页面的全加回来 = 13；心跳/相册/小世界/推送管理/聊天无注册窗口（点了是占位页）不加；信封与提示词页已删] [注释时间 2026-11-20] */
+/* [位置:phone-new.html·appOrder] [宽屏「应用」页顺序·注册表唯一来源] [11-28 随手记12：移除痕迹页面，保留 <trace> 标签] [注释时间 2026-11-28] */
+var appOrder=['todo','note','cal','diary','wake','mem','tools','star','perm','pulse','theme','set'];
 $('#grid').innerHTML=order.map(function(id){ gi++; return icon(id,'stag',gi<=4?gi+1:gi+2); }).join('');   /* [位置:phone-new.html·grid] [删 qroom 死分支] [2026-10-27 产品确定删假文案时发现：order 数组里没有 'QROOM'，该分支永假、Quiet Room 组件从未渲染（含 CSS 两条），连 CSS 一起删] [注释时间 2026-10-27] */
 /* [位置:phone-new.html·dock] [底栏三个：聊天/主题/设置] [11-16：后台（pulse）也有卡片（第三页「后台 · 备份」），从 dock 撤下；底栏同时改更透明、去投影（见上方 #home .dock）] [注释时间 2026-11-16] */
 $('#dock').innerHTML=['chats','theme','set'].map(function(id){ return icon(id); }).join('');
@@ -419,12 +434,15 @@ function unlock(){
   home.classList.remove('behind'); home.classList.remove('enter'); void home.offsetWidth; home.classList.add('enter');
   setTimeout(setProg,200);
   locked=false;
+  /* [位置:phone-new.html·unlock] [解锁状态类 ph-unlocked] [2026-11-27：标记已解锁，供极简布局隐藏底层气泡天空层并立即同步状态栏颜色] */
+  document.documentElement.classList.add('ph-unlocked');
+  if(window.PH&&PH.appear&&PH.appear.syncBar) PH.appear.syncBar();
   if(window.PH&&PH.minLayout&&PH.minLayout.on&&!D.querySelector('.win.tk-layer')){
     PH.minLayout.openRootChat();
   }
 }
 /* [位置:phone-new.html·宽屏跳过锁屏] [宽屏直接进工作台：锁屏不显示、桌面藏起来（图标由「应用」页复用）] [10-28] [注释时间 2026-10-28] */
-if(WIDE){ lock.style.display='none'; locked=false; home.classList.remove('behind'); home.style.visibility='hidden'; home.style.pointerEvents='none'; }
+if(WIDE){ lock.style.display='none'; locked=false; document.documentElement.classList.add('ph-unlocked'); home.classList.remove('behind'); home.style.visibility='hidden'; home.style.pointerEvents='none'; }
 /* [位置:phone-new.html·前端更新原地恢复] [跳过锁屏首帧不闪] [11-21：frontUpdate 自动 reload 前把当前页状态记进 sessionStorage(ph_hot_reload，25s 有效单次消费)；重载首帧直接藏掉锁屏，等脚本就绪后原地恢复刚才所在的页面] [注释时间 2026-11-21] */
 (function(){
   try{
@@ -436,13 +454,15 @@ if(WIDE){ lock.style.display='none'; locked=false; home.classList.remove('behind
     window.__phHotRestore=st;
     if(st.unlocked){
       lock.style.display='none'; lock.style.visibility='hidden';
-      locked=false; home.classList.remove('behind');
+      locked=false; document.documentElement.classList.add('ph-unlocked'); home.classList.remove('behind');
     }
   }catch(e){}
 })();
 function relock(){
   lock.style.visibility=''; lock.style.transition='transform .5s var(--spring),opacity .4s'; lock.style.transform=''; lock.style.opacity='';
   home.classList.add('behind'); $('#progBar').style.transform='scaleX(0)'; locked=true;
+  document.documentElement.classList.remove('ph-unlocked');
+  if(window.PH&&PH.appear&&PH.appear.syncBar) PH.appear.syncBar();
 }
 /* [位置:phone-new.html·lkNoti 点击] [点锁屏演示消息=解锁并进聊天列表] [11-16 产品确定：锁屏示例消息点击直接进聊天；locked 时全局 [data-app] 点击被拦（!locked 守卫），所以这里自己 unlock 后再开 chats；找不到 dock 图标就退回用 lock 当动画起点（全屏矩形=无缩放，只剩内容淡入）] [注释时间 2026-11-16] */
 (function(){
@@ -546,11 +566,12 @@ function openApp(id,iconEl,opts){
       .finished.then(function(){ win.classList.remove('opening'); win.style.transform='none'; });
   }
   win.querySelector('.back').addEventListener('click',function(){ closeApp(); });
-  /* [位置:phone-new.html·openApp 上滑关 app] [底条手势改成起手在底部才算、真拖动才接管] [底条一不吃事件，原来挂在它上面的手势就没了；改成按起手位置判定，位移不到 8px 不抓取指针，所以点列表最后一行照样能进，上滑照旧关 app] [注释时间 2026-10-27] */
+  /* [位置:phone-new.html·openApp 上滑关 app] [底条手势改成起手在底部才算、真拖动才接管] [底条一不吃事件，原来挂在它上面的手势就没了；改成按起手位置判定，位移不到 8px 不抓取指针，所以点列表最后一行照样能进，上滑照旧关 app。2026-11-28 改：极简布局下（min-layout）去掉页面底部上滑返回聊天页手势] [注释时间 2026-10-27；2026-11-28 改] */
   (function(cn,hb){
     if(!cn||!hb) return;
     var on=false,sx=0,sy=0,st=0,cap=false;
     cn.addEventListener('pointerdown',function(e){
+      if(document.documentElement.classList.contains('min-layout')||(window.PH&&window.PH.minLayout&&window.PH.minLayout.on)) return;
       if(e.target.closest('.pg-sheet,.pg-cf,.sheetw,.cs-ov,.cs-dw,.tk-ov,.tk-dw,.st-alert,.nc')) return;   /* 弹层贴着底边时不让它关 app */
       var r=hb.getBoundingClientRect(); if(e.clientY<r.top) return;
       on=true; cap=false; sx=e.clientX; sy=e.clientY; st=performance.now();
@@ -662,10 +683,10 @@ window.PH={D:D,$:$,rectIn:rectIn,anim:anim,drag:drag,buzz:buzz,toast:toast,head:
 <script defer src="phone-pages.js"></script>
 <script defer src="phone-wf.js"></script>
 <script defer src="phone-jot.js"></script>
-<script defer src="phone-trace.js"></script>
 <script defer src="phone-notes.js"></script>
 <script defer src="phone-swipeback.js"></script>
 <script defer src="phone-sky2.js"></script>
+<script defer src="phone-water.js"></script>
 <script defer src="phone-draft.js"></script>
 <script defer src="phone-wide.js"></script>
 <script defer src="phone-drawer.js"></script>

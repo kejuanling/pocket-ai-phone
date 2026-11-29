@@ -266,13 +266,165 @@ async function loadToolsFor(baseDir, sessionId, serverClients) {
 // 消费方已下线（server.js 快照过期检测的 tools 比对同步移除）。
 const _TOOLS_TTL_MS = 30000;
 const _toolsCache = new Map(); // sessionId -> { tools, at }；invalidateToolsCache() 主动清
+/* [位置:mcp/mcp-tool-loop.js·sessionLazyCfg/createLazyToolState] [网关通用 MCP 工具按需加载引擎] [11-26：会话开启 mcp_lazy 时，首轮仅注入 load_tools（含极简目录）与 mcp_pinned 常驻工具；模型调用 load_tools 后仅在本轮循环内动态展开对应工具的完整 Schema，下一轮对话恢复精简态，所有模型通用] [注释时间 2026-11-26] */
+function sessionLazyCfg(baseDir, sessionId) {
+  if (!baseDir || !sessionId) return { lazy: false, pinned: [] };
+  try { return createSessionCfg(baseDir).readMcpLazy(sessionId); } catch (e) { return { lazy: false, pinned: [] }; }
+}
+function _compactToolDesc(desc) {
+  const s = String(desc || "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!s) return "";
+  const m = s.match(/^(.{6,64}?)[。\.](?:\s|$)/);
+  if (m) return m[1];
+  return s.length > 60 ? s.slice(0, 60) + "…" : s;
+}
+function createLazyToolState(routes, lazyCfg) {
+  const all = Array.isArray(routes) ? routes : [];
+  if (!lazyCfg || !lazyCfg.lazy || !all.length) {
+    const fixed = toOpenAITools(all);
+    return {
+      enabled: false,
+      loaderName: null,
+      activeTools: () => fixed,
+      handleCall: () => null,
+      ensureLoaded: () => {}
+    };
+  }
+  const pinnedSet = new Set(Array.isArray(lazyCfg.pinned) ? lazyCfg.pinned.map(String) : []);
+  const pinnedRoutes = [];
+  const deferredRoutes = [];
+  for (const r of all) {
+    const k = toolKey(r.serverId, r.tool && r.tool.name);
+    if (pinnedSet.has(k)) pinnedRoutes.push(r);
+    else deferredRoutes.push(r);
+  }
+  if (!deferredRoutes.length) {
+    const fixed = toOpenAITools(pinnedRoutes);
+    return {
+      enabled: false,
+      loaderName: null,
+      activeTools: () => fixed,
+      handleCall: () => null,
+      ensureLoaded: () => {}
+    };
+  }
+  const usedNames = new Set(all.map((r) => r.exposedName));
+  const loaderName = usedNames.has("load_tools") ? "_mcp_load_tools" : "load_tools";
+  const dirLines = deferredRoutes.map((r) => {
+    const d = _compactToolDesc(r.tool && r.tool.description);
+    return "- " + r.exposedName + (d ? "：" + d : "");
+  });
+  const loaderDef = {
+    type: "function",
+    function: {
+      name: loaderName,
+      description: "按需加载工具的完整参数说明，调用后即可在下一轮直接使用这些工具（仅本轮对话有效）。可按精确名称加载或按关键词检索。\n当前可按需加载的工具目录：\n" + dirLines.join("\n"),
+      parameters: {
+        type: "object",
+        properties: {
+          names: {
+            type: "array",
+            items: { type: "string" },
+            description: "要加载的工具名列表（从上方目录中选择精确名称）"
+          },
+          query: {
+            type: "string",
+            description: "可选：按关键词检索相关工具（不确定精确工具名时使用）"
+          }
+        }
+      }
+    }
+  };
+  const pinnedDefs = toOpenAITools(pinnedRoutes);
+  const pinnedNameSet = new Set(pinnedRoutes.map((r) => r.exposedName));
+  const deferredByExposed = new Map();
+  const deferredByLower = new Map();
+  const deferredByRaw = new Map();
+  for (const r of deferredRoutes) {
+    deferredByExposed.set(r.exposedName, r);
+    deferredByLower.set(String(r.exposedName).toLowerCase(), r);
+    const raw = r.tool && r.tool.name ? String(r.tool.name) : "";
+    if (raw && !deferredByRaw.has(raw)) deferredByRaw.set(raw, r);
+  }
+  const loadedNames = new Set();
+
+  function activeTools() {
+    const loadedRoutes = deferredRoutes.filter((r) => loadedNames.has(r.exposedName));
+    return [loaderDef].concat(pinnedDefs, toOpenAITools(loadedRoutes));
+  }
+  function ensureLoaded(name) {
+    const n = String(name || "").trim();
+    if (deferredByExposed.has(n)) loadedNames.add(n);
+  }
+  function handleCall(name, args) {
+    if (name !== loaderName) return null;
+    const a = (args && typeof args === "object") ? args : {};
+    let reqNames = [];
+    if (Array.isArray(a.names)) reqNames = a.names.map((x) => String(x || "").trim()).filter(Boolean);
+    else if (typeof a.names === "string" && a.names.trim()) reqNames = a.names.split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean);
+    if (typeof a.name === "string" && a.name.trim()) reqNames.push(a.name.trim());
+    const query = typeof a.query === "string" ? a.query.trim() : "";
+
+    const newlyLoaded = [];
+    const alreadyPinned = [];
+    const notFound = [];
+    const seenPick = new Set();
+    const pick = (r) => {
+      if (!r || seenPick.has(r.exposedName)) return;
+      seenPick.add(r.exposedName);
+      loadedNames.add(r.exposedName);
+      newlyLoaded.push(r);
+    };
+
+    for (const nm of reqNames) {
+      if (pinnedNameSet.has(nm)) { alreadyPinned.push(nm); continue; }
+      const hit = deferredByExposed.get(nm) || deferredByLower.get(nm.toLowerCase()) || deferredByRaw.get(nm);
+      if (hit) pick(hit);
+      else notFound.push(nm);
+    }
+
+    if (query) {
+      const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+      if (terms.length) {
+        const hayOf = (r) => (r.exposedName + " " + ((r.tool && r.tool.name) || "") + " " + (r.serverName || "") + " " + ((r.tool && r.tool.description) || "")).toLowerCase();
+        let hits = deferredRoutes.filter((r) => { const h = hayOf(r); return terms.every((t) => h.includes(t)); });
+        if (!hits.length && terms.length > 1) {
+          hits = deferredRoutes.filter((r) => { const h = hayOf(r); return terms.some((t) => h.includes(t)); });
+        }
+        hits.slice(0, 12).forEach(pick);
+      }
+    }
+
+    const lines = [];
+    if (newlyLoaded.length) {
+      lines.push("已加载以下工具的完整参数说明，下一轮可直接调用：");
+      newlyLoaded.forEach((r) => {
+        const d = _compactToolDesc(r.tool && r.tool.description);
+        lines.push("- " + r.exposedName + (d ? "：" + d : ""));
+      });
+    }
+    if (alreadyPinned.length) {
+      lines.push("以下工具已是常驻工具，可直接调用：" + alreadyPinned.join("、"));
+    }
+    if (notFound.length) {
+      lines.push("未找到以下名称的工具：" + notFound.join("、"));
+    }
+    if (!newlyLoaded.length && !alreadyPinned.length) {
+      lines.push("未匹配到要加载的工具。当前可按需加载的工具：" + deferredRoutes.map((r) => r.exposedName).join("、"));
+    }
+    return { markdown: lines.join("\n") };
+  }
+
+  return { enabled: true, loaderName, activeTools, handleCall, ensureLoaded };
+}
+
 async function getToolsForSession(snapshotV2, baseDir, sessionId, serverClients) {
   const key = sessionId || "_";
   const c = _toolsCache.get(key);
   if (c && Date.now() - c.at < _TOOLS_TTL_MS) return c.tools;
   try {
     const routes = await loadToolsFor(baseDir, sessionId, serverClients);
-    const tools = toOpenAITools(routes || []);
+    const tools = createLazyToolState(routes || [], sessionLazyCfg(baseDir, sessionId)).activeTools();
     if (_toolsCache.size > 50) _toolsCache.clear();
     _toolsCache.set(key, { tools: tools, at: Date.now() });
     return tools;
@@ -318,10 +470,11 @@ async function _runWithToolsCore({
   // routes 是「按暴露名找到并执行工具」用的原始路由（含 exposedName/serverId/tool.name），
   // callToolByExposedName 只认后者，不能用 openaiTools 顶替。
   const routes = await loadToolsFor(baseDir, sessionId, serverClients);
+  const lazyState = createLazyToolState(routes, sessionLazyCfg(baseDir, sessionId));
   // 2026-10-03：onDiaryWritten 必须进 toolCtx —— executeToolCalls 读的是 ctx.onDiaryWritten，
   // 而本函数的参数表此前根本不接受它、toolCtx 也不带，server.js 传的回调在签名这层就被丢掉，
   // 0929-03 那次「修复」实际从未生效：diary_add 写的日记两条路径都没落过时间线。
-  const toolCtx = { serverClients, routes, upstreamUrl, upstreamKey, model, sessionId, onDiaryWritten, signal };
+  const toolCtx = { serverClients, routes, lazyState, upstreamUrl, upstreamKey, model, sessionId, onDiaryWritten, signal };
 
   let working = messages.slice();
   let totalUsage = null;
@@ -375,11 +528,12 @@ async function _runWithToolsCore({
     // 只在还有工具时注入 tools；最后一轮带 tools 定义但 tool_choice="none"：
     // 保持 tools 定义能让严格上游接受带 tool_calls/tool 历史的请求（历史里引用过的工具必须在 tools 里），
     // tool_choice="none" 阻止模型再发起新一轮工具调用
-    if (round < maxToolRounds && openaiTools.length > 0) {
-      body.tools = openaiTools;
+    const curTools = lazyState.activeTools();
+    if (round < maxToolRounds && curTools.length > 0) {
+      body.tools = curTools;
       body.tool_choice = "auto";
-    } else if (openaiTools.length > 0) {
-      body.tools = openaiTools;
+    } else if (curTools.length > 0) {
+      body.tools = curTools;
       body.tool_choice = "none";
       body.messages = geminiSig.maybeStamp(working.concat([{ role: "user", content: DSML_FORCED_NOTE }]), upstreamUrl);   // 11-04 同流式：最后一轮追加提示
     }
@@ -579,7 +733,13 @@ async function executeToolCalls(toolCalls, working, toolHistory, ctx, onEvent, n
     let error = null;
     try {
       if (typeof onEvent === "function") onEvent({ type: "tool_start", index, id, name, args: _persistArgs(name, args), afterSeg: (typeof afterSeg === "number") ? afterSeg : -1 });
-      result = await callToolByExposedName(serverClients, routes, name, args);
+      const lazyHit = ctx.lazyState ? ctx.lazyState.handleCall(name, args) : null;
+      if (lazyHit) {
+        result = lazyHit;
+      } else {
+        if (ctx.lazyState) ctx.lazyState.ensureLoaded(name);
+        result = await callToolByExposedName(serverClients, routes, name, args);
+      }
     } catch (e) {
       error = e.message || String(e);
       result = { markdown: JSON.stringify({ type: "tool_error", error: "mcp_service_error", message: error }) };
@@ -745,6 +905,7 @@ async function _streamToolLoopCore({
   // 就没人定义了）。这是「回复整条丢失」的直接原因：流程全部跑完、到最后 return 才抛错，
   // catch 拿不到 r，外层只能回退。
   const routes = await loadToolsFor(baseDir, sessionId, serverClients);
+  const lazyState = createLazyToolState(routes, sessionLazyCfg(baseDir, sessionId));
   let working = messages.slice();
   let totalUsage = null;
   let rounds = 0;
@@ -776,8 +937,9 @@ async function _streamToolLoopCore({
     /* [位置:mcp-tool-loop.js·streamToolLoop 请求体] [流式固定要 usage 帧] [11-16：xAI（Grok）流式默认不回 usage，tokens 落盘就恒 null；固定带 stream_options.include_usage（OpenAI 兼容通用字段），Gemini/Claude 内部代理忽略未知字段。同一行的 reasoning_effort 由调用方按 upstream-target.grokEffortFor 归一后传入，Grok 走顶层] [注释时间 2026-11-16] */
     const body = { model, messages: geminiSig.maybeStamp(working, upstreamUrl), stream: true, stream_options: { include_usage: true }, temperature, top_p, max_tokens, ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}), ...(extraBody || {}) };
     let _dsmlForced = false;   // 2026-11-14：被禁调工具的最后一轮才开 DSML 泄漏闸，普通轮正文引用标记不腰斩
-    if (round < maxToolRounds && openaiTools.length > 0) { body.tools = openaiTools; body.tool_choice = "auto"; }
-    else if (openaiTools.length > 0) { _dsmlForced = true; body.tools = openaiTools; body.tool_choice = "none"; body.messages = geminiSig.maybeStamp(working.concat([{ role: "user", content: DSML_FORCED_NOTE }]), upstreamUrl); }   // 11-04：最后一轮追加「别再调工具」提示，不落进 working
+    const curTools = lazyState.activeTools();
+    if (round < maxToolRounds && curTools.length > 0) { body.tools = curTools; body.tool_choice = "auto"; }
+    else if (curTools.length > 0) { _dsmlForced = true; body.tools = curTools; body.tool_choice = "none"; body.messages = geminiSig.maybeStamp(working.concat([{ role: "user", content: DSML_FORCED_NOTE }]), upstreamUrl); }   // 11-04：最后一轮追加「别再调工具」提示，不落进 working
 
     const controller = new AbortController();
     const _abortFromParent = () => controller.abort();
@@ -997,7 +1159,15 @@ async function _streamToolLoopCore({
         emit({ type: "tool_start", index, id, name, args: "" });
       }
       let result, error = null;
-      try { result = await callToolByExposedName(serverClients, routes, name, args); }
+      try {
+        const lazyHit = lazyState.handleCall(name, args);
+        if (lazyHit) {
+          result = lazyHit;
+        } else {
+          lazyState.ensureLoaded(name);
+          result = await callToolByExposedName(serverClients, routes, name, args);
+        }
+      }
       catch (e) { error = e.message || String(e); result = { markdown: JSON.stringify({ type: "tool_error", error: "mcp_service_error", message: error }) }; }
       // 1004-11：落盘/前端 20KB 截断（防 assistant.tools 膨胀）；发给模型的走 MAX_TOOL_RESULT_CHARS(30KB)，
       // 模型可见更全、落盘瘦身——两条口径有意不同，勿合并。
@@ -1178,6 +1348,7 @@ module.exports = {
   normalizeThinkingBlocks,
   normalizeAnthropicContentBlocks,
   getToolsForSession,
+  createLazyToolState,
   invalidateToolsCache,
   emptyReplyNotice
 };

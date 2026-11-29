@@ -156,7 +156,7 @@ function armWd(){ if(!G||!G.lock) return; clearTimeout(G.wd); G.wd=setTimeout(fu
 D.addEventListener('touchstart',function(e){
   if(G&&G.lock){ unbind(); abort(); }                      /* 上一次没收尾的残留 */
   if(e.touches.length!==1) return;
-  if(e.target&&e.target.closest&&e.target.closest('input[type="range"]')) return;   /* 2026-11-23：放行滑杆，防止滑块在最左端时被右滑返回抢走 */
+  if(e.target&&e.target.closest&&e.target.closest('input[type="range"],button.back,button[data-x="back"],.topbar button')) return;   /* 2026-11-23 放行滑杆；2026-11-26 放行左上返回键，避免轻点微晃被右滑返回吞掉 click */
   var t=e.touches[0];
   if(t.clientX-D.getBoundingClientRect().left>EDGE) return;
   if(!begin(t.clientX,t.clientY,t.identifier)) return;
@@ -169,7 +169,7 @@ D.addEventListener('touchstart',function(e){
 /* ---------- 鼠标：pointer（桌面调试用） ---------- */
 D.addEventListener('pointerdown',function(e){
   if(e.pointerType!=='mouse'||e.buttons!==1) return;
-  if(e.target&&e.target.closest&&e.target.closest('input[type="range"]')) return;
+  if(e.target&&e.target.closest&&e.target.closest('input[type="range"],button.back,button[data-x="back"],.topbar button')) return;
   if(e.clientX-D.getBoundingClientRect().left>EDGE) return;
   if(begin(e.clientX,e.clientY,e.pointerId)){ try{ D.setPointerCapture(e.pointerId); }catch(_){} }
 },{passive:true,capture:true});

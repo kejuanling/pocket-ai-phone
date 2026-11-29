@@ -53,7 +53,7 @@ function page2(){
   /* [位置:phone-nw-widgets.js·page2 hwTabs] [AI 在做什么默认页签=推送] [11-16：打开卡片先看到推送（wake/tool 页签还在，点切换）；actTab 初值在下方 showAct 附近同步改] [注释时间 2026-11-16] */
   '<div class="hw hw-act glass" data-sz="4x3" data-lid="act" style="--i:4" aria-label="AI 在做什么">'+title('heart','AI 在做什么')+'<div class="hw-tabs" id="hwTabs" role="tablist"><button type="button" data-t="wake">唤醒</button><button type="button" data-t="tool">工具</button><button type="button" data-t="push" class="on">推送</button></div><div class="hw-pg" id="hwPg" hidden></div><div class="hw-a" id="hwA"></div></div>';
 }
-var RIGHT_ICONS=['trace'];   /* [位置:phone-nw-widgets.js·RIGHT_ICONS] [桌面第三页右侧图标] [11-20：提示词页删了，第三页不再放提示词图标，只留痕迹] [注释时间 2026-11-20] */
+var RIGHT_ICONS=[];   /* [位置:phone-nw-widgets.js·RIGHT_ICONS] [桌面第三页右侧图标] [11-28 随手记12：痕迹页面删除，右侧不再放痕迹图标] [注释时间 2026-11-28] */
 function page3(){
   return ''+
   P.icon(RIGHT_ICONS[0],'',0)+
@@ -178,12 +178,12 @@ var CARDS={
   'app:mem':{n:'记忆池 · 审批',ic:'mem',w:4,h:3}
 };
 /* 添加面板可放的 App 图标（dock 常驻的 聊天/主题/设置 不重复列） */
-var ADDAPPS=['diary','heart','world','note','tools','perm','trace','cal','todo','wake','mem','star','push','pulse','photo'];
-/* 默认布局 = 2026-11-17 版式：AI 卡 4x3 收进左屏 7 行（旧 4x4 是溢出格线的），主屏图标照片贴底两行，右屏原样 */
+var ADDAPPS=['diary','heart','world','note','tools','perm','cal','todo','wake','mem','star','push','pulse','photo'];
+/* 默认布局 = 2026-11-17 版式：AI 卡 4x3 收进左屏 7 行（旧 4x4 是溢出格线的），主屏图标照片贴底两行，右屏移除痕迹图标 */
 var DEF={
   'app:star':[0,1,1,4,2],'app:wake':[0,3,1,2,2],'app:todo':[0,3,3,2,2],'act':[0,5,1,4,3],
   'note':[1,3,1,1,1],'tools':[1,3,2,1,1],'perm':[1,4,1,1,1],'app:photo':[1,3,3,2,2],
-  'app:cal':[2,1,1,4,3],'trace':[2,4,1,1,1],'app:pulse':[2,4,3,2,1],'app:mem':[2,5,1,4,3]
+  'app:cal':[2,1,1,4,3],'app:pulse':[2,4,3,2,1],'app:mem':[2,5,1,4,3]
 };
 var LAY={}, OFF=[];
 function idOf(el){ return el.getAttribute('data-go')||el.getAttribute('data-lid')||el.getAttribute('data-app'); }

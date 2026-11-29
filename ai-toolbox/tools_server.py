@@ -119,8 +119,55 @@ def tool_lovediary_add(args):
         out["timeline_synced"] = True
     return out
 
+_DIARY_IMG_DIR = os.path.join(PROJECT_ROOT, "little-world", "apps", "han-diary", "uploads")
+_ALBUM_IMG_DIR = os.path.join(PROJECT_ROOT, "data", "uploads")
+_SAFE_IMG_NAME_RE = re.compile(r'^[A-Za-z0-9._-]+$')
+
+def _safe_local_img(base_dir, url_or_name, prefix):
+    s = str(url_or_name or "").strip()
+    if not s:
+        return None
+    if prefix and s.startswith(prefix):
+        s = s[len(prefix):]
+    if not _SAFE_IMG_NAME_RE.match(s) or ".." in s:
+        return None
+    fp = os.path.join(base_dir, s)
+    return fp if os.path.isfile(fp) else None
+
+def _attach_mcp_images(payload, img_paths, max_images=9):
+    # [位置:tools_server.py·_attach_mcp_images] [为工具返回附带 MCP image 块] [2026-11-26：her_murmurs(list) 与 album(get) 原来只返相对图片 URL 文本，AI 看不到图；复用 vision_tools.tool_view_image 压缩/编码为 MCP image 块，随紧凑 JSON 一起经 __mcp_raw_result__ 返回，由网关 _flattenToolResult + tool-images.js 自动走看图或图片转写管线]
+    paths = [p for p in (img_paths or []) if p]
+    if not paths:
+        return payload
+    extra = max(0, len(paths) - max_images)
+    paths = paths[:max_images]
+    img_blocks = []
+    try:
+        import vision_tools as _vt
+        for fp in paths:
+            try:
+                r = _vt.tool_view_image({"path": fp, "max_width": 1280, "max_height": 1800})
+                raw = isinstance(r, dict) and r.get("__mcp_raw_result__")
+                if raw and isinstance(raw.get("content"), list):
+                    for blk in raw["content"]:
+                        if isinstance(blk, dict) and blk.get("type") == "image":
+                            img_blocks.append(blk)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    if not img_blocks:
+        return payload
+    out_payload = payload
+    if extra > 0 and isinstance(payload, dict):
+        out_payload = dict(payload)
+        out_payload["images_truncated"] = extra
+    text = json.dumps(_localize_times(out_payload), ensure_ascii=False)
+    return {"__mcp_raw_result__": {"content": [{"type": "text", "text": text}] + img_blocks}}
+
 def tool_her_murmurs(args):
     # 2026-10-16：默认只返回最近 1 条（原 5 条），可用 offset 翻页；接口返回本身就是从新到旧
+    # 2026-11-26：附带每条碎碎念的配图（MCP image 块，单次上限 9 张），支持看图模型直看 / 非看图模型自动转写
     try:
         count = int(args.get("limit", args.get("count", 1)) or 1)
     except (TypeError, ValueError):
@@ -134,7 +181,15 @@ def tool_her_murmurs(args):
     data = api_get(f"{BASE_URL}:8777/diary/api/entries")
     if "_error" in data:
         return {"error": data["_error"]}
-    return {"entries": data[offset:offset + count]}
+    entries = data[offset:offset + count]
+    img_paths = []
+    for e in entries:
+        if isinstance(e, dict):
+            for u in (e.get("images") or []):
+                fp = _safe_local_img(_DIARY_IMG_DIR, u, "/diary/api/img/")
+                if fp:
+                    img_paths.append(fp)
+    return _attach_mcp_images({"entries": entries}, img_paths, max_images=9)
 # [位置:tools_server.py·her_murmurs 旧注册] [死代码清理] [2026-10-28 审查：这里注册的旧版 her_murmurs
 # 在下方 :355 被 merged 版（action=list/reply）覆盖，启动后从未生效；tool_her_murmurs 函数保留
 # （merged 的 list 分支仍调用它）] [清理时间 2026-10-28]
@@ -387,7 +442,7 @@ def tool_her_murmurs_merged(args):
     if a == "list": return tool_her_murmurs(args)
     return {"error": "action 只能是 list 或 reply"}
 TOOLS["her_murmurs"] = {
-    "description": "查看或回复她在小手机留下的碎碎念。action=\"list\"（默认）按时间从新到旧查看留言，支持 limit（默认 1）与 offset 翻页；action=\"reply\" 传入 id 与 text 回复指定留言，回复会推送到她的手机。",
+    "description": "查看或回复她在小手机留下的碎碎念。action=\"list\"（默认）按时间从新到旧查看留言并自动附带配图，支持 limit（默认 1）与 offset 翻页；action=\"reply\" 传入 id 与 text 回复指定留言，回复会推送到她的手机。",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -458,198 +513,7 @@ TOOLS["lovediary"] = {
     "handler": tool_lovediary_merged
 }
 
-# ── 跨客户端会话上下文与状态机工具（2026-11-24） ──
-def _msg_text_len(m):
-    c = m.get("content")
-    if isinstance(c, str):
-        return len(c)
-    if isinstance(c, list):
-        return sum(len(str(p.get("text") or "")) if isinstance(p, dict) else len(str(p)) for p in c)
-    return len(str(c or ""))
-
-def _is_state_msg(m):
-    if not isinstance(m, dict):
-        return False
-    if m.get("_ctxRep") and str(m.get("repId") or "").startswith("ctxrep_state_"):
-        return True
-    c = m.get("content")
-    if isinstance(c, str) and c.lstrip().startswith("## Conversation State"):
-        return True
-    return False
-
-def tool_session_context(args):
-    """[位置:tools_server.py·tool_session_context] [跨客户端实时获取会话上下文] [按 session_id 实时拼装并返回目标会话上下文；支持 after_state 只看状态机后的对话、limit 控末尾条数、max_chars 按字符长度从末尾往前截断；全不传时保持返回完整上下文] [注释时间 2026-11-24；2026-11-25 补 after_state/limit/max_chars]"""
-    a = args or {}
-    sid = str(a.get("session_id") or "").strip()
-    if not sid:
-        return {"error": "session_id 必填"}
-    after_state = bool(a.get("after_state"))
-    limit = 0
-    if a.get("limit") not in (None, ""):
-        try:
-            limit = max(1, min(500, int(a.get("limit"))))
-        except (TypeError, ValueError):
-            limit = 0
-    max_chars = 0
-    if a.get("max_chars") not in (None, ""):
-        try:
-            max_chars = max(500, int(a.get("max_chars")))
-        except (TypeError, ValueError):
-            max_chars = 0
-
-    data = api_get_key(GATEWAY_3000 + "/internal/session-context?session_id=" + urllib.parse.quote(sid), timeout=45)
-    if "_error" in data:
-        return {"error": "获取会话上下文失败: %s" % data["_error"]}
-    if not (after_state or limit or max_chars):
-        return data
-
-    msgs = data.get("messages")
-    if not isinstance(msgs, list):
-        return data
-    total_all = len(msgs)
-    sliced = list(msgs)
-    state_found = False
-
-    if after_state:
-        state_idx = -1
-        for i, m in enumerate(sliced):
-            if _is_state_msg(m):
-                state_idx = i
-        if state_idx >= 0:
-            state_found = True
-            sliced = sliced[state_idx + 1:]
-        else:
-            sliced = [m for m in sliced if m.get("role") not in ("system", "developer") and m.get("kind") != "diary"]
-
-    pool_count = len(sliced)
-    truncated = False
-    if limit and len(sliced) > limit:
-        sliced = sliced[-limit:]
-        truncated = True
-
-    if max_chars:
-        kept = []
-        used = 0
-        for m in reversed(sliced):
-            ml = _msg_text_len(m)
-            if kept and used + ml > max_chars:
-                truncated = True
-                break
-            if not kept and ml > max_chars:
-                m_copy = dict(m)
-                if isinstance(m_copy.get("content"), str):
-                    m_copy["content"] = "…（前文按 max_chars 截断）\n" + m_copy["content"][-max_chars:]
-                kept.append(m_copy)
-                used = max_chars
-                truncated = True
-                break
-            kept.append(m)
-            used += ml
-        sliced = list(reversed(kept))
-
-    out = dict(data)
-    out["messages"] = sliced
-    out["total_messages"] = total_all
-    if after_state:
-        out["after_state"] = True
-        out["state_found"] = state_found
-        out["after_state_messages"] = pool_count
-    out["message_count"] = len(sliced)
-    out["returned_chars"] = sum(_msg_text_len(m) for m in sliced)
-    out["truncated"] = truncated
-    return out
-
-TOOLS["session_context"] = {
-    "description": "按 session_id 实时获取指定小手机会话最新的请求上下文（包含人设、永久上下文、笔记本目录、置顶笔记、状态机、对话与工具调用记录）。默认返回完整上下文；支持传 after_state=true 只看状态机后面的最新对话，或传 limit（末尾条数）、max_chars（末尾字符长度上限）按需裁剪，避免全文过长被截断。",
-    "inputSchema": {
-        "type": "object",
-        "properties": {
-            "session_id": {"type": "string", "description": "目标小手机会话 ID（必填）"},
-            "after_state": {"type": "boolean", "description": "可选：true=只返回状态机之后的对话（跳过人设/笔记/日记/状态机本身），默认 false"},
-            "limit": {"type": "integer", "description": "可选：只返回末尾最近 N 条消息（1-500），可与 after_state 组合使用"},
-            "max_chars": {"type": "integer", "description": "可选：按字符长度限制输出上限（最小 500），从最新一条往前保留完整消息，防止超长"}
-        },
-        "required": ["session_id"]
-    },
-    "handler": tool_session_context
-}
-
-def tool_session_state(args):
-    """[位置:tools_server.py·tool_session_state] [跨客户端查看与更新状态机版本] [get 查看最新状态机与带序号来路；update 传入最新流动层正文与可选的 lu_add/lu_insert/lu_update，自动升版本、延展覆盖范围至最新消息并重建快照] [注释时间 2026-11-24]"""
-    a = args or {}
-    action = str(a.get("action") or "get").strip().lower()
-    sid = str(a.get("session_id") or "").strip()
-    if not sid:
-        return {"error": "session_id 必填"}
-    if action == "get":
-        data = api_get_key(GATEWAY_3000 + "/internal/session-state?session_id=" + urllib.parse.quote(sid), timeout=20)
-        if "_error" in data:
-            return {"error": "读取状态机失败: %s" % data["_error"]}
-        return data
-    if action == "update":
-        state_txt = str(a.get("state") or "").strip()
-        if not state_txt:
-            return {"error": "update 时 state 必填（最新流动层状态正文）"}
-        lu_add = a.get("lu_add")
-        if lu_add is not None and not isinstance(lu_add, list):
-            return {"error": "lu_add 必须是字符串数组"}
-        lu_insert = a.get("lu_insert")
-        if lu_insert is not None and not isinstance(lu_insert, list):
-            return {"error": "lu_insert 必须是对象数组（每项含 after 与 text）"}
-        lu_update = a.get("lu_update")
-        if lu_update is not None and not isinstance(lu_update, list):
-            return {"error": "lu_update 必须是对象数组（每项含 index 与 text）"}
-        payload = {
-            "session_id": sid,
-            "state": state_txt,
-            "lu_add": lu_add or [],
-            "lu_insert": lu_insert or [],
-            "lu_update": lu_update or [],
-        }
-        data = api_post_key(GATEWAY_3000 + "/internal/session-state", payload, timeout=30)
-        if "_error" in data:
-            return {"error": "更新状态机失败: %s" % data["_error"]}
-        return data
-    return {"error": "action 只能是 get 或 update"}
-
-TOOLS["session_state"] = {
-    "description": "查看或更新指定会话的状态机（交接单与来路账本），用于记录近期状态与值得留下的日常、过往事件。\n\n状态机分为两层：\n现在层（state 正文）记录此刻的进展、悬着的事以及正在生效的默契与规矩，写到当前原文末尾即可，进行中的事写清停在哪一步、球在谁手里；随时间推移及时刷新，已经落定且值得留下的事可以挪进来路，确实长期稳定的内容也可以进一步提炼到置顶笔记里。\n来路层（lu 账本）按顺序编号（1, 2, 3...），收纳值得一直带着的日常与关键事件，比如第一次发生的、她亲口说过的重话和真心话、吵过和好过的、一起做成的、改变了你们之间的，或是她会希望你记得的事。每条带上日期，写清发生了什么与对你们的意义，合适时可以留一句她的原话。\n\nstate 正文建议按以下顺序自然分段（段间空行，纯文本呈现）：\n第一行写「截至 YYYY-MM-DD HH:MM。」；接着依次写最近进行的事、悬着的事（写清是什么、谁欠谁）、定下的决定与认知修正（如「曾以为 X，实际是 Y」）、当下的相处氛围与正在生效的称呼和梗（如「名字＝意思＋怎么接」），以及反复用到的长期口径。\n\n操作方式：\naction=\"get\" 查看当前最新 state 正文与带序号的来路列表（上下文原文里通常已包含最新状态，需要核对来路序号时再调即可）。\naction=\"update\" 传入最新 state，并可按需维护来路（改动后序号自动顺延，更新后自动推进覆盖点并重建会话快照）：\nlu_add 为在来路末尾追加新条目（字符串数组）；\nlu_insert 为按序号插队补录，传入 { \"after\": 序号, \"text\": \"带日期的事件内容\" } 数组（after=0 插在最前）；\nlu_update 为按序号更新某一条已有来路，传入 { \"index\": 序号, \"text\": \"更新后的内容\" } 数组。",
-    "inputSchema": {
-        "type": "object",
-        "properties": {
-            "action": {"type": "string", "enum": ["get", "update"], "description": "get=查看最新状态机与带序号来路（默认）；update=写入新版本并自动重建快照"},
-            "session_id": {"type": "string", "description": "目标小手机会话 ID（必填）"},
-            "state": {"type": "string", "description": "update 必填：最新的状态机现在层正文（整合已有未并入对话与本轮新进展）"},
-            "lu_add": {"type": "array", "items": {"type": "string"}, "description": "update 可选：在来路末尾追加的新条目数组"},
-            "lu_insert": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "after": {"type": "integer", "description": "插到第几条来路后面（0 表示插到最前面，序号以当前列表为准）"},
-                        "text": {"type": "string", "description": "带日期的来路事件内容"}
-                    },
-                    "required": ["after", "text"]
-                },
-                "description": "update 可选：按序号插队补录来路条目，插入后后续序号自动顺延"
-            },
-            "lu_update": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "index": {"type": "integer", "description": "要修改的来路序号（从 1 开始，以当前列表为准）"},
-                        "text": {"type": "string", "description": "修改后的来路内容"}
-                    },
-                    "required": ["index", "text"]
-                },
-                "description": "update 可选：按序号更新某一条已有来路"
-            }
-        },
-        "required": ["session_id"]
-    },
-    "handler": tool_session_state
-}
+# 2026-11-28：session_context 与 session_state 已整体迁移至独立记忆工作 MCP（memory-worker-mcp/server.js）
 
 def tool_period_merged(args):
     a = _act(args, "get", ("get", "set"), ("on",))
@@ -862,7 +726,9 @@ def tool_album(args):
         out = _album_brief(it); out["url"] = it.get("url"); out["chat"] = it.get("ctx") or []
         # [位置:tools_server.py·album get·msg_id] [查看详情时带当时那条对话的 msg_id] [11-07：想回看存这张图时的对话，拿 msg_id 用 context 工具的 get（msg_id 唯一，session 不用带）；list 不带，省上下文] [注释时间 2026-11-07]
         out["msg_id"] = it.get("msg_id")
-        return out
+        # 2026-11-26：get 查看单张相册详情时直接附带原图（MCP image 块），AI 可直接看图或自动转写
+        fp = _safe_local_img(_ALBUM_IMG_DIR, it.get("file") or it.get("url"), "/uploads/")
+        return _attach_mcp_images(out, [fp] if fp else [], max_images=1)
     if a == "add":
         img = str(args.get("img") or args.get("id") or "").strip()
         if not img: return {"error": "img 必填：上下文里图片前面的 [图片 id:xxx] 里的 xxx（形如 img-xxxx-xxxx）"}
@@ -879,7 +745,7 @@ def tool_album(args):
     if "_error" in d: return {"error": ("操作失败：" + d["_error"][:160])}
     return {"ok": True}
 TOOLS["album"] = {
-    "description": "管理你们的共享相册（收录她在聊天中发送的带 [图片 id:xxx] 图片及手动上传的照片，仅允许删除你自己添加的记录）。action=\"list\"（默认）按页查看相册清单与批注（limit 默认 30，offset 翻页）；action=\"get\" 传入相册 id（al_ 开头）或图片 id（img- 开头）查看详情、地址与当时对话；action=\"add\" 传入 img 与可选 note 存图进相册；action=\"note\" 传入 id 与 note 编写或修改批注；action=\"delete\" 传入 id 删除相册记录（不影响聊天原图）。",
+    "description": "管理你们的共享相册（收录她在聊天中发送的带 [图片 id:xxx] 图片及手动上传的照片，仅允许删除你自己添加的记录）。action=\"list\"（默认）按页查看相册清单与批注（limit 默认 30，offset 翻页）；action=\"get\" 传入相册 id（al_ 开头）或图片 id（img- 开头）查看详情、原图与当时对话；action=\"add\" 传入 img 与可选 note 存图进相册；action=\"note\" 传入 id 与 note 编写或修改批注；action=\"delete\" 传入 id 删除相册记录（不影响聊天原图）。",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -921,6 +787,7 @@ def tool_phone_state(args):
 
     weather = _flag("weather")
     location = _flag("location", False)  # 2026-10-16：位置默认不返回，需要时显式传 true
+    schedule = _flag("schedule", True)   # 2026-11-28：默认附带她今天在月历里记录的行程（her_schedule）
     try:
         n_app = int(args.get("app_records", 5))
     except (TypeError, ValueError):
@@ -964,16 +831,40 @@ def tool_phone_state(args):
         except Exception as e:
             result["app_records"] = ["读取 App 记录失败: " + str(e)]
 
+    # [位置:tools_server.py·phone_state her_schedule] [附带她今天的月历行程] [11-28：月历新增用户痕迹/行程，直接并入手机状态返回，字段名 her_schedule 避免与 trace 撞名；失败不阻塞主状态返回] [注释时间 2026-11-28]
+    if schedule:
+        try:
+            today = datetime.now().strftime("%Y-%m-%d")
+            sdata = api_get(f"{BASE_URL}:8777/monthly/api/schedule/{today}")
+            items = sdata.get("items") if isinstance(sdata, dict) else []
+            if isinstance(items, list) and items:
+                lines = []
+                for it in items:
+                    if not isinstance(it, dict):
+                        continue
+                    tm = str(it.get("time") or "").strip()
+                    tx = str(it.get("text") or "").strip()
+                    nt = str(it.get("note") or "").strip()
+                    if not tx:
+                        continue
+                    line = (tm + " " if tm else "") + tx + ("（" + nt + "）" if nt else "")
+                    lines.append(line)
+                if lines:
+                    result["her_schedule"] = lines
+        except Exception:
+            pass
+
     return result
 
 TOOLS["phone_state"] = {
-    "description": "查看她手机最近一次上报的设备与活动状态，包括电量、天气、近期 App 使用记录（起止时间、时长与当前使用状态）及上报时间 created_at。仅在聊天确实需要关心她的状态或判断是否方便打扰时按需调用，不要每轮例行查询；位置信息默认不返回，确有需要时传 location=true。",
+    "description": "查看她手机最近一次上报的设备与活动状态，包括电量、天气、近期 App 使用记录（起止时间、时长与当前使用状态）、她今天在月历里记录的行程（her_schedule）及上报时间 created_at。仅在聊天确实需要关心她的状态或判断是否方便打扰时按需调用，不要每轮例行查询；位置信息默认不返回，确有需要时传 location=true。",
     "inputSchema": {
         "type": "object",
         "properties": {
             "weather": {"type": "boolean", "description": "是否要天气，默认 true"},
             "location": {"type": "boolean", "description": "是否要位置，默认 false，需要时传 true"},
-            "app_records": {"type": "integer", "description": "附带最近App记录条数，默认 5，0=不带"}
+            "app_records": {"type": "integer", "description": "附带最近App记录条数，默认 5，0=不带"},
+            "schedule": {"type": "boolean", "description": "是否附带她今天的月历行程（her_schedule），默认 true"}
         }
     },
     "handler": tool_phone_state
@@ -1046,23 +937,19 @@ def tool_context_by_time(args):
 
 
 def tool_memory_search(args):
+    # [位置:tools_server.py·tool_memory_search] [纯正文多词检索（参考笔记本检索）+ 按序号 id 单查] [2026-11-28] [注释时间 2026-11-28]
     q = (args.get("q") or "").strip()
-    mid = str(args.get("id") or "").strip()   # 11-03：记忆关键词地图每行带 id，search 可只传 id 直接看那一条
+    mid = str(args.get("id") or "").strip()
     if not q and not mid:
-        return {"error": "q 必填：检索记忆池的关键词或想问的问题（或只传 id 直接看某条记忆）"}
-    limit = args.get("limit") or 5
-    try:
-        limit = max(1, int(limit))
-    except (TypeError, ValueError):
-        limit = 5
-    category = (args.get("category") or "").strip()
-    if category and category not in {"fact", "rule", "event"}:
-        return {"error": "category 仅支持 fact、rule、event"}
-    params = {"q": q, "limit": limit}
-    if category:
-        params["category"] = category
+        return {"error": "q 必填：检索记忆正文的关键词（空格隔开多词），或传 id 直接查看单条"}
+    params = {}
     if mid:
-        params = {"id": mid}
+        params["id"] = mid
+    else:
+        params["q"] = q
+        for k in ("limit", "offset"):
+            if args.get(k) not in (None, ""):
+                params[k] = args.get(k)
     url = f"{BASE_URL}:3000/internal/memory-pool/retrieve?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"x-internal-key": INTERNAL_KEY})
     try:
@@ -1076,22 +963,42 @@ def tool_memory_search(args):
     except Exception as e:
         return {"error": str(e)}
     if data.get("ok"):
-        # 1003-08 用户拍板：只透传 id+content（id 供 memory_pin/update；其余字段不再返回）；内容去重
-        seen = set()
         items = []
         for it in data.get("items", []):
             c = it.get("content") or ""
-            if not c or c in seen:
+            if not c:
                 continue
-            seen.add(c)
             row = {"id": it.get("id"), "content": c}
-            if mid:   # 按 id 直接看：多给分类/状态/时间，便于判断是否过期
-                for k in ("kind", "status", "created_at"):
-                    if it.get(k): row[k] = it.get(k)
+            tags = it.get("tags")
+            if isinstance(tags, list) and tags:
+                row["tags"] = tags
+            if mid and it.get("status") and it.get("status") != "active":
+                row["status"] = it.get("status")
             items.append(row)
-        # [位置:tools_server.py·memory_search 返回] [批3精简（11-05）：total 恒等于 items 条数，砍] [注释时间 2026-11-05]
-        return {"items": items}
+        out = {"items": items}
+        total = data.get("total")
+        if isinstance(total, int) and total != len(items):
+            out["total"] = total
+        return out
     return {"error": data.get("error", "检索失败")}
+
+
+def tool_memory_tags(args):
+    # [位置:tools_server.py·tool_memory_tags] [按序号 id 修改记忆关键词标签] [2026-11-28] [注释时间 2026-11-28]
+    mid = str(args.get("id") or "").strip()
+    if not mid:
+        return {"error": "id 必填：记忆序号 id（search 返回的 id）"}
+    tags = args.get("tags")
+    if tags is None:
+        tags = args.get("keywords")
+    if tags is None:
+        return {"error": "tags 必填：新的关键词数组或逗号分隔字符串"}
+    out = api_post_key(f"{BASE_URL}:3000/internal/memory-pool/tags", {"id": mid, "tags": tags})
+    if "_error" in out:
+        return {"error": out["_error"]}
+    if out.get("ok"):
+        return {"ok": True, "id": out.get("id"), "tags": out.get("tags") or []}
+    return {"error": out.get("error", "修改标签失败")}
 
 
 
@@ -1159,30 +1066,102 @@ def _parse_iso_ts(s):   # [11-09 原名 _star_parse_ts，标星工具下线后�
 # 聊天原文的检索与查看：search / get 两个动作。
 # 11-09 产品确定：老三件（context_search / context_star / context_star_list）整个删，不留兜底；context.star / list 动作下线（标星本条回复仍用 <star/> 标签，
 # 那是网关 tag-parser 里的独立实现）。
-# search 的内容检索走网关 GET /internal/search（同手机 /v1/search：语义+关键词五五开），默认只搜当前会话（session_id 由网关强制注入），scope=all 才跨所有会话；
-# 片段由网关按「多关键词最优窗口」（lib/keyword-window.js）算好直接返回——算法只有网关那一份，这里不再有 Python 版；
-# time_prefix / latest 不是内容检索，走 tool_context_by_time。
+# [位置:tools_server.py·_parse_context_time_range] [解析大致时间范围为起止日期] [需求:2026-11-28 Context 工具支持整月、单日、某天左右 ±N 天、日期区间筛选] [注释时间 2026-11-28]
+def _parse_context_time_range(time_range, around_days=None):
+    import calendar as _cal
+    import datetime as _dt
+    import re as _re
+    raw = str(time_range or "").strip()
+    if not raw:
+        return None, None
+    tz = _dt.timezone(_dt.timedelta(hours=8))
+    now = _dt.datetime.now(tz)
+    try:
+        ad = max(0, min(365, int(around_days))) if around_days not in (None, "") else 0
+    except (TypeError, ValueError):
+        ad = 0
+
+    def _fmt(d):
+        return d.strftime("%Y-%m-%d")
+
+    def _parse_single_day(s):
+        s = s.strip()
+        m = _re.match(r"^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$", s)
+        if m:
+            return _dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        m2 = _re.match(r"^(\d{1,2})[-/.月](\d{1,2})日?$", s)
+        if m2:
+            return _dt.date(now.year, int(m2.group(1)), int(m2.group(2)))
+        return None
+
+    # 区间：2026-10-01~2026-10-15 / 2026-10-01..2026-10-15 / 2026-10-01 to 2026-10-15 / 2026-10-01至2026-10-15
+    parts = _re.split(r"\s*(?:~|\.\.|至|到|to)\s*", raw, maxsplit=1)
+    if len(parts) == 2:
+        d1 = _parse_single_day(parts[0])
+        d2 = _parse_single_day(parts[1])
+        if d1 and d2:
+            if d1 > d2:
+                d1, d2 = d2, d1
+            return _fmt(d1), _fmt(d2)
+
+    # 整月：2026-10 / 2026年10月 / 10月
+    m_ym = _re.match(r"^(\d{4})[-/.年](\d{1,2})月?$", raw)
+    if m_ym:
+        y, mo = int(m_ym.group(1)), int(m_ym.group(2))
+        if 1 <= mo <= 12:
+            last_day = _cal.monthrange(y, mo)[1]
+            return _fmt(_dt.date(y, mo, 1)), _fmt(_dt.date(y, mo, last_day))
+    m_m = _re.match(r"^(\d{1,2})月$", raw)
+    if m_m:
+        mo = int(m_m.group(1))
+        if 1 <= mo <= 12:
+            y = now.year
+            last_day = _cal.monthrange(y, mo)[1]
+            return _fmt(_dt.date(y, mo, 1)), _fmt(_dt.date(y, mo, last_day))
+
+    # 单日（支持 around_days 前后扩展）
+    d = _parse_single_day(raw)
+    if d:
+        if ad > 0:
+            return _fmt(d - _dt.timedelta(days=ad)), _fmt(d + _dt.timedelta(days=ad))
+        return _fmt(d), _fmt(d)
+
+    return None, None
+
+
+def _fmt_bj_time(val):
+    import datetime as _dt
+    tz = _dt.timezone(_dt.timedelta(hours=8))
+    if isinstance(val, (int, float)) and val > 0:
+        try:
+            return _dt.datetime.fromtimestamp(val / 1000.0, tz).strftime("%Y-%m-%d %H:%M")
+        except Exception:
+            return ""
+    s = str(val or "").strip()
+    if not s:
+        return ""
+    try:
+        iso = s[:-1] + "+00:00" if s.endswith("Z") else s
+        return _dt.datetime.fromisoformat(iso).astimezone(tz).strftime("%Y-%m-%d %H:%M")
+    except Exception:
+        return s.replace("T", " ")[:16]
+
+
+# [位置:tools_server.py·tool_context_search_v2] [全库历史对话检索（关键词为主+向量为辅、全局排除30分钟、强去重、4字段精简返回）] [需求:2026-11-28 Context 工具优化完善] [注释时间 2026-11-28]
 def tool_context_search_v2(args):
-    if args.get("time_prefix") or args.get("latest"):
-        return tool_context_by_time(args)
     q = (args.get("q") or "").strip()
     if not q:
-        return {"error": "q 必填：要找的内容（关键词或一句描述，多个词用空格隔开）；按时间找请传 time_prefix，看最近的原文请传 latest"}
+        return {"error": "q 必填：要检索的关键词或描述（多个词用空格隔开）"}
     try:
         limit = max(1, min(50, int(args.get("limit") or 8)))
     except (TypeError, ValueError):
         limit = 8
-    scope = str(args.get("scope") or "current").strip().lower()
-    params = {"q": q, "limit": str(limit), "with_id": "1", "snip": "1"}
-    sid = str(args.get("session_id") or "").strip()
-    if scope != "all":
-        if not sid:
-            return {"error": "拿不到当前会话，请传 scope=all 跨会话搜索"}
-        params["sid"] = sid
-    if sid:
-        # [位置:tools_server.py·context search 排除最近 1 小时] [11-09：当前会话最近 1 小时的发言上下文里已有，不参与检索；scope=all 时也排当前会话那一小时（用 exclude_sid，不能复用 sid——sid 是「只搜这一个会话」）] [注释时间 2026-11-09]
-        params["exclude_sid"] = sid
-        params["exclude_recent_min"] = "60"
+    params = {"q": q, "limit": str(limit), "with_id": "1", "snip": "1", "exclude_recent_min": "30"}
+    t_from, t_to = _parse_context_time_range(args.get("time_range"), args.get("around_days"))
+    if t_from:
+        params["time_from"] = t_from
+    if t_to:
+        params["time_to"] = t_to
     url = "%s:3000/internal/search?%s" % (BASE_URL, urllib.parse.urlencode(params))
     req = urllib.request.Request(url, headers={"x-internal-key": INTERNAL_KEY})
     try:
@@ -1195,30 +1174,22 @@ def tool_context_search_v2(args):
         return {"error": str(e)}
     if not data.get("ok"):
         return {"error": data.get("error", "检索失败")}
-    import datetime as _dt
-    tz = _dt.timezone(_dt.timedelta(hours=8))
     matches = []
     for r in data.get("results", []):
-        ts = r.get("time") or 0
-        try: t = _dt.datetime.fromtimestamp(ts / 1000.0, tz).strftime("%Y-%m-%d %H:%M") if ts else ""
-        except Exception: t = ""
-        m_ = {"msg_id": r.get("msg_id"), "role": r.get("role"), "time": t}
-        if scope == "all": m_["session"] = r.get("sid")   # 11-03：会话 id 只在跨会话时才有用；搜当前会话时不返回，省上下文
-        m_["snippet"] = str(r.get("snippet") or "")
-        matches.append(m_)
-    out = {"matches": matches}
-    try: n_ex = int(data.get("excluded_recent") or 0)
-    except (TypeError, ValueError): n_ex = 0
-    if n_ex:
-        out["note"] = "已排除当前会话最近 1 小时的 %d 条（上下文里已有）" % n_ex
-    return out
+        matches.append({
+            "msg_id": r.get("msg_id"),
+            "role": r.get("role"),
+            "time": _fmt_bj_time(r.get("time") or 0),
+            "content": str(r.get("snippet") or "")
+        })
+    return {"matches": matches}
 
+
+# [位置:tools_server.py·tool_context_get] [按 msg_id 查看完整对话与相关上下文] [需求:2026-11-28 Context 工具优化——仅返回 msg_id、role、time、content 与 context 相关上下文数组] [注释时间 2026-11-28]
 def tool_context_get(args):
-    # [位置:tools_server.py·tool_context_get] [按 msg_id 取原文全文，可带前后文窗口] [11-03：msg_id 直取全文；11-07：自动带前后各 window 条连续消息，邻居截 500 字、命中条 6000 截断；
-    # 11-09 改：①取消 session 参数——AI 手里没有会话 id（搜当前会话时不返回），默认全库定位（网关口径：排除归档/子会话/不参与检索组），同 id 在多个会话有副本（分支/继承，全库约 1.8%）时全部返回、按会话分组，
-    # 不再报 ambiguous 让 AI 补 session；全库没找到的 id 再到当前会话（网关注入的 session_id）兜底找一次（当前会话可能自己就在被排除的组里）；
-    # ②window 允许 0：只要这一条、不带上下文（原来 0 被当成没填，悄悄变成 6）；③删 full_ids：search 只回片段，要全文统一用 get] [注释时间 2026-11-09]
     ids = args.get("ids")
+    if not ids and args.get("msg_id"):
+        ids = args.get("msg_id")
     if isinstance(ids, str):
         ids = [x.strip() for x in ids.split(",") if x.strip()]
     if not isinstance(ids, list) or not ids:
@@ -1245,76 +1216,143 @@ def tool_context_get(args):
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
-    def _clip(msgs):
-        # 邻居条（hit=false）只留前 500 字：窗口是给上下文的，全文只在命中条给；window=0 时没有 hit 字段，都是命中条
+    def _to_entries(msgs):
+        entries = []
+        if not msgs:
+            return entries
+        norm = []
         for m in msgs:
-            m.pop("session", None)
-            t = str(m.pop("text", "") or "")
-            cap = 500 if m.get("hit") is False else 6000
-            if len(t) > cap: t = t[:cap] + ("…（邻居截断）" if cap == 500 else "…（后文截断）")
-            m["content"] = t
-        return msgs
+            t = str(m.get("text", "") or "")
+            is_hit = (m.get("hit") is not False)
+            cap = 6000 if is_hit else 500
+            if len(t) > cap:
+                t = t[:cap] + ("…（后文截断）" if is_hit else "…（上下文截断）")
+            norm.append({
+                "msg_id": m.get("msg_id"),
+                "role": m.get("role"),
+                "time": _fmt_bj_time(m.get("time") or ""),
+                "content": t,
+                "_hit": is_hit
+            })
+        for idx, item in enumerate(norm):
+            if not item["_hit"]:
+                continue
+            row = {
+                "msg_id": item["msg_id"],
+                "role": item["role"],
+                "time": item["time"],
+                "content": item["content"]
+            }
+            if window > 0:
+                lo = max(0, idx - window)
+                hi = min(len(norm), idx + window + 1)
+                ctx_list = []
+                for j in range(lo, hi):
+                    if j == idx:
+                        continue
+                    nb = norm[j]
+                    ctx_list.append({
+                        "msg_id": nb["msg_id"],
+                        "role": nb["role"],
+                        "time": nb["time"],
+                        "content": nb["content"]
+                    })
+                row["context"] = ctx_list
+            entries.append(row)
+        return entries
 
-    groups = []      # [{session, messages}]
+    items = []
+    seen_hits = set()
     err = ""
     data = _fetch("", ids)
     if data.get("ok"):
-        msgs = data.get("messages", [])
-        if msgs:
-            groups.append({"session": msgs[0].get("session") or "", "messages": _clip(msgs)})
+        for e in _to_entries(data.get("messages", [])):
+            if e["msg_id"] not in seen_hits:
+                seen_hits.add(e["msg_id"])
+                items.append(e)
         missing = data.get("missing", [])
     elif data.get("multi_session"):
         missing = data.get("missing", [])
         for g in data["multi_session"]:
             d2 = _fetch(g.get("session"), g.get("msg_ids") or [])
-            if not d2.get("ok"):
-                groups.append({"session": g.get("session"), "messages": [], "error": d2.get("error", "取原文失败")})
-                continue
-            groups.append({"session": g.get("session"), "messages": _clip(d2.get("messages", []))})
+            if d2.get("ok"):
+                for e in _to_entries(d2.get("messages", [])):
+                    if e["msg_id"] not in seen_hits:
+                        seen_hits.add(e["msg_id"])
+                        items.append(e)
     else:
         err = data.get("error", "取原文失败")
         missing = list(ids)
     if missing and cur:
         d3 = _fetch(cur, missing)
         if d3.get("ok"):
-            if d3.get("messages"):
-                groups.append({"session": cur, "messages": _clip(d3["messages"])})
+            for e in _to_entries(d3.get("messages", [])):
+                if e["msg_id"] not in seen_hits:
+                    seen_hits.add(e["msg_id"])
+                    items.append(e)
             missing = d3.get("missing", [])
             err = ""
-    if not groups:
+    if not items:
         if err:
             return {"error": err}
-        return {"messages": [], "missing": missing, "note": "这些 msg_id 没找到（可能在已归档会话、不参与检索的会话里，或 id 不对）"}
-    out = {}
-    if len(groups) == 1:
-        out["messages"] = groups[0]["messages"]
-    else:
-        out["groups"] = groups
-        out["note"] = "同一条在多个会话里有副本（会话分支/继承造成），或这几条分布在不同会话，已按会话分组全部返回"
+        return {"messages": [], "missing": missing}
+    out = {"messages": items}
     if missing:
         out["missing"] = missing
     return out
 
+
+# [位置:tools_server.py·tool_context_recent] [按 session_id 读取最近 N 轮对话（无轮数上限、工具结果截断 800 字、不返回 msg_id）] [需求:2026-11-28 追加需求] [注释时间 2026-11-28]
+def tool_context_recent(args):
+    sid = str(args.get("session_id") or "").strip()
+    if not sid:
+        return {"error": "session_id 必填：要读取的目标会话 ID"}
+    try:
+        turns = max(1, int(args.get("turns") or 10))
+    except (TypeError, ValueError):
+        turns = 10
+    params = {"sid": sid, "turns": str(turns), "tool_max": "800"}
+    url = "%s:3000/internal/session-recent?%s" % (BASE_URL, urllib.parse.urlencode(params))
+    req = urllib.request.Request(url, headers={"x-internal-key": INTERNAL_KEY})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try: data = json.loads(e.read().decode("utf-8"))
+        except Exception: data = {"error": "HTTP %s" % e.code}
+    except Exception as e:
+        return {"error": str(e)}
+    if not data.get("ok"):
+        return {"error": data.get("error", "读取最近对话失败")}
+    return {
+        "session_id": data.get("session_id") or sid,
+        "turns": data.get("turns", 0),
+        "messages": data.get("messages", [])
+    }
+
+
 def tool_context(args):
-    a = _act(args, "search", ("search", "get"), ("msg_ids", "marked"))
+    a = _act(args, "search", ("search", "get", "recent"), ("msg_ids", "marked"))
     if a == "get": return tool_context_get(args)
+    if a == "recent": return tool_context_recent(args)
     if a == "search": return tool_context_search_v2(args)
-    return {"error": "action 只能是 search 或 get（标星别条原文的功能已下线；标星本条回复用 <star/> 标签）"}
+    return {"error": "action 只能是 search、get 或 recent"}
 
 TOOLS["context"] = {
-    "description": "检索与回看历史聊天原文（包含已被状态机或压缩替换的对话）。action=\"search\"（默认）按关键词搜索，q 支持空格分隔多词，可传 session_id 指定目标会话，scope 可选 current（当前/指定会话，默认）或 all（全部会话），limit 默认 8 最大 50；支持 time_prefix（如 2026-08-28）按日期筛选，或 latest=N（1-100）直接拉取最新原文（传 session_id 时只看该会话）。action=\"get\" 传入 ids（msg_id 数组，最多 20 条）读取原文，默认附带前后各 6 条对话，可用 window（0-30）调节窗口大小。",
+    "description": "检索历史聊天上下文或读取指定会话的最近对话。三个动作：\n1. action=\"search\"（默认）：全库关键词+向量混合搜索（正文关键词为主、向量相似度为辅），自动排除最近30分钟内的对话、已归档会话、子会话及“不参与检索”会话组，并按词面去重。支持参数 q（必填，空格分隔关键词）、time_range（可选，如 \"2026-10\"、\"2026-10-15\"、\"2026-10-01~2026-10-15\"）、around_days（可选，配合单日 time_range 前后扩展天数）、limit（默认8，上限50）。仅返回 msg_id、role、time 与截断片段 content（同笔记本搜索片段口径），不含上下文。\n2. action=\"get\"：按 search 返回的 msg_id 读取完整原文及前后相关上下文。支持参数 ids（必填，msg_id 数组，最多20条，亦兼容单条 msg_id）、window（前后各取条数，默认6，范围0~30）。每条返回 msg_id、role、time、content 及 context 上下文数组。\n3. action=\"recent\"：按 session_id 读取该会话最近若干轮对话（工具返回结果截断800字，不返回 msg_id）。支持参数 session_id（必填）、turns（轮数，默认10，不设上限）。",
     "inputSchema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["search", "get"], "description": "search=检索（默认）；get=按 msg_id 取全文"},
-            "session_id": {"type": "string", "description": "search 可选：指定要查的目标小手机会话 ID（跨客户端查指定会话时传入）"},
+            "action": {"type": "string", "enum": ["search", "get", "recent"], "description": "search=全库关键词+向量检索（默认）；get=按 msg_id 查看完整对话与相关上下文；recent=按 session_id 读取最近 N 轮对话"},
             "q": {"type": "string", "description": "search：关键词或描述，多个词用空格隔开"},
-            "scope": {"type": "string", "enum": ["current", "all"], "description": "search：current=只搜当前/指定会话（默认）；all=跨所有会话"},
+            "time_range": {"type": "string", "description": "search 可选：大致时间范围，支持整月（如 2026-10）、单日（如 2026-10-15）、日期区间（如 2026-10-01~2026-10-15）"},
+            "around_days": {"type": "integer", "description": "search 可选：配合单日 time_range 前后扩展天数（如 3 表示前后 3 天）"},
             "limit": {"type": "integer", "description": "search：返回条数，默认 8，最多 50"},
-            "time_prefix": {"type": "string", "description": "search：消息时间前缀（如 2026-08-28 或 2026-08-28T19:34），按时间定位原文"},
-            "latest": {"type": "integer", "description": "search：填 N（1-100），直接返回最近 N 条原文，忽略 q（传 session_id 时仅限该会话）"},
-            "ids": {"type": "array", "items": {"type": "string"}, "description": "get：要看全文的消息 msg_id（search 返回的），最多 20 条"},
-            "window": {"type": "integer", "description": "get：前后各带几条对话（默认 6，1-30）；0=只要这一条、不带上下文"}
+            "ids": {"type": "array", "items": {"type": "string"}, "description": "get：要看完整对话的 msg_id 数组（search 返回的），最多 20 条"},
+            "msg_id": {"type": "string", "description": "get 可选：单条 msg_id（ids 的快捷写法）"},
+            "window": {"type": "integer", "description": "get：前后各带几条相关上下文（默认 6，0-30）；0=不带上下文"},
+            "session_id": {"type": "string", "description": "recent 必填：要读取的目标会话 ID"},
+            "turns": {"type": "integer", "description": "recent：读取最近多少轮对话，默认 10，不设上限"}
         }
     },
     "handler": tool_context
@@ -1458,35 +1496,26 @@ def tool_memory_sink(args):
 
 
 def tool_memory(args):
-    action, err = _pick_action(args, ("add", "search", "update", "sink"))
+    # [位置:tools_server.py·tool_memory] [记忆工具收口为 search 与 tags] [2026-11-28] [注释时间 2026-11-28]
+    action, err = _pick_action(args, ("search", "tags"))
     if err:
         return err
-    if action == "add":
-        return tool_memory_add(args)
     if action == "search":
-        a = dict(args)
-        if a.get("kind") and not a.get("category"):
-            a["category"] = a["kind"]
-        return tool_memory_search(a)
-    if action == "update":
-        return tool_memory_update(args)
-    return tool_memory_sink(args)
+        return tool_memory_search(args)
+    return tool_memory_tags(args)
 
 
 TOOLS["memory"] = {
-    "description": "管理长期记忆池。action=\"add\" 提交新记忆，content 必填（须基于真实对话且具备长期价值，禁止编造），kind 可选 fact（稳定事实）/ rule（规则承诺）/ event（具体事件），event 可附带 vibe（简短氛围）与 triggers（最多 3 个召回词），提交后经门卫评分进入待审队列；action=\"search\" 按 q（关键词或描述）检索记忆，支持 kind 筛选与 limit（默认 5），已知记忆 id 时可直接传 id 查看单条；action=\"update\" 传入 id 与完整新正文 content 提交改写审核；action=\"sink\" 传入 id 将过时记忆沉底（sunk 默认 true，传 false 恢复）。使用规范：add 前先 search，内容相近优先 update，过时直接 sink。",
+    "description": "检索记忆池中的客观事件记录或修改其关键词标签。action=\"search\" 按关键词 q 检索记忆正文（多个关键词用空格隔开，需全部命中），支持 limit（默认 10）与 offset 分页，已知记忆序号 id 时可直接传 id 查看单条；action=\"tags\" 传入记忆序号 id 与新的关键词列表 tags（数组或逗号分隔字符串），直接覆盖更新该条记忆的检索关键词标签。",
     "inputSchema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["add", "search", "update", "sink"], "description": "要执行的操作：add / search / update / sink"},
-            "content": {"type": "string", "description": "add：记忆正文（基于真实对话，不编造）；update：覆盖后的完整正文"},
-            "kind": {"type": "string", "enum": ["fact", "rule", "event"], "description": "fact=稳定事实 / rule=规则、边界、承诺 / event=具体事件；add 可省略，search 作分类筛选"},
-            "vibe": {"type": "string", "description": "add 时可选（仅 event）：这条记忆的气味、氛围或情感，一两句内（60 字内）；想写就写，不写就留空"},
-            "triggers": {"type": "string", "description": "add 时可选（仅 event，fact/rule 不要写）：这条记忆的召回关键词，最多 3 个，逗号分隔；她以后说到这些词时记忆会被找回。想写就写，不写就留空"},
-            "q": {"type": "string", "description": "search：检索关键词、问题或描述（只传 id 直接看某条时可省略）"},
-            "limit": {"type": "integer", "description": "search 返回条数，默认 5"},
-            "id": {"type": "string", "description": "update / sink 必填：记忆 id（search 返回的 id 字段）；search 时只传 id = 直接看这一条"},
-            "sunk": {"type": "boolean", "description": "sink 时可选：true=沉底（默认），false=从沉底恢复"}
+            "action": {"type": "string", "enum": ["search", "tags"], "description": "要执行的操作：search / tags"},
+            "q": {"type": "string", "description": "search：检索记忆正文的关键词（多个关键词用空格隔开，需全部命中；只传 id 单查时可省略）"},
+            "limit": {"type": "integer", "description": "search 返回条数，默认 10"},
+            "offset": {"type": "integer", "description": "search 翻页偏移，默认 0"},
+            "id": {"type": "string", "description": "tags 必填：记忆序号 id（search 返回的 id）；search 时传 id = 直接看这一条"},
+            "tags": {"oneOf": [{"type": "array", "items": {"type": "string"}}, {"type": "string"}], "description": "tags 必填：新的检索关键词列表（字符串数组或逗号分隔字符串）"}
         },
         "required": ["action"]
     },
@@ -1516,84 +1545,155 @@ def _slim_note_list(data):
                 data.pop("total", None)
     return data
 
-def tool_notebook_list_v2(args):
+# [位置:tools_server.py·tool_notebook_read] [读单篇笔记（干净正文 + 行号分段读）] [11-29：对齐原生 read_file，支持 start_line/end_line 分段读并返回 total_lines/chars/pinned] [注释时间 2026-11-29]
+def tool_notebook_read(args):
     sid = str(args.get("session_id") or "").strip()
-    pid = args.get("id")
-    if pid not in (None, ""):
-        try:
-            pid = int(pid)
-        except (TypeError, ValueError):
-            return {"error": "id 需为列表返回的编号数字"}
-        vqs = {"id": pid}
-        if sid:
-            vqs["session_id"] = sid
-        full = api_get_key("%s:3000/internal/paper/view?%s" % (BASE_URL, urllib.parse.urlencode(vqs)))
-        if "_error" in full:
-            return {"error": full["_error"]}
-        # [位置:tools_server.py·notebook_list 全文分支返回] [批3精简（11-05）：id 是入参回显、created_at 冗余（updated_at 已带），砍] [注释时间 2026-11-05]
-        return {"title": full.get("title") or "", "summary": full.get("summary") or "无",
-                "reason": full.get("reason") or "无", "folder": full.get("folder") or "（根目录）",
-                "updated_at": full.get("updated_at") or full.get("created_at") or full.get("time"),
-                "content": full.get("content")}
+    try:
+        pid = int(args.get("id"))
+    except (TypeError, ValueError):
+        return {"error": "id 必填：要读取的那一篇的编号（action=list 返回的 id）"}
+    vqs = {"id": pid}
+    if sid:
+        vqs["session_id"] = sid
+    for k in ("start_line", "end_line"):
+        if args.get(k) not in (None, ""):
+            vqs[k] = args.get(k)
+    if args.get("numbered") is True:
+        vqs["numbered"] = "1"
+    full = api_get_key("%s:3000/internal/paper/view?%s" % (BASE_URL, urllib.parse.urlencode(vqs)))
+    if "_error" in full:
+        return {"error": full["_error"]}
+    out = {
+        "title": full.get("title") or "",
+        "folder": full.get("folder") or "（根目录）",
+        "pinned": bool(full.get("pinned")),
+        "summary": full.get("summary") or "无",
+        "updated_at": full.get("updated_at") or full.get("created_at") or full.get("time"),
+        "total_lines": full.get("total_lines"),
+        "chars": full.get("chars"),
+    }
+    if full.get("reason"):
+        out["reason"] = full.get("reason")
+    if full.get("start_line") is not None:
+        out["start_line"] = full.get("start_line")
+        out["end_line"] = full.get("end_line")
+    if full.get("numbered"):
+        out["numbered"] = True
+    out["content"] = full.get("content") if full.get("content") is not None else ""
+    return out
+
+
+# [位置:tools_server.py·tool_notebook_search] [全文搜索笔记（支持正则、递归目录、返回命中行号）] [11-29：对齐原生 search_text，返回 matches=[{line,text}] 可直接接 read 分段读] [注释时间 2026-11-29]
+def tool_notebook_search(args):
+    sid = str(args.get("session_id") or "").strip()
     q = str(args.get("q") or "").strip()
-    has_paging = args.get("limit") not in (None, "") or args.get("offset") not in (None, "")
-    if not q and not has_paging:
-        ov_url = "%s:3000/internal/paper/overview" % BASE_URL
-        if sid:
-            ov_url += "?" + urllib.parse.urlencode({"session_id": sid})
-        data = api_get_key(ov_url)
-        if "_error" in data:
-            return {"error": data["_error"]}
-        return _slim_note_list(data)   # 批2：恒定使用提示 message 砍（用法在工具描述里，不必每次复读）
-    params = {}
+    if not q:
+        return {"error": "q 必填：搜索关键词（空格分隔多词全命中，regex=true 支持正则）"}
+    params = {"q": q, "with_lines": "1"}
     if sid:
         params["session_id"] = sid
-    if q:
-        params["q"] = q
-    folder = str(args.get("folder") or "").strip()   # 10-29：只看某文件夹直属的笔记（fid 或完整路径）
+    folder = str(args.get("folder") or "").strip()
     if folder:
         params["folder"] = folder
+        if args.get("recursive") is not False:
+            params["recursive"] = "1"
+    if args.get("regex") is True:
+        params["regex"] = "1"
     for k in ("limit", "offset"):
         if args.get(k) not in (None, ""):
             params[k] = args.get(k)
     data = api_get_key("%s:3000/internal/paper/query?%s" % (BASE_URL, urllib.parse.urlencode(params)))
     if "_error" in data:
         return {"error": data["_error"]}
-    data.pop("offset", None)   # 批2：请求回显砍
+    data.pop("offset", None)
+    data.pop("limit", None)
+    data = _slim_note_list(data)
+    if isinstance(data, dict) and isinstance(data.get("items"), list):
+        for it in data["items"]:
+            if isinstance(it, dict) and it.get("matches"):
+                it.pop("preview", None)
+    return data
+
+
+# [位置:tools_server.py·tool_notebook_list_v2] [浏览目录与概览（兼容旧 list+id/q 写法）] [11-29：传 folder 返回该目录直接子文件夹 subfolders + 直属笔记；无参返回概览] [注释时间 2026-11-29]
+def tool_notebook_list_v2(args):
+    if args.get("id") not in (None, ""):
+        return tool_notebook_read(args)
+    if str(args.get("q") or "").strip():
+        return tool_notebook_search(args)
+    sid = str(args.get("session_id") or "").strip()
+    folder = str(args.get("folder") or "").strip()
+    has_paging = args.get("limit") not in (None, "") or args.get("offset") not in (None, "")
+    if not folder and not has_paging:
+        ov_url = "%s:3000/internal/paper/overview" % BASE_URL
+        if sid:
+            ov_url += "?" + urllib.parse.urlencode({"session_id": sid})
+        data = api_get_key(ov_url)
+        if "_error" in data:
+            return {"error": data["_error"]}
+        return _slim_note_list(data)
+    params = {}
+    if sid:
+        params["session_id"] = sid
+    if folder:
+        params["folder"] = folder
+        params["include_subfolders"] = "1"
+    for k in ("limit", "offset"):
+        if args.get(k) not in (None, ""):
+            params[k] = args.get(k)
+    data = api_get_key("%s:3000/internal/paper/query?%s" % (BASE_URL, urllib.parse.urlencode(params)))
+    if "_error" in data:
+        return {"error": data["_error"]}
+    data.pop("offset", None)
     data.pop("limit", None)
     return _slim_note_list(data)
 
 
+# [位置:tools_server.py·tool_notebook_write] [新建笔记或整篇覆写/追加] [11-29：对齐原生 write_file，不传 id 新建，传 id 默认整篇覆写（可 mode=append 追加）] [注释时间 2026-11-29]
+def tool_notebook_write(args):
+    if args.get("id") in (None, ""):
+        return tool_notebook_add(args)
+    raw_mode = str(args.get("mode") or "replace").strip().lower()
+    if raw_mode not in ("replace", "append"):
+        return {"error": "write 传 id 时 mode 只能是 replace（整篇覆盖）或 append（追加到末尾）"}
+    patched = dict(args)
+    patched["mode"] = raw_mode
+    return tool_notebook_edit(patched)
+
+
+# [位置:tools_server.py·tool_notebook_edit] [精细编辑：局部替换/元数据/置顶/移动文件夹] [11-29：传 id+folder 改为移动笔记（自动建目录）；无 id 且传 folder+summary 保留旧版改文件夹摘要兼容] [注释时间 2026-11-29]
 def tool_notebook_edit(args):
     sid = str(args.get("session_id") or "").strip()
-    folder = str(args.get("folder") or "").strip()
-    if folder:
-        # 10-29：改文件夹摘要（folder 认 fid 或完整路径；summary 必填）
-        summary = str(args.get("summary") or "").strip()
-        if not summary:
-            return {"error": "改文件夹摘要：folder（fid 或完整路径）+ summary（要改成的一句话）都必填"}
-        data = api_post_key("%s:3000/internal/paper/folder/edit" % BASE_URL, {"folder": folder, "summary": summary, "session_id": sid})
-        if "_error" in data:
-            return {"error": "文件夹摘要修改失败: %s" % data["_error"]}
-        if not data.get("success"):
-            return {"error": "文件夹摘要修改失败: %s" % data}
-        # [位置:tools_server.py·notebook_edit 文件夹摘要返回] [批3精简（11-05）：folder/summary 都是回显、message 恒定，成功即可] [注释时间 2026-11-05]
-        return {"ok": True}
+    if args.get("id") in (None, "") and str(args.get("folder") or "").strip():
+        return tool_notebook_folder({
+            "op": "summary",
+            "path": str(args.get("folder") or "").strip(),
+            "summary": args.get("summary"),
+            "session_id": sid,
+        })
     try:
         pid = int(args.get("id"))
     except (TypeError, ValueError):
-        return {"error": "id 必填：要修改的那一篇的编号（action=list 返回的 id）；改文件夹摘要则传 folder+summary"}
-    # ---- 置顶/取消置顶（2026-11-02：AI 工具可编辑置顶字段；可与 content/title/... 同一次调用）----
-    pin_result = None
+        return {"error": "id 必填：要修改的那一篇的编号（action=list 返回的 id）"}
+    pin_data = None
     if args.get("pinned") is not None:
         pin_data = api_post_key("%s:3000/internal/paper/pin" % BASE_URL, {"id": pid, "pinned": bool(args.get("pinned")), "session_id": sid})
         if "_error" in pin_data:
             return {"error": "置顶失败: %s" % pin_data["_error"]}
         if not pin_data.get("success"):
             return {"error": "置顶失败: %s" % pin_data}
-        pin_result = {"pinned": bool(pin_data.get("pinned")),
-                      "message": ("已置顶" if pin_data.get("pinned") else "已取消置顶") + "：" + str(pin_data.get("title") or "（无标题）") +
-                                 "；上下文里的 Pinned Notes 块要等快照重建才更新"}
+    move_data = None
+    if args.get("folder") is not None:
+        move_data = api_post_key("%s:3000/internal/paper/move" % BASE_URL, {
+            "id": pid,
+            "folder": str(args.get("folder") or "").strip(),
+            "auto_create": True,
+            "session_id": sid,
+        })
+        if "_error" in move_data:
+            return {"error": "移动笔记失败: %s" % move_data["_error"]}
+        if not move_data.get("success"):
+            return {"error": "移动笔记失败: %s" % move_data}
     has_old = args.get("old") is not None
     raw_mode = args.get("mode")
     mode = str(raw_mode if raw_mode not in (None, "") else ("patch" if has_old else "append")).strip().lower()
@@ -1605,23 +1705,31 @@ def tool_notebook_edit(args):
             payload[k] = str(args.get(k))
     if args.get("replace_all") is not None:
         payload["replace_all"] = bool(args.get("replace_all"))
-    if not any(k in payload for k in ("content", "old", "title", "summary", "reason")):
-        if pin_result:
-            # [位置:tools_server.py·notebook_edit 纯置顶返回] [批3精简（11-05 拍板：置顶也只留 title+时间）；pinPaper 不回 updated_at，故只有 title；pinned/message 是回显或恒定文案] [注释时间 2026-11-05]
-            return {"title": str(pin_data.get("title") or "（无标题）")}
-        return {"error": "没有要改的内容：content / old+new / title / summary / reason / pinned 至少给一个"}
+    has_body_or_meta = any(k in payload for k in ("content", "old", "title", "summary", "reason"))
+    if not has_body_or_meta:
+        if move_data is not None or pin_data is not None:
+            res = {"title": str((move_data or pin_data).get("title") or "（无标题）")}
+            if move_data is not None:
+                res["folder"] = move_data.get("folder") or "（根目录）"
+            if pin_data is not None:
+                res["pinned"] = bool(pin_data.get("pinned"))
+            return res
+        return {"error": "没有要改的内容：old+new / content / title / summary / reason / pinned / folder 至少给一个"}
     data = api_post_key("%s:3000/internal/paper/edit" % BASE_URL, payload)
     if "_error" in data:
         return {"error": "AI 的笔记本修改失败: %s" % data["_error"]}
     if not data.get("success"):
         return {"error": "AI 的笔记本修改失败: %s" % data}
-    # [位置:tools_server.py·notebook_edit 返回] [批3精简（11-05 拍板）：只留 title+updated_at，其余是入参回显或恒定文案；
-    # 与置顶同一次调用时置顶已生效（/internal/paper/pin 已先调），返回同口径；旧版后台留存的说明在工具描述里] [注释时间 2026-11-05]
     ids = data.get("ids") or ([data.get("id")] if data.get("id") is not None else [])
+    res = {"title": data.get("title"), "updated_at": data.get("updated_at")}
+    if move_data is not None:
+        res["folder"] = move_data.get("folder") or "（根目录）"
+    if pin_data is not None:
+        res["pinned"] = bool(pin_data.get("pinned"))
     if len(ids) > 1:
-        # [位置:tools_server.py·notebook_edit 返回] [追加超限重拆要告诉 AI 续篇 id] [11-16] [注释时间 2026-11-16]
-        return {"title": data.get("title"), "updated_at": data.get("updated_at"), "ids": ids, "parts": len(ids)}
-    return {"title": data.get("title"), "updated_at": data.get("updated_at")}
+        res["ids"] = ids
+        res["parts"] = len(ids)
+    return res
 
 
 def tool_notebook_delete(args):
@@ -1636,60 +1744,108 @@ def tool_notebook_delete(args):
         return {"error": "删除失败: %s" % data["_error"]}
     if not data.get("success"):
         return {"error": "删除失败: %s" % data}
-    # [位置:tools_server.py·notebook_delete 返回] [批3精简（11-05）：id 是回显；title 是被删的标题（确认删对了）；删前自动备份的说明在工具描述里] [注释时间 2026-11-05]
     return {"ok": True, "title": str(data.get("title") or "（无标题）")}
 
-def tool_notebook_folder_add(args):
-    # 10-29：新建文件夹；完整路径逐级自动建（"故事/第一卷" 一条建两层），已存在的层跳过
+
+# [位置:tools_server.py·tool_notebook_folder] [统一文件夹管理：add/rename/delete/summary] [11-29：整合新建、重命名、删空目录与改摘要] [注释时间 2026-11-29]
+def tool_notebook_folder(args):
     sid = str(args.get("session_id") or "").strip()
-    path = str(args.get("path") or "").strip()
+    op = str(args.get("op") or "").strip().lower()
+    path = str(args.get("path") or args.get("folder") or "").strip()
+    if op not in ("add", "rename", "delete", "summary"):
+        return {"error": "op 必填且只能是 add（新建）、rename（重命名）、delete（删空目录）或 summary（改摘要）"}
     if not path:
-        return {"error": "path 必填：文件夹完整路径（可含 / 逐级建，一段 1-30 字，最多 5 层）"}
-    data = api_post_key("%s:3000/internal/paper/folder/add" % BASE_URL, {"path": path, "session_id": sid})
+        return {"error": "path 必填：文件夹路径（rename/delete/summary 也认 fid）"}
+    if op == "add":
+        data = api_post_key("%s:3000/internal/paper/folder/add" % BASE_URL, {"path": path, "session_id": sid})
+        if "_error" in data:
+            return {"error": "新建文件夹失败: %s" % data["_error"]}
+        if not data.get("success"):
+            return {"error": "新建文件夹失败: %s" % data}
+        return {"ok": True, "path": data.get("path") or path}
+    if op == "rename":
+        new_name = str(args.get("new_name") or "").strip()
+        if not new_name:
+            return {"error": "rename 时 new_name 必填（新文件夹名，不含 /，1-30 字）"}
+        data = api_post_key("%s:3000/internal/paper/folder/rename" % BASE_URL, {"path": path, "new_name": new_name, "session_id": sid})
+        if "_error" in data:
+            return {"error": "重命名文件夹失败: %s" % data["_error"]}
+        if not data.get("success"):
+            return {"error": "重命名文件夹失败: %s" % data}
+        return {"ok": True, "path": data.get("path") or new_name}
+    if op == "delete":
+        data = api_post_key("%s:3000/internal/paper/folder/delete" % BASE_URL, {"path": path, "session_id": sid})
+        if "_error" in data:
+            return {"error": "删除文件夹失败: %s" % data["_error"]}
+        if not data.get("success"):
+            return {"error": "删除文件夹失败: %s" % data}
+        return {"ok": True}
+    summary = str(args.get("summary") or "").strip()
+    if not summary:
+        return {"error": "summary 必填：要改成的一句话文件夹摘要"}
+    data = api_post_key("%s:3000/internal/paper/folder/edit" % BASE_URL, {"folder": path, "summary": summary, "session_id": sid})
     if "_error" in data:
-        return {"error": "新建文件夹失败: %s" % data["_error"]}
+        return {"error": "文件夹摘要修改失败: %s" % data["_error"]}
     if not data.get("success"):
-        return {"error": "新建文件夹失败: %s" % data}
-    # [位置:tools_server.py·notebook_folder_add 返回] [批3精简（11-05）：path 是回显，成功即可] [注释时间 2026-11-05]
+        return {"error": "文件夹摘要修改失败: %s" % data}
     return {"ok": True}
 
 
+def tool_notebook_folder_add(args):
+    patched = dict(args)
+    patched["op"] = "add"
+    return tool_notebook_folder(patched)
+
+
 def tool_notebook(args):
-    action, err = _pick_action(args, ("add", "list", "edit", "delete", "folder_add"))
+    action, err = _pick_action(args, ("list", "read", "search", "write", "edit", "delete", "folder", "add", "folder_add"))
     if err:
         return err
-    if action == "add":
-        return tool_notebook_add(args)
     if action == "list":
         return tool_notebook_list_v2(args)
+    if action == "read":
+        return tool_notebook_read(args)
+    if action == "search":
+        return tool_notebook_search(args)
+    if action in ("write", "add"):
+        return tool_notebook_write(args)
     if action == "delete":
         return tool_notebook_delete(args)
+    if action == "folder":
+        return tool_notebook_folder(args)
     if action == "folder_add":
         return tool_notebook_folder_add(args)
     return tool_notebook_edit(args)
 
 
 TOOLS["notebook"] = {
-    "description": "管理个人笔记本，用来安放沉淀下来的长期记忆与随手整理的内容。\n\n展示与使用方式：\n笔记本目录与每篇笔记的摘要会一直呈现在上下文中，方便随时知道自己记过什么。\n置顶笔记的正文会直接进入上下文，适合存放从日常与状态机里沉淀出来、长期稳定且需要反复参考的内容。\n未置顶的笔记可以随心分文件夹自由记录，想写什么都可以，需要时再通过本工具读取全文。如果是用来记一件事的记忆笔记，可以把精简提炼后的核心写在摘要里、把详细过程留在正文里，兼顾轻便与完整。\n\n操作方式：\naction=\"add\" 新建笔记，填写 title 与 content，folder 可按需分类（不存在会自动创建），summary 可填写精简摘要；\naction=\"list\" 查看目录或检索，无参返回最近 10 篇与文件夹清单，传 id 读全文，q 按关键词检索，folder 按文件夹筛选，支持 limit 与 offset 翻页；\naction=\"edit\" 按 id 修改，支持 old+new 局部替换、content 追加或更新，也可单独调整 title、summary、pinned（true 为置顶）或文件夹摘要；\naction=\"delete\" 按 id 删除（删前自动备份）；\naction=\"folder_add\" 按 path 逐级新建文件夹。",
+    "description": "管理个人笔记本，用来安放沉淀下来的长期记忆与随手整理的内容。\n\n展示与使用方式：\n笔记本目录与每篇笔记的摘要会一直呈现在上下文中，方便随时知道自己记过什么。\n置顶笔记的正文会直接进入上下文，适合存放长期稳定且需要反复参考的内容；未置顶笔记可分文件夹自由记录，按需读取。\n\n操作方式：\naction=\"list\" 浏览目录，无参返回概览与文件夹树，传 folder 查看该目录的直接子文件夹与笔记，支持 limit/offset 翻页；\naction=\"read\" 按 id 读笔记（返回干净正文、总行数与字数），长笔记可配 start_line/end_line 分段读（带行号，复制 old 片段时去掉行号前缀）；\naction=\"search\" 按 q 全文检索（空格多词全命中，regex=true 支持正则，folder 可限定目录并递归子目录），返回命中行号与片段；\naction=\"write\" 新建笔记（传 title、content，可选 folder 自动建目录、summary 摘要），或传 id+mode=\"replace\"/\"append\" 整篇覆写或追加；\naction=\"edit\" 按 id 精细修改：传 old+new 局部精确替换（replace_all=true 全替换，new 空串即删除），也可改 title、summary、pinned（true 置顶）或传 folder 移动笔记（空串移回根目录）；\naction=\"delete\" 按 id 删除笔记（删前自动备份）；\naction=\"folder\" 管理文件夹：op 支持 add（按 path 逐级新建）、rename（path 改为 new_name）、delete（仅删空目录）、summary（改 path 的一句话摘要）。",
     "inputSchema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["add", "list", "edit", "delete", "folder_add"], "description": "要执行的操作：add / list / edit / delete / folder_add"},
-            "content": {"type": "string", "description": "add：正文（建议单篇一两千字以内）；edit：要追加或覆盖的内容"},
-            "title": {"type": "string", "description": "add / edit：标题（可选）"},
-            "summary": {"type": "string", "description": "add / edit：一句话摘要（概括这篇写了什么，出现在目录里；建议每篇都写）"},
-            "reason": {"type": "string", "description": "add / edit：可选，一句话写为什么记这个"},
-            "id": {"type": "integer", "description": "list：传入则返回该篇全文；edit / delete：必填，要修改或删除的那一篇（用列表里返回的 id）"},
-            "q": {"type": "string", "description": "list：关键词搜索，匹配标题、摘要、原因和正文，多个词用空格分隔（需同时命中），返回命中片段"},
-            "limit": {"type": "integer", "description": "list：返回条数，默认 10，最多 50"},
-            "offset": {"type": "integer", "description": "list：翻页偏移，默认 0"},
-            "mode": {"type": "string", "enum": ["append", "replace", "patch"], "description": "edit：append=追加到末尾（默认）；replace=整篇覆盖（覆盖前后台自动留存上一版）；patch=精确局部替换（传 old+new 时自动走 patch）。只改标题/摘要/原因时不用传 content"},
-            "old": {"type": "string", "description": "edit 局部替换：要替换的原正文片段（须与原文一字不差且唯一命中，多处命中可配 replace_all=true）"},
+            "action": {"type": "string", "enum": ["list", "read", "search", "write", "edit", "delete", "folder"], "description": "要执行的操作：list / read / search / write / edit / delete / folder"},
+            "id": {"type": "integer", "description": "read / edit / delete 必填；write 传入表示改写已有笔记，不传表示新建"},
+            "start_line": {"type": "integer", "description": "read：分段读起始行号（从 1 起，带行号返回）"},
+            "end_line": {"type": "integer", "description": "read：分段读结束行号（不传默认从 start_line 起读 200 行）"},
+            "numbered": {"type": "boolean", "description": "read：全文读时设为 true 也可附带行号，默认 false（便于直接复制 old 片段）"},
+            "q": {"type": "string", "description": "search 必填：搜索关键词（空格分隔多词全命中），配 regex=true 支持正则"},
+            "regex": {"type": "boolean", "description": "search：为 true 时按正则搜索，默认 false"},
+            "recursive": {"type": "boolean", "description": "search：传 folder 时是否递归搜索子文件夹，默认 true"},
+            "limit": {"type": "integer", "description": "list / search：返回条数，默认 10，最多 50"},
+            "offset": {"type": "integer", "description": "list / search：翻页偏移，默认 0"},
+            "content": {"type": "string", "description": "write：正文；edit：追加或覆写正文"},
+            "title": {"type": "string", "description": "write / edit：笔记标题"},
+            "summary": {"type": "string", "description": "write / edit：一句话摘要；folder(op=summary) 必填：文件夹摘要"},
+            "reason": {"type": "string", "description": "write / edit：可选，记录原因"},
+            "mode": {"type": "string", "enum": ["replace", "append", "patch"], "description": "write 传 id 时默认 replace（可 append）；edit 传 old+new 自动走 patch，否则默认 append"},
+            "old": {"type": "string", "description": "edit 局部替换：要替换的原正文片段（须与正文一字不差且唯一命中，勿带行号前缀）"},
             "new": {"type": "string", "description": "edit 局部替换：替换后的新文本（传空串即删除 old 片段）"},
-            "replace_all": {"type": "boolean", "description": "edit 局部替换：为 true 时替换正文里所有匹配的 old 片段，默认 false（仅允许唯一命中）"},
-            "folder": {"type": "string", "description": "add：放进哪个文件夹（完整路径如 游戏记录，不存在自动建）；list：只看该文件夹直属的笔记（fid 如 f2 或完整路径）；edit：改文件夹摘要时必填（fid 或完整路径）"},
-            "path": {"type": "string", "description": "folder_add 必填：文件夹完整路径，可含 / 逐级建（如 故事/第一卷），一段 1-30 字、最多 5 层"},
-            "pinned": {"type": "boolean", "description": "edit：可选，true=置顶 / false=取消置顶；置顶的笔记全文进上下文 Pinned Notes 块（快照重建时更新）"}
+            "replace_all": {"type": "boolean", "description": "edit 局部替换：为 true 时替换正文里所有匹配的 old 片段，默认 false"},
+            "folder": {"type": "string", "description": "list：查看指定文件夹（fid 或路径）的直接子文件夹与笔记；search：限定目录；write：新建时放进的文件夹（自动建）；edit：移动笔记到目标文件夹（空串移回根目录，不存在自动建）"},
+            "pinned": {"type": "boolean", "description": "edit / write：true=置顶 / false=取消置顶（置顶正文进上下文 Pinned Notes 块）"},
+            "op": {"type": "string", "enum": ["add", "rename", "delete", "summary"], "description": "folder 必填：add（逐级新建）/ rename（重命名）/ delete（删空目录）/ summary（改摘要）"},
+            "path": {"type": "string", "description": "folder 必填：文件夹完整路径（rename/delete/summary 也认 fid）"},
+            "new_name": {"type": "string", "description": "folder(op=rename) 必填：新文件夹名（不含 /，1-30 字）"}
         },
         "required": ["action"]
     },

@@ -90,16 +90,26 @@ function envOf(on, tl) {
   return { resolve: function () { return on; }, loadTimeline: function () { return tl; }, isReal: onlyReal };
 }
 
-test('正常注入：string 独立一行复合单位 tag，不改时间线原对象', function () {
+test('正常注入：string 独立一行相对时间 tag，不改时间线原对象', function () {
   const tl = [
-    { role: 'user', content: '上一轮', time: iso(now - 4 * MIN) },
-    { role: 'assistant', content: '回复', time: iso(now - 90e3) },
+    { role: 'user', content: '上一轮', time: iso(now - 5 * MIN) },
+    { role: 'assistant', content: '回复', time: iso(now - 3 * MIN - 20e3) },
     { role: 'user', content: '本轮 <current_time>…</current_time>', time: iso(now) }
   ];
   const msgs = [{ role: 'user', content: '本轮 <current_time>…</current_time>' }];
   injectElapsed('s1', msgs, envOf(true, tl));
-  assert.equal(msgs[0].content, '本轮 <current_time>…</current_time>\n[elapsed:1min30s]');
-  assert.equal(tl[2].content.indexOf('[elapsed'), -1);   // 时间线原文不污染
+  assert.equal(msgs[0].content, '本轮 <current_time>…</current_time>\n[3min ago]');
+  assert.equal(tl[2].content.indexOf('[3min ago]'), -1);   // 时间线原文不污染
+});
+
+test('正常注入：小于 1 分钟注入 [just now]', function () {
+  const tl = [
+    { role: 'assistant', content: '刚回', time: iso(now - 25e3) },
+    { role: 'user', content: '本轮', time: iso(now) }
+  ];
+  const msgs = [{ role: 'user', content: '本轮' }];
+  injectElapsed('s1', msgs, envOf(true, tl));
+  assert.equal(msgs[0].content, '本轮\n[just now]');
 });
 
 test('开关关 / 首条消息 / 空 msgs：都不注入', function () {
@@ -120,7 +130,7 @@ test('parts 形态：tag 加到最后一个 text part，原对象不动', functi
   ];
   const msgs = [{ role: 'user', content: [{ type: 'text', text: '看图' }, { type: 'image_url', image_url: { url: '/uploads/x.jpg' } }] }];
   injectElapsed('s1', msgs, envOf(true, tl));
-  assert.equal(msgs[0].content[0].text, '看图\n[elapsed:1min]');
+  assert.equal(msgs[0].content[0].text, '看图\n[1min ago]');
   assert.equal(msgs[0].content[1].type, 'image_url');
 });
 
@@ -136,14 +146,15 @@ test('gap<=0 / 负间隔不注入', function () {
 
 // ---- elapsedFmt：复合单位 ----
 
-test('elapsedFmt 复合单位边界', function () {
-  assert.equal(elapsedFmt(999), '1s');
-  assert.equal(elapsedFmt(59 * 1000), '59s');
-  assert.equal(elapsedFmt(60 * 1000), '1min');
-  assert.equal(elapsedFmt(90 * 1000), '1min30s');
-  assert.equal(elapsedFmt(59 * MIN + 30 * 1000), '59min30s');
-  assert.equal(elapsedFmt(60 * MIN), '1h');
-  assert.equal(elapsedFmt(2 * HOUR + 3 * MIN), '2h3min');
-  assert.equal(elapsedFmt(24 * HOUR), '1d');
-  assert.equal(elapsedFmt(3 * 24 * HOUR + 2 * HOUR), '3d2h');
+test('elapsedFmt 相对时间边界', function () {
+  assert.equal(elapsedFmt(999), 'just now');
+  assert.equal(elapsedFmt(59 * 1000), 'just now');
+  assert.equal(elapsedFmt(60 * 1000), '1min ago');
+  assert.equal(elapsedFmt(90 * 1000), '1min ago');
+  assert.equal(elapsedFmt(3 * MIN), '3min ago');
+  assert.equal(elapsedFmt(59 * MIN + 30 * 1000), '59min ago');
+  assert.equal(elapsedFmt(60 * MIN), '1h ago');
+  assert.equal(elapsedFmt(2 * HOUR + 3 * MIN), '2h3min ago');
+  assert.equal(elapsedFmt(24 * HOUR), '1d ago');
+  assert.equal(elapsedFmt(3 * 24 * HOUR + 2 * HOUR), '3d2h ago');
 });

@@ -22,6 +22,7 @@
 #device.hascbg .content.chat,.bb-pv{isolation:isolate}
 #device.hascbg .content.chat:not(.tkmin)::before,#device.hascbg .bb-pv::before{content:"";position:absolute;inset:calc(var(--cbg-blur,0px) * -2.5);z-index:-1;pointer-events:none;
   background:linear-gradient(rgba(246,249,255,var(--cbg-veil,0)),rgba(246,249,255,var(--cbg-veil,0))),var(--cbg,none) center/cover no-repeat;filter:blur(var(--cbg-blur,0px))}
+#device.hascbg .lk-pvib.bb-pv::before{background-position:center bottom}
 /* [位置:phone-bubble.css·图案背景] [选「图案」当背景时这一边的气泡不铺实色底] [2026-11-06：颜色和图案是两套背景配置、二选一，图案模式下底色由图案自己带（铺满），实色那套的透明度/模糊不参与；模糊由 phone-pages.js·lookApply 把 --tk-XX-bl 归零] [注释时间 2026-11-06] */
 #device.bgp-ai .tk:not(.tkmin) .b.ai:not(.na),#device.bgp-ai .lk-pv .b.ai:not(.na){background:none}
 #device.bgp-me .tk:not(.tkmin) .b.me:not(.na),#device.bgp-me .lk-pv .b.me:not(.na){background:none}
@@ -34,13 +35,11 @@
 /* ---------- 气泡形状选择器（2026-11-02） ---------- */
 /* [位置:phone-bubble.css·经典收角] [2026-11-23 升级为 Muse 风格多气泡连发分组贴合圆角：单条四角保持大圆角；同一说话人连续多条（同容器内相邻 .b）靠说话人一侧两两紧贴的内角收成 5px——首条收内下角、中间条收上下内角、尾条收内上角；外侧与整组顶/底保持大圆角。SVG 轮廓由 phone-bubble.js·smsLink/cssRadii 同口径生成] [注释时间 2026-11-02；2026-11-23 升级] */
 /* [2026-11-06 形状分边] 形状档改挂到每个气泡自己身上（.b[data-bs]），两边各按自己的档出规则 */
-.tk:not(.tkmin) .b.ai[data-bs=sms]:has(+ .b.ai[data-bs=sms]),.lk-pv .b.ai[data-bs=sms]:has(+ .b.ai[data-bs=sms]){border-bottom-left-radius:5px}
-.tk:not(.tkmin) .b.ai[data-bs=sms] + .b.ai[data-bs=sms],.lk-pv .b.ai[data-bs=sms] + .b.ai[data-bs=sms]{border-top-left-radius:5px}
-.tk:not(.tkmin) .b.me[data-bs=sms]:has(+ .b.me[data-bs=sms]),.lk-pv .b.me[data-bs=sms]:has(+ .b.me[data-bs=sms]){border-bottom-right-radius:5px}
-.tk:not(.tkmin) .b.me[data-bs=sms] + .b.me[data-bs=sms],.lk-pv .b.me[data-bs=sms] + .b.me[data-bs=sms]{border-top-right-radius:5px}
-/* [位置:phone-bubble.css·两方两圆] [11-16 批2 E4：新形状档 hsq——AI 侧左上下角方、右两角圆跟圆角滑杆；我侧镜像（右角方）。屏幕坐标直出，SVG 轮廓（线框/图案）由 phone-bubble.js·cssRadii 的 hsq 分支同形出。11-17 批5 柔化公式被用户否了（真机仍太方），11-17 晚改用户可调：方角=var(--hsq-ai/--hsq-me)（phone-bubble.js·applyVars 与 phone-pages.js·lookApply 从 look 段 aiHsqR/meHsqR 写，缺省 11），设置页「方角」滑杆直调] [注释时间 2026-11-16；2026-11-17 批5 柔化；2026-11-17 晚改可调] */
-.tk:not(.tkmin) .b.ai[data-bs=hsq],.lk-pv .b.ai[data-bs=hsq]{border-top-left-radius:var(--hsq-ai,11px);border-bottom-left-radius:var(--hsq-ai,11px)}
-.tk:not(.tkmin) .b.me[data-bs=hsq],.lk-pv .b.me[data-bs=hsq]{border-top-right-radius:var(--hsq-me,11px);border-bottom-right-radius:var(--hsq-me,11px)}
+/* [2026-11-26] 删除「两方两圆」，「方角」滑杆改为控制「经典收角（sms）」的连发贴合内角半径（--sms-ai/--sms-me，缺省 5px）；改由 redraw 写入 data-sms="0|1|2|3" 驱动，兼容 .tk-brow 包裹层 */
+.tk:not(.tkmin) .b.ai[data-bs=sms][data-sms="2"],.tk:not(.tkmin) .b.ai[data-bs=sms][data-sms="3"],.lk-pv .b.ai[data-bs=sms][data-sms="2"],.lk-pv .b.ai[data-bs=sms][data-sms="3"]{border-bottom-left-radius:var(--sms-ai,5px)}
+.tk:not(.tkmin) .b.ai[data-bs=sms][data-sms="1"],.tk:not(.tkmin) .b.ai[data-bs=sms][data-sms="3"],.lk-pv .b.ai[data-bs=sms][data-sms="1"],.lk-pv .b.ai[data-bs=sms][data-sms="3"]{border-top-left-radius:var(--sms-ai,5px)}
+.tk:not(.tkmin) .b.me[data-bs=sms][data-sms="2"],.tk:not(.tkmin) .b.me[data-bs=sms][data-sms="3"],.lk-pv .b.me[data-bs=sms][data-sms="2"],.lk-pv .b.me[data-bs=sms][data-sms="3"]{border-bottom-right-radius:var(--sms-me,5px)}
+.tk:not(.tkmin) .b.me[data-bs=sms][data-sms="1"],.tk:not(.tkmin) .b.me[data-bs=sms][data-sms="3"],.lk-pv .b.me[data-bs=sms][data-sms="1"],.lk-pv .b.me[data-bs=sms][data-sms="3"]{border-top-right-radius:var(--sms-me,5px)}
 /* [位置:phone-bubble.css·小尾巴·CSS] [iMessage 惯用法：同色方块（background:inherit 继承 color-mix 计算值）藏进气泡下面的左/右下角，露出弯月钩；z-index:-1 沉到 .b 的 isolation 内背景之下；每条气泡都带（旧 chat 是组尾带，这边简化每条带，与 SVG 版对比着挑）] [注释时间 2026-11-02] */
 /* [位置:phone-bubble.css·小尾巴·SVG] [形状由 phone-bubble.js 画成 dataURI 写进 --shape，垫在 .b.shaped::before（外扩 12px 装尾巴）；气泡本体背景关掉；阴影用 drop-shadow 跟着形状走（box-shadow 矩形影会在尾巴侧穿帮）；透明度滑杆=伪元素 opacity，实时] [注释时间 2026-11-02] */
 .tk:not(.tkmin) .b[data-bs=tailsvg]:not(.na),.lk-pv .b[data-bs=tailsvg]:not(.na){background:none}
@@ -49,7 +48,7 @@
 .tk:not(.tkmin) .b.shaped[data-bs=tailsvg],.lk-pv .b.shaped[data-bs=tailsvg]{box-shadow:none}
 /* AI 浅色形状多叠一圈 1px 贴边光：近白气泡（默认 #f6f9ff）的尾巴在浅背景上只有投影太淡，11-02 真机反馈看不见；贴边光只描轮廓不加重投影，tailsvg 档独有 */
 /* [2026-11-05 透明度解耦] 去掉 opacity:var(--tk-ai-a)——它淡的是整张形状图（含图案），会让「图案透明度」失效。现在底色的 alpha 烘进 SVG 的 fill-opacity（phone-bubble.js·bubbleAlpha），图案浓度在 pattern 里独立控制，两个旋钮分开。阴影浓淡照旧走 --tk-XX-sh，不跟气泡透明度联动。 */
-.tk:not(.tkmin) .b.shaped.ai[data-bs=tailsvg]::before,.lk-pv .b.shaped.ai[data-bs=tailsvg]::before{filter:drop-shadow(0 0 1px rgba(96,120,160,.24)) drop-shadow(0 1.5px 5px rgba(96,120,160,var(--tk-ai-sh,.16)))}
+.tk:not(.tkmin) .b.shaped.ai[data-bs=tailsvg]::before,.lk-pv .b.shaped.ai[data-bs=tailsvg]::before{filter:drop-shadow(0 0 1px rgba(96,120,160,min(.24,calc(var(--tk-ai-sh,.16)*1.5)))) drop-shadow(0 1.5px 5px rgba(96,120,160,var(--tk-ai-sh,.16)))}
 .tk:not(.tkmin) .b.shaped.me[data-bs=tailsvg]::before,.lk-pv .b.shaped.me[data-bs=tailsvg]::before{filter:drop-shadow(0 3px 6px rgba(111,148,212,var(--tk-me-sh,.3)))}
 
 /* [位置:phone-bubble.css·.b.na] [noaction 静默消息虚线气泡] [2026-11-01 用户需求：唤醒时「这轮不推」的原因在消息流里正常显示。

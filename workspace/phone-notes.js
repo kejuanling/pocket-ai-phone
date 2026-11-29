@@ -46,7 +46,7 @@ function html(){
   /* [位置:phone-notes.js·html] [右上角齿轮设置 + 右下角悬浮新建] [11-21：原右上角＋换成齿轮进笔记本设置（模型+提示词），新建按钮悬浮在右下角并在滚动时变淡] [注释时间 2026-11-21] */
   /* [位置:phone-notes.js·html] [跟手连续上滑吸顶顶栏 + 顶部极简「笔记本」大标题] [11-25：大标题与搜索框置于滚动容器内随手指自然上滑，按滚动进度连续驱动顶栏中间「本子名 ›」+ 紧凑搜索框无跳变淡入] [注释时间 2026-11-25] */
   var hdMid='<div class="nt-hdmid">'+
-    '<button type="button" class="nt-hdnb tap" id="ntHdNb" aria-expanded="false" aria-label="切换笔记本"><span class="nt-hdnb-t" id="ntHdName">默认笔记本</span><span class="nt-hdnb-a">'+IC.right+'</span></button>'+
+    '<button type="button" class="nt-hdnb tap" id="ntHdNb" aria-expanded="false" aria-label="切换笔记本"><span class="nt-hdnb-t" id="ntHdName">笔记本</span><span class="nt-hdnb-a">'+IC.right+'</span></button>'+
     '<label class="nt-hdq">'+IC.find+'<input id="ntQ2" type="search" placeholder="搜索" autocomplete="off" enterkeyhint="search"></label></div>';
   return '<div class="content td nt"><div class="pg" id="ntPg">'+P.head('',hdMid+'<button class="ibtn tap" id="ntSet" aria-label="笔记本设置">'+IC.gear+'</button>')+
     '<div class="sc" id="ntSc">'+
@@ -60,31 +60,32 @@ function html(){
 }
 
 function setup(win){
-  var initNb='default';
-  try{ if(P._wantNb){ initNb=String(P._wantNb); P._wantNb=''; } else { var sv=localStorage.getItem('nt_cur_nb'); if(sv) initNb=sv; } }catch(e){}
-  var S={nb:initNb,books:[{id:'default',name:'默认笔记本',builtin:true,count:0}],all:[],res:[],folders:[],q:'',st:'load',live:false,seqA:0,seqS:0}, list=$('#ntList',win), q=$('#ntQ',win), q2=$('#ntQ2',win), subEl=$('#ntSub',win), hdNameEl=$('#ntHdName',win), hdNbBtn=$('#ntHdNb',win), pgEl=$('#ntPg',win), scEl=$('#ntSc',win), first=true, lastHold=0;
-  function nbQs(extra){ var p=[]; if(S.nb&&S.nb!=='default') p.push('nb='+encodeURIComponent(S.nb)); if(extra) p.push(extra); return p.length?('?'+p.join('&')):''; }
-  function nbBody(o){ var r=Object.assign({},o||{}); if(S.nb&&S.nb!=='default') r.nb=S.nb; return r; }
-  function nbCacheKey(k){ return (!S.nb||S.nb==='default')?k:(k+':'+S.nb); }
-  function curBook(){ for(var i=0;i<S.books.length;i++) if(S.books[i].id===S.nb) return S.books[i]; return S.books[0]||{id:'default',name:'默认笔记本',builtin:true}; }
-  function paintNbTitle(){ if(hdNameEl) hdNameEl.textContent=curBook().name||'默认笔记本'; }
+  var initNb='';
+  try{ if(P._wantNb){ initNb=String(P._wantNb); P._wantNb=''; } else { var sv=localStorage.getItem('nt_cur_nb'); if(sv&&sv!=='default') initNb=sv; } }catch(e){}
+  if(initNb==='default') initNb='';
+  var S={nb:initNb,books:[],all:[],res:[],folders:[],q:'',st:'load',live:false,seqA:0,seqS:0}, list=$('#ntList',win), q=$('#ntQ',win), q2=$('#ntQ2',win), subEl=$('#ntSub',win), hdNameEl=$('#ntHdName',win), hdNbBtn=$('#ntHdNb',win), pgEl=$('#ntPg',win), scEl=$('#ntSc',win), first=true, lastHold=0;
+  function nbQs(extra){ var p=[]; if(S.nb) p.push('nb='+encodeURIComponent(S.nb)); if(extra) p.push(extra); return p.length?('?'+p.join('&')):''; }
+  function nbBody(o){ var r=Object.assign({},o||{}); if(S.nb) r.nb=S.nb; return r; }
+  function nbCacheKey(k){ return S.nb?(k+':'+S.nb):k; }
+  function curBook(){ for(var i=0;i<S.books.length;i++) if(S.books[i].id===S.nb) return S.books[i]; return S.books[0]||{id:'',name:'暂无笔记本',count:0}; }
+  function paintNbTitle(){ if(hdNameEl) hdNameEl.textContent=curBook().name||'笔记本'; }
   function fetchBooks(){
     return P.net.get(B+'notebooks').then(function(r){
-      var L=(r&&Array.isArray(r.notebooks)&&r.notebooks.length)?r.notebooks:[{id:'default',name:'默认笔记本',builtin:true,count:0}];
+      var L=(r&&Array.isArray(r.notebooks))?r.notebooks:[];
       S.books=L;
-      if(!L.some(function(b){ return b.id===S.nb; })){ S.nb='default'; try{ localStorage.setItem('nt_cur_nb','default'); }catch(e){} }
+      if(!S.nb||!L.some(function(b){ return b.id===S.nb; })){ S.nb=(L[0]&&L[0].id)||''; try{ localStorage.setItem('nt_cur_nb',S.nb); }catch(e){} }
       paintNbTitle();
       return L;
     },function(){ paintNbTitle(); return S.books; });
   }
   function switchBook(id){
-    var nid=id||'default';
+    var nid=id||'';
     if(nid===S.nb&&S.st==='ok') return;
     S.nb=nid; S.q=''; if(q) q.value=''; if(q2) q2.value=''; S.res=[]; S.all=[]; S.folders=[]; first=true;
     try{ localStorage.setItem('nt_cur_nb',nid); }catch(e){}
     Array.prototype.forEach.call(win.querySelectorAll('.pg-sub [data-x="back"]'),function(b){ b.click(); });
     paintNbTitle();
-    (function(){ var c=P.net.peek(nbCacheKey('notes')); if(c&&c.length){ S.st='ok'; S.all=c; S.folders=(P.net.peek(nbCacheKey('notefolders'))||[]).map(function(f){ return typeof f==='string'?{path:f,summary:'',count:0}:f; }); } })();
+    if(S.nb){ (function(){ var c=P.net.peek(nbCacheKey('notes')); if(c&&c.length){ S.st='ok'; S.all=c; S.folders=(P.net.peek(nbCacheKey('notefolders'))||[]).map(function(f){ return typeof f==='string'?{path:f,summary:'',count:0}:f; }); } })(); }
     render(); fetchList();
   }
   /* [位置:phone-notes.js·openNbDrop] [就地下拉框切本与管理] [11-25：点击锚点正下方展开下拉浮层，箭头右→下旋转 90°，点外部收起] [注释时间 2026-11-25] */
@@ -102,7 +103,7 @@ function setup(win){
           '<span class="nt-dd-nm">'+esc(b.name)+'</span>'+
           '<span class="nt-dd-cnt">'+(b.count||0)+'</span>'+
           (on?'<span class="nt-dd-ck">'+IC.ok+'</span>':'')+
-          (!b.builtin?'<button type="button" class="nt-dd-more tap" data-nbact="'+esc(b.id)+'" aria-label="管理笔记本">'+IC.dots+'</button>':'')+
+          '<button type="button" class="nt-dd-more tap" data-nbact="'+esc(b.id)+'" aria-label="管理笔记本">'+IC.dots+'</button>'+
           '</div>';
       }).join('')+'</div><div class="nt-dd-sep"></div>'+
       '<button type="button" class="nt-dd-add tap" data-nbnew>'+IC.plus+'<span>新建笔记本</span></button>';
@@ -127,7 +128,7 @@ function setup(win){
       var m=e.target.closest('[data-nbact]');
       if(m){ e.stopPropagation(); buzz(6); var bid=m.getAttribute('data-nbact'), bk=S.books.filter(function(x){ return x.id===bid; })[0]; if(!bk) return;
         close();
-        G.sheet(win,esc(bk.name),'<div class="pg-g">'+G.r({t:'重命名',act:'ren'})+G.r({t:'删除笔记本',act:'del',red:1})+'</div>',function(sh2,close2){
+        G.sheet(win,esc(bk.name),'<div class="pg-g">'+G.r({t:'重命名',act:'ren'})+(!bk.builtin?G.r({t:'删除笔记本',act:'del',red:1}):'')+'</div>',function(sh2,close2){
           sh2.addEventListener('click',function(ev){
             var a=ev.target.closest('[data-act]'); if(!a) return; close2();
             if(a.dataset.act==='ren'){
@@ -139,7 +140,7 @@ function setup(win){
                 P.net.post(B+'notebooks/delete',{id:bid}).then(function(){
                   toast('删掉了');
                   var wasCur=(S.nb===bid);
-                  fetchBooks().then(function(){ if(wasCur) switchBook('default'); });
+                  fetchBooks().then(function(){ if(wasCur) switchBook((S.books[0]&&S.books[0].id)||''); });
                 },function(er){ toast(whyOf(er,'没删掉')); });
               });
             }
@@ -167,21 +168,25 @@ function setup(win){
   function card(n,i){
     var terms=S.q?S.q.toLowerCase().split(/\s+/).filter(Boolean):[];
     var sum=S.q&&n.preview?mark(n.preview,terms):(n.summary?esc(n.summary):'<i class="nt-none">无</i>');
-    /* [位置:phone-notes.js·card] [列表卡片去掉关键词] [11-21：关键词只在阅读页内展示，列表外只留标题、摘要、时间与搜索位置标签，不拥挤] [注释时间 2026-11-21] */
+    /* [位置:phone-notes.js·card] [列表卡片标题前加 ID + 去掉关键词] [11-21：关键词只在阅读页内展示，列表外只留标题、摘要、时间与搜索位置标签；11-28：普通笔记标题前加轻量 #id 编号，目录卡片不加] [注释时间 2026-11-28] */
+    var idTag=(!n.is_index&&n.id!=null)?'<span class="nt-id">#'+esc(String(n.id))+'</span>':'';
     return '<div class="nt-card tap'+(n.is_index?' idx':'')+'" data-id="'+n.id+'"'+(first?' style="--i:'+Math.min(i,10)+'"':'')+'>'+
-      '<div class="nt-h"><b class="nt-t">'+(n.title?mark(n.title,terms):'<i class="nt-none">无标题</i>')+(n.pinned?'<span class="nt-pin">·已置顶</span>':'')+'</b>'+(n.is_index?'<span class="nt-badge">'+IC.lock+'目录</span>':'')+'</div>'+
+      '<div class="nt-h"><b class="nt-t">'+idTag+(n.title?mark(n.title,terms):'<i class="nt-none">无标题</i>')+(n.pinned?'<span class="nt-pin">·已置顶</span>':'')+'</b>'+(n.is_index?'<span class="nt-badge">'+IC.lock+'目录</span>':'')+'</div>'+
       '<div class="nt-s">'+sum+'</div>'+
       '<div class="nt-m"><time>'+esc(when(n.updated_at))+'</time>'+(S.q&&n.folder?'<span class="nt-fp">'+esc(n.folder)+'</span>':'')+'</div></div>';
   }
-  /* [位置:phone-notes.js·listHTML] [文件夹行小字带摘要] [10-29：篇数和摘要都显示；count 后端算好带来，前端不再数] [注释时间 2026-10-29] */
+  /* [位置:phone-notes.js·listHTML] [文件夹行小字带摘要 + 目录置顶最前] [10-29：篇数和摘要都显示；count 后端算好带来，前端不再数；11-28：根目录里 is_index 目录卡片固定置顶在最前面（文件夹与置顶笔记上方）] [注释时间 2026-11-28] */
   function listHTML(dir){
     var fds=S.folders.filter(function(f){ return parentOf(f.path)===dir; });
-    var ns=S.all.filter(function(n){ return n.is_index?dir==='':(n.folder||'')===dir; });
+    var idx=(dir==='')?S.all.filter(function(n){ return n.is_index; }):[];
+    var ns=S.all.filter(function(n){ return !n.is_index&&(n.folder||'')===dir; });
     var h='';
+    if(idx.length) h+=idx.map(function(n,i){ return card(n,i); }).join('');
     if(fds.length) h+='<div class="pg-g nt-fg">'+fds.map(function(f){ var s=f.count+' 篇'+(f.summary?' · '+f.summary:''); return G.r({ic:'layers',t:esc(baseName(f.path)),s:esc(s),go:'ntdir',cls:'nt-fr',data:' data-p="'+esc(f.path)+'"'}); }).join('')+'</div>';
     /* [位置:phone-notes.js·listHTML 置顶排前] [置顶的笔记排最前] [11-02：当前视图内置顶组前置、组内仍按创建时间；搜索结果不调序] [注释时间 2026-11-02] */
-    h+=ns.slice().sort(function(a,b){ return (b.pinned?1:0)-(a.pinned?1:0); }).map(card).join('');
-    if(!fds.length&&!ns.length) h='<div class="td-empty">'+(dir?'这个文件夹是空的，点右上角 + 新建':'还没有笔记，点右上角写第一篇')+'</div>';
+    var off=idx.length;
+    h+=ns.slice().sort(function(a,b){ return (b.pinned?1:0)-(a.pinned?1:0); }).map(function(n,i){ return card(n,i+off); }).join('');
+    if(!idx.length&&!fds.length&&!ns.length) h='<div class="td-empty">'+(dir?'这个文件夹是空的，点右上角 + 新建':'还没有笔记，点右上角写第一篇')+'</div>';
     return h;
   }
   /* [位置:phone-notes.js·render] [手势中推迟重画] [打开先画缓存、后台回来再整段重画；搜索还有 260ms 防抖重画，落在按下与抬起之间就把按下的卡片摘掉了] [注释时间 2026-10-27] */
@@ -197,6 +202,7 @@ function setup(win){
   }
   function fetchAll(){
     var my=++S.seqA;
+    if(!S.nb){ S.live=true; S.st='ok'; S.all=[]; S.folders=[]; render(); return Promise.resolve(); }
     if(!S.all.length){ S.st='load'; render(); }
     return P.net.get(B+'notes'+nbQs()).then(function(r){ if(my!==S.seqA) return; S.live=true; S.st='ok'; S.staleOnce=false; S.all=(r&&r.notes)||[]; S.folders=((r&&r.folders)||[]).map(function(f){ return typeof f==='string'?{path:f,summary:'',count:0}:f; }); P.net.keep(nbCacheKey('notes'),S.all); P.net.keep(nbCacheKey('notefolders'),S.folders); render(); },
       function(){ if(my!==S.seqA) return; if(P.net.offline) P.net.offline(); S.live=false; if(S.all.length){ if(!S.staleOnce){ S.staleOnce=true; P.toast('没连上，先显示上次的内容'); } return; } S.st='fail'; render(); });   /* [2026-11-17 批5] 拿着旧缓存的降级路径 toast 一次（S.staleOnce 成功后复位），不再静默装作是最新 */
@@ -229,13 +235,17 @@ function setup(win){
     var s=sub(win,'','<div class="nt-rd" id="ntRd"></div>',{right:acts,setup:function(s,close){
       reader={el:s,id:id,close:close};
       var box=s.querySelector('#ntRd'), cur=n;
+      var AI_IC='<svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z"/></svg>';
       function paint(d){
         cur=d;
+        /* [位置:phone-notes.js·openReader paint] [去掉创建原因 + 关键词行加 AI 生成按钮] [11-28 随手记16/17：去掉创建原因字段；关键词行增加 AI 生成图标按钮，点击后才生成本篇摘要与关键词] [注释时间 2026-11-28] */
+        var kwHtml=(d.tags||[]).length
+          ?'<p class="nt-ks">'+d.tags.map(function(t){ return '<span class="nt-k">'+esc(t)+'</span>'; }).join('')+'</p>'
+          :'<p><i class="nt-none">无</i></p>';
         box.innerHTML='<h2 class="nt-rt">'+(d.title?esc(d.title):'<i class="nt-none">无标题</i>')+(d.pinned?'<span class="nt-pin">·已置顶</span>':'')+'</h2>'+
           '<div class="nt-rm">创建 '+esc(when(d.created_at))+(d.updated_at&&d.updated_at!==d.created_at?' · 更新 '+esc(when(d.updated_at)):'')+(d.folder?' · 位置 '+esc(d.folder):'')+'</div>'+
           '<div class="nt-info"><div><label>一句话摘要</label><p>'+(d.summary?esc(d.summary):'<i class="nt-none">无</i>')+'</p></div>'+
-          '<div><label>创建原因</label><p>'+(d.reason?esc(d.reason):'<i class="nt-none">无</i>')+'</p></div>'+
-          ((d.tags||[]).length?'<div><label>关键词</label><p class="nt-ks">'+d.tags.map(function(t){ return '<span class="nt-k">'+esc(t)+'</span>'; }).join('')+'</p></div>':'')+'</div>'+
+          (d.is_index?'':'<div><div class="nt-kw-hd"><label>关键词</label><button type="button" class="nt-aigen tap" data-nt="aigen" aria-label="AI 生成摘要和关键词">'+AI_IC+'<span>AI 生成</span></button></div>'+kwHtml+'</div>')+'</div>'+
           (d.is_index?'<div class="nt-ix">'+indexRows(d.body)+'</div>':'<div class="nt-bd">'+md(d.body)+'</div>');
       }
       function load(){ box.innerHTML=P.net.loadBox(); P.net.get(B+'note'+nbQs('id='+id)).then(paint,function(){ box.innerHTML=P.net.failBox(); }); }
@@ -244,6 +254,22 @@ function setup(win){
         if(e.target.closest('[data-retry]')){ load(); return; }
         var b=e.target.closest('[data-nt]'); if(!b) return; buzz(6);
         if(b.dataset.nt==='rf'){ post('index/refresh',{},'目录已刷新',function(){ if(reader&&reader.refresh) reader.refresh(); }); return; }
+        if(b.dataset.nt==='aigen'){
+          if(b.classList.contains('busy')) return;
+          if(!S.live){ toast('没连上后台'); return; }
+          b.classList.add('busy');
+          var sp=b.querySelector('span'); if(sp) sp.textContent='生成中…';
+          P.net.post(B+'note/generate-meta',nbBody({id:id,save:true})).then(function(r){
+            b.classList.remove('busy'); if(sp) sp.textContent='AI 生成';
+            if(!r||!r.ok){ toast((r&&r.error)||'生成失败'); buzz([20,30,20]); return; }
+            toast('已生成摘要与关键词'); buzz([8,30,8]);
+            load(); fetchList();
+          },function(err){
+            b.classList.remove('busy'); if(sp) sp.textContent='AI 生成';
+            toast((err&&err.message)||'生成失败，稍后再试'); buzz([20,30,20]);
+          });
+          return;
+        }
         if(b.dataset.nt==='edit'){ if(cur&&cur.body!=null) openEditor(cur,''); return; }
         if(b.dataset.nt==='del') confirmBox(win,'删除这篇笔记？','删除后笔记本里就没有它了。','删除',true,function(){
           if(!S.live){ toast('没连上后台，没删成'); return; }
@@ -257,48 +283,64 @@ function setup(win){
 
   /* ---- 编辑 / 新建（d 为空 = 新建）---- */
   function fd(label,inner){ return '<div class="pv-fd"><label>'+label+'</label>'+inner+'</div>'; }
-  /* [位置:phone-notes.js·growTa] [编辑页多行框随内容长高] [11-16：摘要/创建原因/关键词以前是单行 input，长句只能横向滚一行；改成 textarea 后按内容量高，封顶读元素的 max-height（摘要类=42% 窗口、标题=3 行），超了框内滚。量高推迟到下一帧：编辑页是先渲染再挂进 sheet，没挂上时 scrollHeight 是 0，直接量会把高度压扁；空值回落到 rows 的初始行数] [注释时间 2026-11-16] */
+  /* [位置:phone-notes.js·growTa] [编辑页多行框随内容长高] [11-16：摘要/关键词改成 textarea 按内容长高，封顶 42% 窗口，标题最多 3 行] [注释时间 2026-11-16] */
   function growTa(f){ if(!f) return; requestAnimationFrame(function(){
     if(!f.isConnected) return;
     var cap=parseFloat(getComputedStyle(f).maxHeight)||0;
-    /* 11-16 实测：textarea 设 height:auto 会退回 rows 的行数（不是内容高），拿 scrollHeight-clientHeight 去补会凭空多一行。所以先压成 0 再读 scrollHeight（它已含 padding），按 border-box 直接设回去 */
     f.style.height='0px'; var h=f.scrollHeight;
     if(cap>0&&h>cap) h=cap;
     f.style.height=h+'px';
     var more=(cap>0&&f.scrollHeight>cap+1);
     f.style.overflowY=more?'auto':'hidden';
-    /* 到顶正在滚的时候底边渐隐一点，别让文字被硬切在半行上（CSS .nt-ww.nt-sc） */
     f.classList.toggle('nt-sc',more); }); }
   function openEditor(d,dir){
-    var isNew=!d, v=d||{title:'',summary:'',reason:'',tags:[],body:''};
-    /* 11-16：除正文外的四个字段都换成多行框，长内容自动换行、随字数长高（单个字段仍受 maxlength 限制） */
+    var isNew=!d, v=d||{title:'',summary:'',tags:[],body:''};
+    var AI_IC='<svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z"/></svg>';
+    /* [位置:phone-notes.js·openEditor] [去掉创建原因 + 关键词行加 AI 生成按钮] [11-28 随手记16/17] [注释时间 2026-11-28] */
+    var kwField='<div class="pv-fd"><div class="nt-kw-hd"><label>关键词'+G.hint('只有你能看到，谢看不到')+'</label><button type="button" class="nt-aigen tap" data-nt="aigen" aria-label="AI 生成摘要和关键词">'+AI_IC+'<span>AI 生成</span></button></div><textarea class="pg-in nt-ww nt-1" id="neK" rows="1" placeholder="用空格隔开">'+esc((v.tags||[]).join(' '))+'</textarea></div>';
     var body='<div class="pg-g pv-form nt-form">'+fd('标题','<textarea class="pg-in nt-ww nt-1 nt-cap3" id="neT" rows="1" maxlength="100" placeholder="一眼能认出是哪篇">'+esc(v.title)+'</textarea>')+
       fd('一句话摘要','<textarea class="pg-in nt-ww" id="neS" rows="2" maxlength="500" placeholder="概括这篇写了什么（500 字内）">'+esc(v.summary)+'</textarea>')+
       fd('正文','<textarea class="pg-in nt-ta" id="neB" placeholder="写点什么…">'+esc(v.body)+'</textarea>')+
-      fd('创建原因','<textarea class="pg-in nt-ww" id="neR" rows="2" maxlength="200" placeholder="为什么记这篇（可选）">'+esc(v.reason)+'</textarea>')+
-      fd('关键词'+G.hint('只有你能看到，谢看不到'),'<textarea class="pg-in nt-ww nt-1" id="neK" rows="1" placeholder="用空格隔开">'+esc((v.tags||[]).join(' '))+'</textarea>')+'</div>'+
+      kwField+'</div>'+
       '<div class="pg-bts" style="padding:14px 0 0"><button class="pg-btn pri tap" data-nt="save">'+(isNew?'保存':'保存修改')+'</button></div>';
     sub(win,isNew?'新笔记':'编辑',body,{setup:function(s,close){
-      var T=s.querySelector('#neT'), SM=s.querySelector('#neS'), BD=s.querySelector('#neB'), R=s.querySelector('#neR'), K=s.querySelector('#neK');
-      /* 11-16：多行框随内容长高；sheet 上滑动画结束（420ms）后字体/宽度落定，再量一次免得高度差一行 */
-      [T,SM,R,K].forEach(function(f){ if(!f) return; f.addEventListener('input',function(){ growTa(f); },{passive:true}); growTa(f); setTimeout(function(){ growTa(f); },420); });
+      var T=s.querySelector('#neT'), SM=s.querySelector('#neS'), BD=s.querySelector('#neB'), K=s.querySelector('#neK');
+      [T,SM,K].forEach(function(f){ if(!f) return; f.addEventListener('input',function(){ growTa(f); },{passive:true}); growTa(f); setTimeout(function(){ growTa(f); },420); });
       if(isNew) setTimeout(function(){ T.focus(); },420);
-      var under=reader&&reader.el&&reader.el.isConnected?reader.el:null;   /* 从阅读页进来：盖住它，页头的按钮先淡出，别透在编辑页后面 */
+      var under=reader&&reader.el&&reader.el.isConnected?reader.el:null;
       if(under) under.classList.add('nt-under');
       if(under&&window.MutationObserver){ var mo=new MutationObserver(function(){ if(!s.classList.contains('show')){ under.classList.remove('nt-under'); mo.disconnect(); } }); mo.observe(s,{attributes:true,attributeFilter:['class']}); }
       s.addEventListener('click',function(e){
+        var gb=e.target.closest('[data-nt="aigen"]');
+        if(gb){
+          if(gb.classList.contains('busy')) return;
+          if(!BD.value.trim()){ BD.focus(); toast('先写正文再生成'); buzz([20,30,20]); return; }
+          if(!S.live){ toast('没连上后台'); return; }
+          gb.classList.add('busy');
+          var sp=gb.querySelector('span'); if(sp) sp.textContent='生成中…';
+          P.net.post(B+'note/generate-meta',nbBody({id:isNew?0:d.id,title:T.value.trim(),body:BD.value,summary:SM.value.trim(),tags:tagsOf(K.value),save:false})).then(function(r){
+            gb.classList.remove('busy'); if(sp) sp.textContent='AI 生成';
+            if(!r||!r.ok){ toast((r&&r.error)||'生成失败'); buzz([20,30,20]); return; }
+            if(r.summary){ SM.value=r.summary; growTa(SM); }
+            if(Array.isArray(r.tags)&&r.tags.length){ K.value=r.tags.join(' '); growTa(K); }
+            toast('已填入摘要与关键词，记得保存'); buzz([8,30,8]);
+          },function(err){
+            gb.classList.remove('busy'); if(sp) sp.textContent='AI 生成';
+            toast((err&&err.message)||'生成失败，稍后再试'); buzz([20,30,20]);
+          });
+          return;
+        }
         var b=e.target.closest('[data-nt="save"]'); if(!b) return;
         var text=BD.value;
         if(!text.trim()){ BD.focus(); buzz([20,30,20]); return; }
         if(!S.live){ toast('没连上后台，没存上'); buzz([20,30,20]); return; }
-        /* 11-16：标题现在是多行框，敲回车会带进换行；存之前把空白收成一个空格，免得列表里的标题被多行撑开 */
         var title=(T.value||'').replace(/\s+/g,' ').trim()||text.trim().split('\n')[0].replace(/^#+\s*/,'').slice(0,20);
         if(!bgo(b)) return;
-        var payload=nbBody({title:title,summary:SM.value.trim(),content:text,reason:R.value.trim(),tags:tagsOf(K.value)});
+        var payload=nbBody({title:title,summary:SM.value.trim(),content:text,tags:tagsOf(K.value)});
         if(!isNew) payload.id=d.id; else if(dir) payload.folder=dir;
         P.net.post(B+(isNew?'note/add':'note/update'),payload).then(function(r){
           if(r&&r.error){ bend(b,false); toast(r.error); return; }
-          var okMsg='存好了';   /* 11-16：正文超 2 万字后端自动拆成多篇，提示要告诉她存成了几篇 */
+          var okMsg='存好了';
           if(r&&r.parts&&r.parts>1) okMsg='存好了，超长拆成了 '+r.parts+' 篇';
           bend(b,true); later(function(){ close(); toast(okMsg); buzz([8,30,8]); fetchList(); if(!isNew&&reader&&reader.refresh) reader.refresh(); });
         },function(){ bend(b,false); toast('没存上，稍后再试'); });
@@ -319,11 +361,27 @@ function setup(win){
   function openSettings(){
     function pSub(){ var v=P.pvals&&P.pvals[9]; return v&&P.plen?P.plen(9).toLocaleString()+' 字':'读取中…'; }
     function pTitle(){ var v=P.pvals&&P.pvals[9]; return '摘要与关键词提示词'+(v&&v.custom_set?' <span class="pg-tag">改过</span>':''); }
-    var mdRow=G.mdSelHtml?G.mdSelHtml({ic:'ai',t:'摘要与关键词模型'+G.hint('新建笔记或修改正文后，后台自动整理摘要和关键词所用模型'),k:'nbM'}):'';
+    /* [位置:phone-notes.js·openSettings] [新增自动生成开关，默认关闭不再默默生成] [11-28 随手记17] [注释时间 2026-11-28] */
+    var autoRow=G.r({t:'保存后自动生成摘要与关键词',s:'关闭时不再后台默默生成，可在单篇关键词行手动点 AI 生成',tg:1,tgname:'nbAuto',on:false,id:'nbAutoRow'});
+    var mdRow=G.mdSelHtml?G.mdSelHtml({ic:'ai',t:'摘要与关键词模型'+G.hint('生成笔记本摘要与关键词所用模型'),k:'nbM'}):'';
     var pg=sub(win,'笔记本设置',
-      (mdRow?'<div class="pg-gt">模型</div><div class="pg-g">'+mdRow+'</div>':'')+
+      '<div class="pg-gt">AI 生成</div><div class="pg-g">'+autoRow+(mdRow||'')+'</div>'+
       '<div class="pg-gt">提示词</div><div class="pg-g">'+G.r({t:pTitle(),s:pSub(),act:'nbP',right:G.I.ch,id:'nbPRow'})+'</div>',
       {act:function(k){ if(k==='nbP'){ buzz(6); if(P.pedit) P.pedit(win,9,paintP); } }});
+    var autoEl=pg.querySelector('[data-tg="nbAuto"]');
+    if(autoEl){
+      P.net.get('/heartbeat/admin/notebook-meta/config',{noLogin:true}).then(function(r){
+        if(r&&typeof r.enabled==='boolean') autoEl.classList.toggle('on',!!r.enabled);
+      },function(){});
+      autoEl.addEventListener('click',function(){
+        var next=!autoEl.classList.contains('on');
+        autoEl.classList.toggle('on',next); buzz(6);
+        P.net.post('/heartbeat/admin/notebook-meta/config',{enabled:next}).then(function(r){
+          if(!r||!r.ok){ autoEl.classList.toggle('on',!next); toast('保存失败'); return; }
+          toast(next?'已开启自动生成':'已关闭自动生成');
+        },function(){ autoEl.classList.toggle('on',!next); toast('保存失败'); });
+      });
+    }
     function paintP(){
       var rw=pg.querySelector('#nbPRow'); if(!rw) return;
       var b=rw.querySelector('.rt b'), sm=rw.querySelector('.rt small');
@@ -499,16 +557,16 @@ function setup(win){
   });
 
   /* [位置:phone-notes.js·setup 缓存秒显] [打开先画本机缓存再校正] [有缓存先秒出，后台照常拉新的覆盖；写操作成功后 fetchList 会回写缓存] [注释时间 2026-11-25] */
-  (function(){ var c=P.net.peek(nbCacheKey('notes')); if(c&&c.length){ S.st='ok'; S.all=c; S.folders=(P.net.peek(nbCacheKey('notefolders'))||[]).map(function(f){ return typeof f==='string'?{path:f,summary:'',count:0}:f; }); } })();
+  if(S.nb){ (function(){ var c=P.net.peek(nbCacheKey('notes')); if(c&&c.length){ S.st='ok'; S.all=c; S.folders=(P.net.peek(nbCacheKey('notefolders'))||[]).map(function(f){ return typeof f==='string'?{path:f,summary:'',count:0}:f; }); } })(); }
   paintNbTitle();
   render();
-  fetchBooks().then(function(){ return fetchList(); }).then(function(){ if(S.live&&S.nb==='default') migrate(); });
+  fetchBooks().then(function(){ return fetchList(); });
   win._switchNb=switchBook;
 }
 P.openNoteBook=function(nbId){
-  P._wantNb=nbId||'default';
+  P._wantNb=(nbId&&nbId!=='default')?nbId:'';
   var w=document.querySelector('.win[data-win="note"]');
-  if(w&&w._switchNb){ w._switchNb(P._wantNb); P._wantNb=''; }
+  if(w&&w._switchNb&&P._wantNb){ w._switchNb(P._wantNb); P._wantNb=''; }
   if(P.open) P.open('note');
 };
 P.register('note',{html:html,setup:setup});

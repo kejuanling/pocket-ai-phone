@@ -40,16 +40,14 @@ var GIC={
 
 /* ---------- 跨窗口注入选项（新建会话和聊天页「…」共用一套）：总开关 + 块。数量只在 配置 → AI → 跨窗口默认数量 里配 ----------
    块键名同旧聊天页（cross-inject 的 inject_blocks）；lock＝固定带、true＝默认勾上。 */
-var XBLK=[['system_instructions','永久上下文','lock'],['state_machine','状态机','lock'],['core_identity','核心身份',true],['long_term_understanding','长期理解',true],['conversation_continuity','早期日记',true],['starred_dialog','标星对话',false],['notebook_index','笔记本目录',false],['pinned_notes','置顶笔记',true],['memory_keywords','记忆池关键词',false],['state_inherit','继承状态',false],['recent_dialog','最近对话',false]];
+/* [位置:phone-chats.js·XBLK/XHELP] [跨窗口注入精简：去掉核心身份/长期理解/记忆池关键词，合并笔记本目录与置顶笔记为「笔记本」] [2026-11-28] [注释时间 2026-11-28] */
+var XBLK=[['system_instructions','永久上下文','lock'],['state_machine','状态机','lock'],['conversation_continuity','早期日记',true],['starred_dialog','标星对话',false],['notebook','笔记本',true],['state_inherit','继承状态',false],['recent_dialog','最近对话',false]];
 var XHELP=[
-  ['永久上下文（固定）','全局默认会话读全局永久上下文；用预设开的会话走该预设独立的永久上下文与开关。'],
+  ['永久上下文（固定）','仅由所选预设的独立永久上下文与开关控制；未绑定预设的会话不注入。'],
   ['状态机压缩（固定）','这个会话自己的压缩摘要，显示为 ## Conversation State。'],
-  ['Long-term Understanding','记忆池里 fact 记忆让模型总结出来的一段。'],
-  ['Core Identity','记忆池里 rule 记忆让模型总结出来的一段。'],
   ['日记 Earlier Days','最近 N 篇日记的全文。新建时冻结，不再改变。'],
   ['标星对话','你标过星的那些原话，新建时冻结。'],
-  ['笔记本目录','他笔记本的目录，正文要他自己用工具去翻。'],
-  ['置顶笔记','他置顶的笔记全文，重建快照时按当前置顶更新。'],  ['记忆池关键词','记忆池里所有关键词的去重汇总（fact/rule/event 全收），给模型当检索线索；默认不勾，勾了之后记忆池关键词变化会亮红点，重建快照才更新。'],
+  ['笔记本','同时注入笔记本目录与已置顶笔记的全文，重建快照时按当前笔记本最新内容更新。'],
   ['继承状态机','新建会话时，把最近一次聊天的那个会话的摘要拿过来。等这个会话自己压缩过一次，就换成自己的。'],
   ['最近对话原文','新建会话时，会带上最近一次聊天的那个会话最后 N 轮原话（默认 20 轮），当前会话压缩时会一起被压缩。']
 ].map(function(x){ return '<div class="xw-li"><b>'+x[0]+'：</b>'+x[1]+'</div>'; }).join('')+
@@ -62,7 +60,7 @@ function xwHelp(from){ var host=(from.closest('.win')||P.D||document.body), pop=
   pop.addEventListener('click',function(e){ e.stopPropagation(); if(e.target.closest('.scrim')||e.target.closest('.xw-x')) close(); }); }
 P.xinject={
   html:function(o){ o=o||{}; var on=o.on!==false, sel=o.blocks;
-    var isOn=function(b){ return b[2]==='lock'||(sel?sel.indexOf(b[0])>=0:!!b[2]); };
+    var isOn=function(b){ if(b[2]==='lock') return true; if(!sel) return !!b[2]; if(b[0]==='notebook') return sel.indexOf('notebook')>=0||sel.indexOf('notebook_index')>=0||sel.indexOf('pinned_notes')>=0; return sel.indexOf(b[0])>=0; };
     return '<div class="xw'+(on?'':' off')+'"><div class="xw-m'+(on?' on':'')+'"><span class="xw-t"><b>跨窗口注入</b><button type="button" class="xw-q tap" aria-label="使用说明">?</button></span><i class="xw-sw"></i></div>'+
       '<div class="xw-b"><div class="cs-xb">'+XBLK.map(function(b){ return '<button type="button" data-b="'+b[0]+'" class="'+(b[2]==='lock'?'lock':isOn(b)?'on':'')+'">'+b[1]+'</button>'; }).join('')+'</div></div></div>'; },
   click:function(e,root){
@@ -194,7 +192,8 @@ P.sessPref={
   _wr:function(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} },
   /* [位置:phone-chats.js·P.sessPref.remote] [会话头像/聊天主题以服务器为准] [10-27：预设带的头像和主题现在存服务器会话配置（会话列表 avatar / chat_style 带回），换设备不丢；本机 ph_sess_av / ph_sess_style 只作兜底（老会话、网关没更新时的旧路径）；setRemote 按列表更新、没出现的会话不动，新建的会话用 setRemoteOne 立刻生效] [注释时间 2026-10-27] */
   remote:{},
-  setRemote:function(list){ var m=this.remote; (list||[]).forEach(function(x){ if(!x||!x.id) return; if(x.avatar||x.chat_style) m[x.id]={av:x.avatar||'',style:x.chat_style||''}; else delete m[x.id]; }); },
+  _pendStyle:{},
+  setRemote:function(list){ var m=this.remote, pend=this._pendStyle||{}, now=Date.now(); (list||[]).forEach(function(x){ if(!x||!x.id) return; var ps=pend[x.id]; var st=(ps&&now-ps.ts<10000)?ps.v:(x.chat_style||''); if(x.avatar||st) m[x.id]={av:x.avatar||'',style:st}; else delete m[x.id]; }); },
   setRemoteOne:function(sid,o){ if(sid&&o&&(o.av||o.style||o.av==='')) this.remote[sid]={av:o.av||'',style:o.style||''}; },   /* 11-24：av 传空串是有意清掉（头像菜单「摘掉」），原来空值直接跳过、旧的会话头像一直留着 */
   avOf:function(sid){ var r=sid&&this.remote[sid]; if(r&&r.av) return r.av; return sid?(this._rd('ph_sess_av')[sid]||''):''; },
   setAv:function(sid,u){ var m=this._rd('ph_sess_av'); if(u) m[sid]=u; else delete m[sid]; this._wr('ph_sess_av',m); },
@@ -215,6 +214,90 @@ P.sessPref={
     if(cm0==='__role__') a.push('状态机独立'); else if(cm0.indexOf('|')>0) a.push('状态机 '+cm0.slice(cm0.indexOf('|')+1));
     return a.join(' · '); }
 };
+
+/* [位置:phone-chats.js·P.sessUnread] [会话未读状态追踪] [2026-11-26：极简主题会话列表在有未读 AI 消息时于时间左侧显示圆点。本机 localStorage（ph.sess.seen）记录各会话上次已读的 last_time / real / last_text；首次启用时以 /v1/sessions 存量作为已读基线，不把老会话全点亮；打开会话或在聊天页看到新消息立即标记已读；仅当非当前活跃会话、未归档、最新真实消息为 assistant 且有新增/变更时判定为未读，排除 diary/developer 等隐藏写入造成的 last_time 漂移] */
+P.sessUnread=(function(){
+  var KEY='ph.sess.seen', cache=null;
+  function parseT(s){ if(typeof s==='number') return isFinite(s)?s:0; if(!s) return 0; var n=Date.parse(s); return isFinite(n)?n:0; }
+  function load(){
+    if(cache) return cache;
+    try{
+      var o=JSON.parse(localStorage.getItem(KEY)||'null');
+      if(o&&typeof o==='object'&&o.m&&typeof o.m==='object'){ cache={_v:o._v?1:0,m:o.m}; return cache; }
+    }catch(e){}
+    cache={_v:0,m:{}}; return cache;
+  }
+  function save(){ try{ localStorage.setItem(KEY,JSON.stringify(load())); }catch(e){} }
+  function activeSid(){ return (P.talkCtx&&P.talkCtx.id)||''; }
+  function markRead(sid,x){
+    if(!sid) return;
+    var st=load(), cur=st.m[sid]||null, changed=false;
+    if(x&&typeof x==='object'){
+      var xt=parseT(x.last_time), xr=(x.real!=null)?(+x.real||0):null, tx=(x.last_text!=null)?String(x.last_text):null;
+      var nt=Math.max(xt,cur?cur.t:0);
+      var nr=(xr!=null)?xr:(cur?cur.r:null);
+      var ntx=(tx!=null)?tx:(cur?cur.tx:null);
+      if(!cur||cur.t!==nt||cur.r!==nr||cur.tx!==ntx){ st.m[sid]={t:nt,r:nr,tx:ntx}; changed=true; }
+    }else if(!cur){
+      st.m[sid]={t:0,r:0,tx:''}; changed=true;
+    }
+    if(changed) save();
+  }
+  function markFromChat(sid,maxTimeMs){
+    if(!sid) return;
+    var t=parseT(maxTimeMs);
+    if(!t) return;
+    var st=load(), cur=st.m[sid];
+    if(!cur||t>cur.t){ st.m[sid]={t:t,r:null,tx:null}; save(); }
+  }
+  function syncSessions(sessions){
+    if(!Array.isArray(sessions)) return;
+    var st=load(), act=activeSid(), changed=false, alive={};
+    if(!st._v){
+      sessions.forEach(function(x){
+        if(!x||!x.id) return;
+        st.m[x.id]={t:parseT(x.last_time),r:+x.real||0,tx:String(x.last_text||'')};
+      });
+      st._v=1; save(); return;
+    }
+    sessions.forEach(function(x){
+      if(!x||!x.id) return;
+      alive[x.id]=1;
+      var xt=parseT(x.last_time), xr=+x.real||0, tx=String(x.last_text||''), cur=st.m[x.id];
+      if(x.id===act){
+        var nt=Math.max(xt,cur?cur.t:0);
+        if(!cur||cur.t!==nt||cur.r!==xr||cur.tx!==tx){ st.m[x.id]={t:nt,r:xr,tx:tx}; changed=true; }
+      }else if(cur){
+        if(xt<=cur.t){
+          if(cur.r!==xr||cur.tx!==tx){ cur.r=xr; cur.tx=tx; changed=true; }
+        }else if(x.last_role!=='assistant'){
+          st.m[x.id]={t:xt,r:xr,tx:tx}; changed=true;
+        }
+      }
+    });
+    if(sessions.length){
+      Object.keys(st.m).forEach(function(id){ if(!alive[id]){ delete st.m[id]; changed=true; } });
+    }
+    if(changed) save();
+  }
+  function isUnread(x,archList){
+    if(!x||!x.id) return false;
+    var st=load();
+    if(!st._v) return false;
+    if(activeSid()===x.id) return false;
+    if(Array.isArray(archList)&&archList.indexOf(x.id)>=0) return false;
+    if(x.last_role!=='assistant') return false;
+    var xr=+x.real||0, xt=parseT(x.last_time);
+    if(xr<=0||!xt) return false;
+    var cur=st.m[x.id];
+    if(!cur) return true;
+    if(xt<=cur.t) return false;
+    if(cur.r!=null&&xr<=cur.r&&cur.tx!=null&&String(x.last_text||'')===cur.tx) return false;
+    return true;
+  }
+  function reset(){ cache=null; }
+  return {markRead:markRead,markFromChat:markFromChat,syncSessions:syncSessions,isUnread:isUnread,reset:reset};
+})();
 
 function html(){
   return '<div class="content cs">'+
@@ -245,7 +328,7 @@ function setup(win){
   }
   /* [位置:phone-chats.js·setup 预热] [人设/模型清单在列表打开时就先拉] [11-05：放在 load 完成之后太晚（第一次打开头像菜单还是会看到只有 1 项）；这里延迟 600ms 起跑，不抢列表首屏的接口] [注释时间 2026-11-05] */
   if(P.sessOpts&&P.sessOpts.refresh) setTimeout(function(){ if(win.isConnected) P.sessOpts.refresh()['catch'](function(){}); },600);
-  var S={sessions:[],names:{},pins:[],arch:[],locked:[],evs:[],groups:[],status:{},subst:{}}, GROUP=null;   /* GROUP = 当前打开的会话组 id（null = 主列表） */
+  var S={sessions:[],names:{},pins:[],arch:[],locked:[],evs:[],groups:[],status:{},subst:{}}, GROUP=null, MIN_VIEW=null, ARCH_Q='';   /* GROUP = 当前打开的会话组 id（null = 主列表）；MIN_VIEW = 极简侧栏子视图（null / 'projects' / 'arch'） */
 
   function put(u,body){ return P.net.req(u,{method:'PUT',body:body}); }
   function soft(u){ return P.net.get(u,{noLogin:true}).catch(function(){ return null; }); }
@@ -269,10 +352,12 @@ function setup(win){
     if(arch){ var sb=String(x.id||'').indexOf('s_sub_')===0; return '<div class="cs-it" data-id="'+esc(x.id)+'" role="button"><div class="bd"><div class="t"><b>'+esc(nameOf(x))+'</b></div><div class="m"><span class="mt">'+esc(cnt(x)+' · '+(when(x.last_time)||'还没开始聊'))+'</span></div></div>'+(sb?'':'<button class="cs-back tap" data-back="'+esc(x.id)+'" type="button">取回</button>')+'</div>'; }
     /* [位置:phone-chats.js·rowHTML 已归档行] [组内已归档置灰] [10-31：子会话组里已归档的子会话不消失（老子会话要留在组里），改成置灰+标「已归档」，一眼分清；归档抽屉(arch=true)不走这段] [注释时间 2026-10-31] */
     var ar=!arch&&S.arch.indexOf(x.id)>=0;
-    return '<div class="cs-it'+(pin?' pin':'')+(ar?' arc':'')+'" data-id="'+esc(x.id)+'" role="button">'+
+    var unr=!arch&&!ar&&P.sessUnread&&P.sessUnread.isUnread(x,S.arch);
+    return '<div class="cs-it'+(pin?' pin':'')+(ar?' arc':'')+(unr?' cs-unr':'')+'" data-id="'+esc(x.id)+'" role="button">'+
       '<div class="cs-x"><span class="n">'+esc(cnt(x))+'</span><dl class="d"><div><dt>创建</dt><dd>'+esc(x.created?String(x.created).slice(0,10):'—')+'</dd></div><div><dt>条数</dt><dd>'+esc(cnt(x))+'</dd></div><div><dt>模型</dt><dd>'+esc(x.model_name||'默认模型')+'</dd></div><div><dt>人设</dt><dd>'+esc(x.persona_name||'默认')+'</dd></div></dl></div>'+
       '<div class="cs-fg">'+avAI(x.id)+
-      '<div class="bd"><div class="t"><b>'+esc(nameOf(x))+'</b>'+(lk?'<span class="lk">'+IC.wake+'唤醒</span>':'')+(ar?'<span class="lk gt">已归档</span>':'')+(stOf(x)?'<span class="st" data-st="'+esc(stOf(x))+'">'+esc(stOf(x))+'</span>':'')+'<time>'+esc(when(x.last_time))+'</time></div>'+
+      '<svg class="mn-chat-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8z"/></svg>'+
+      '<div class="bd"><div class="t"><b>'+esc(nameOf(x))+'</b>'+(lk?'<span class="lk">'+IC.wake+'唤醒</span>':'')+(ar?'<span class="lk gt">已归档</span>':'')+(stOf(x)?'<span class="st" data-st="'+esc(stOf(x))+'">'+esc(stOf(x))+'</span>':'')+'<i class="cs-udot" aria-hidden="true"></i><time>'+esc(when(x.last_time))+'</time></div>'+
       '<div class="m">'+bfChip(x)+'<span class="mt">'+esc(brief(x)||'还没开始聊')+'</span></div></div></div>'+
     '</div>';
   }
@@ -300,7 +385,8 @@ function setup(win){
   function gMembers(g){ if(g.builtin) return subList().sort(rank); return baseList().filter(function(x){ return (g.sids||[]).indexOf(x.id)>=0; }).sort(rank); }
   function gTime(g,m){ var t=String(g.at||''); m.forEach(function(x){ if(String(x.last_time||'')>t) t=String(x.last_time); }); return t; }
   function visible(){ return baseList().filter(function(x){ return !gOf(x.id); }).sort(rank); }
-  var GRP_OPEN=false;
+  /* [位置:phone-chats.js·gColor/mainRows/grpHTML] [极简侧栏项目与最近分离 + 会话组图标稳定随机色] [11-27：极简模式主列表「最近」只列普通最近对话，会话组收进顶部「项目」二级视图；每个组图标按组 id 稳定散列分配 0..7 柔和底色] [注释时间 2026-11-27] */
+  function gColor(id){ var s=String(id||''), h=2166136261; for(var i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul?Math.imul(h,16777619):((h*16777619)|0); } return (h>>>0)%8; }
   function mainRows(){
     var arr=visible().map(function(x){ return {s:x,t:rtime(x),pin:S.pins.indexOf(x.id)>=0}; });
     if(!isMinOn()){
@@ -309,29 +395,55 @@ function setup(win){
     return arr.sort(function(a,b){ if(a.pin!==b.pin) return a.pin?-1:1; return a.t>b.t?-1:1; }); }
   function grpHTML(g,m){
     var sub=m.length?(m.length+(g.builtin?' 个子会话':' 个会话')):'还没有会话';   /* 10-27：组行不显示最近对话内容，只写个数；10-28：个数挪到名称那行（名称旁小字），状态药丸放第二行，免得挤没组名 */
-    return '<div class="cs-it cs-grp" data-gid="'+esc(g.id)+'" role="button"><div class="cs-fg"><div class="av gi">'+(GIC[g.icon]||GIC.computer)+'</div>'+
+    return '<div class="cs-it cs-grp" data-gid="'+esc(g.id)+'" role="button"><div class="cs-fg"><div class="av gi" data-gc="'+gColor(g.id)+'">'+(GIC[g.icon]||GIC.computer)+'</div>'+
       '<div class="bd"><div class="t"><b>'+esc(g.name||'会话组')+'</b><span class="gn">'+esc(sub)+'</span><time>'+esc(when(gTime(g,m)))+'</time></div><div class="m">'+gStat(m)+'</div></div></div></div>'; }
-  function minGrpFoldHTML(){
-    var gs=allGroups(); if(!gs.length) return '';
-    var head='<button class="mn-grp-fold tap'+(GRP_OPEN?' open':'')+'" type="button" data-grpfold="1"><span class="mn-gf-t">会话组</span><span class="mn-gf-n">'+gs.length+'</span><svg class="mn-gf-ch" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>';
-    if(!GRP_OPEN) return head;
-    return head+'<div class="mn-grp-box">'+gs.map(function(g){ return grpHTML(g,gMembers(g)); }).join('')+'</div>';
-  }
   /* [位置:phone-chats.js·archived] [已归档抽屉排序] [11-01：归档抽屉原来跟后端原始顺序走，改成和主列表同一套 rank 排序（置顶优先 + 最近活跃在前），取回/归档后一眼能找到刚动过的会话] [注释时间 2026-11-01] */
   function archived(){ return S.sessions.filter(function(x){ return S.arch.indexOf(x.id)>=0; }).sort(rank); }
-  /* [位置:phone-chats.js·render] [手势中推迟重画] [缓存先画一次、后端回来再整段重画，正好落在按下与抬起之间就把按下的行摘掉了，这一下点击白丢] [注释时间 2026-10-27] */
+  /* [位置:phone-chats.js·archMinRowHTML/paintArchInDrawer] [极简侧栏已归档两行布局] [11-27：去掉页内搜索框，两行排布：第一行截断标题 + 无边框纯灰小字「取回」，第二行截断最新一句对话 + 右侧日期时间] [注释时间 2026-11-27] */
+  function archMinRowHTML(x){
+    var sb=String(x.id||'').indexOf('s_sub_')===0, tm=when(x.last_time)||'', pv=brief(x)||'还没开始聊';
+    return '<div class="cs-it mn-ar-it" data-id="'+esc(x.id)+'" role="button">'+
+      '<div class="mn-ar-r1"><b class="mn-ar-t">'+esc(nameOf(x))+'</b>'+(sb?'':'<button class="mn-ar-back tap" data-back="'+esc(x.id)+'" type="button">取回</button>')+'</div>'+
+      '<div class="mn-ar-r2"><span class="mn-ar-pv">'+esc(pv)+'</span>'+(tm?'<time class="mn-ar-tm">'+esc(tm)+'</time>':'')+'</div>'+
+    '</div>';
+  }
+  function paintArchInDrawer(){
+    var all=archived();
+    ls.innerHTML=all.map(archMinRowHTML).join('')||'<div class="lv-empty">没有归档的会话</div>';
+    $('#csSub',win).textContent='（'+all.length+'）';
+    P.markAv&&P.markAv();
+  }
+  /* [位置:phone-chats.js·render] [手势中推迟重画 + 极简侧栏多级视图] [11-27：极简侧栏支持主列表 / 项目列表 / 组内会话 / 已归档四态切换，顶部固定返回栏随层级自动切换] [注释时间 2026-11-27] */
   function render(force){   /* force：进组/出组是点击本身触发的，不能被「手势窗口」推迟，否则标题和动画先变、列表 350ms 后才换，看着跳一下（10-27） */
     if(!force&&P.afterGesture&&!P.afterGesture('chats',render)) return;
     var g0=GROUP&&gById(GROUP); if(GROUP&&!g0){ GROUP=null; barSync(); }
-    var htm, cn, empty;
-    if(g0){ var m0=gMembers(g0);
-      /* [位置:phone-chats.js·render 组内返回行] [挪到滚动区外的固定头] [11-20：不再拼进列表（原来跟着列表滚、点击还被 moved 残留吞掉），改写进 gbHost] [注释时间 2026-11-20] */
-      if(gbHost){ gbHost.hidden=false; gbHost.innerHTML='<button class="mn-grp-back" type="button" data-grpback="1"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg><span>返回全部会话</span><small>'+esc(g0.name||'会话组')+'</small></button>'; }
+    var htm, cn, empty, subOn=false, inArch=false;
+    if(g0){ var m0=gMembers(g0); subOn=true;
+      /* [位置:phone-chats.js·render 组内返回行] [挪到滚动区外的固定头] [11-20：不再拼进列表；11-27：从项目页进组时显示「返回项目」] [注释时间 2026-11-27] */
+      if(gbHost){ gbHost.hidden=false; gbHost.innerHTML='<button class="mn-grp-back" type="button" data-grpback="1"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg><span>'+(MIN_VIEW==='projects'?'返回项目':'返回全部会话')+'</span><small>'+esc(g0.name||'会话组')+'</small></button>'; }
       htm=m0.map(function(x){ return rowHTML(x); }).join(''); cn=m0.length; empty='这个组还没有会话，点右上角「···」添加'; }
-    else { if(gbHost){ gbHost.hidden=true; gbHost.innerHTML=''; } var rows=mainRows().filter(function(r){ return !(MULTI&&r.g); }); var fold=(isMinOn()&&!MULTI)?minGrpFoldHTML():''; htm=fold+rows.map(function(r){ return r.g?grpHTML(r.g,r.m):rowHTML(r.s); }).join(''); cn=rows.length; empty='<button class="lv-empty-btn tap" data-new type="button">还没有会话，点这里开一个</button>'; }
+    else if(isMinOn()&&MIN_VIEW==='projects'){ subOn=true;
+      if(gbHost){ gbHost.hidden=false; gbHost.innerHTML='<button class="mn-grp-back" type="button" data-grpback="1"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg><span>返回全部会话</span><small>项目</small></button>'; }
+      var gs=allGroups().map(function(g){ var m=gMembers(g); return {g:g,m:m,t:gTime(g,m)}; }).sort(function(a,b){ return a.t>b.t?-1:1; });
+      htm=gs.map(function(x){ return grpHTML(x.g,x.m); }).join(''); cn=gs.length; empty='还没有项目，点右上角「···」新建会话组'; }
+    else if(isMinOn()&&MIN_VIEW==='arch'){ subOn=true; inArch=true;
+      if(gbHost){
+        gbHost.hidden=false;
+        gbHost.innerHTML='<button class="mn-grp-back" type="button" data-grpback="1"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg><span>返回全部会话</span><small>已归档</small></button>';
+      }
+      host.classList.toggle('cs-ingrp',false);
+      host.classList.toggle('cs-inarch',true);
+      if(P.minLayout&&P.minLayout.setInGroup) P.minLayout.setInGroup(true);
+      if(P.minLayout&&P.minLayout.setNewLabel) P.minLayout.setNewLabel('新聊天');
+      hint.innerHTML=''; hint.style.display='none';
+      paintArchInDrawer();
+      return; }
+    else { if(gbHost){ gbHost.hidden=true; gbHost.innerHTML=''; } var rows=mainRows().filter(function(r){ return !(MULTI&&r.g); }); var lbl=(isMinOn()&&!MULTI&&rows.length)?'<div class="mn-sec-lbl">最近</div>':''; htm=lbl+rows.map(function(r){ return r.g?grpHTML(r.g,r.m):rowHTML(r.s); }).join(''); cn=rows.length; empty='<button class="lv-empty-btn tap" data-new type="button">还没有会话，点这里开一个</button>'; }
     ls.innerHTML=htm||'<div class="lv-empty">'+empty+'</div>';
     host.classList.toggle('cs-ingrp',!!g0);   /* 10-27：组内会话不显示头像（长按浮起的那一行也走这个类） */
-    if(P.minLayout&&P.minLayout.setInGroup) P.minLayout.setInGroup(!!g0);
+    host.classList.toggle('cs-inarch',inArch);
+    if(P.minLayout&&P.minLayout.setInGroup) P.minLayout.setInGroup(subOn);
+    if(P.minLayout&&P.minLayout.setNewLabel) P.minLayout.setNewLabel((!g0&&MIN_VIEW==='projects')?'新项目':'新聊天');
     $('#csSub',win).textContent='（'+cn+'）';
     hint.innerHTML=''; hint.style.display='none';
     P.markAv&&P.markAv();
@@ -355,11 +467,21 @@ function setup(win){
     var restReq=Promise.all([soft('/heartbeat/admin/session-names'),soft('/heartbeat/admin/session-archive'),soft('/heartbeat/admin/session-pins'),soft('/heartbeat/admin/wake-locked'),soft('/heartbeat/admin/chat-settings'),soft('/heartbeat/admin/session-status'),soft('/heartbeat/admin/subagent-status'),soft('/heartbeat/admin/wake-event-sessions')]);
     mainReq.then(function(r0){
       mainOK=true;
-      live=true; S.sessions=((r0&&r0.sessions)||[]).filter(function(x){ return x&&x.id; }); if(P.sessPref) P.sessPref.setRemote(S.sessions); syncLooks();
+      live=true; S.sessions=((r0&&r0.sessions)||[]).filter(function(x){ return x&&x.id; }); if(P.sessPref) P.sessPref.setRemote(S.sessions); if(P.sessUnread) P.sessUnread.syncSessions(S.sessions); syncLooks();
+      /* [位置:phone-chats.js·load 主题失步校正] [刷新首屏缓存与云端 chat_style 不一致时自动校正] [11-27：极简布局启动会先按本机缓存秒开聊天页，若云端该会话 chat_style 已变（如跨设备切过或缓存过期），接口回来后发现当前渲染样式与真实生效主题不符且无本地待提交切换，自动重开对齐] [注释时间 2026-11-27] */
+      (function(){
+        var D0=P.D||win.parentNode, ow=D0&&D0.querySelector('.win.tk-layer'), osid=P.talkCtx&&P.talkCtx.id;
+        if(!ow||!osid||/^s_sub_/.test(String(osid))) return;
+        var pend=P.sessPref&&P.sessPref._pendStyle&&P.sessPref._pendStyle[osid];
+        if(pend&&Date.now()-pend.ts<10000) return;
+        var wantMin=!!(P.chatStyle&&((P.sessPref&&P.sessPref.styleOf(osid))||P.chatStyle.get())==='min');
+        var curMin=!!ow.querySelector('.content.chat.tk.tkmin');
+        if(wantMin!==curMin) switchTo(osid);
+      })();
       if(LDV){ LDV.done(); LDV=null; }
       var sameMain=false;
       try{ if(cachedShown&&snap0){ var c0s=(JSON.parse(snap0).sessions||[]).filter(function(x){ return x&&x.id; }); sameMain=JSON.stringify(c0s)===JSON.stringify(S.sessions); } }catch(e){}
-      if(!sameMain) render();   /* 主数据和首屏缓存一致就不重画，防闪；名单还没到时画的是缓存的置顶/名字 */
+      if(!sameMain) render(); else refreshUnread();   /* 主数据和首屏缓存一致就不重画，防闪；同步刷新未读点 */
     }).catch(function(){
       /* [位置:phone-chats.js·load(catch)] [没连上后台] [演示会话已删（2026-10-22）：连不上就显示「没连上后台 · 点一下重试」，不再放编的会话] [注释时间 2026-10-22] */
       /* [位置:phone-chats.js·load 自愈重试] [失败后 2.6s 自动重试一次] [10-29：网关重启窗口列表加载失败后 live 一直 false，搜索/新建全被挡；自动补一枪，不用她手动刷新] [注释时间 2026-10-29] */
@@ -413,7 +535,7 @@ function setup(win){
     /* 1027：swallow 原来只在收到 click 时才清，长按菜单把那次 click 接走就会一直挂着、吞掉下一次点击；改成每次按下都复位（同 moved）。
        11-20：复位必须放在「只认会话行」的守卫前面——「返回全部会话」「会话组折叠」不是 .cs-it，之前只要在列表里拖过一下，moved 残留成 true，这些按钮连同会话行一起点不动 */
     moved=false; swallow=false; lpXY=null;
-    var it=e.target.closest('.cs-it'); if(!it||MULTI) return;
+    var it=e.target.closest('.cs-it'); if(!it||MULTI||MIN_VIEW==='arch') return;
     lpXY={x:e.clientX,y:e.clientY};
     clearTimeout(lpT); var rr=it.getBoundingClientRect(); it.style.setProperty('--px',(e.clientX-rr.left)+'px'); it.style.setProperty('--py',(e.clientY-rr.top)+'px'); it.classList.add('pressed'); lpT=setTimeout(function(){ swallow=true; menu(it); },430);
   });
@@ -444,16 +566,34 @@ function setup(win){
   ls.addEventListener('click',function(e){
     if(swallow){ swallow=false; return; }
     var gb=e.target.closest('[data-grpback]'); if(gb&&!moved){ buzz(6); closeGroup(); return; }
-    var gf=e.target.closest('[data-grpfold]'); if(gf&&!moved){ buzz(6); GRP_OPEN=!GRP_OPEN; render(true); return; }
+    var ub=e.target.closest('[data-back]');
+    if(ub&&!moved){ e.stopPropagation(); var uid0=ub.getAttribute('data-back');
+      var done0=function(){ S.arch=S.arch.filter(function(y){ return y!==uid0; }); var row0=ub.closest('.cs-it'); if(row0){ row0.classList.add('gone'); setTimeout(function(){ row0.remove(); if(MIN_VIEW==='arch') paintArchInDrawer(); },260); } toast('取回来了'); };
+      if(live) put('/heartbeat/admin/session-archive',{remove:[uid0]}).then(done0,function(){ toast('没取回来'); }); else toast('没连上后台，没取回');
+      return; }
     if(MULTI){ var mi=e.target.closest('.cs-it'); if(mi) mtoggle(mi); return; }
     var bfc=e.target.closest('[data-bf]'); if(bfc&&!moved){ buzz(8); openChat(bfc.getAttribute('data-bf')); return; }   /* 11-10 点「分支自」标签＝直接打开原会话 */
     var it=e.target.closest('.cs-it'); if(!it||moved) return; if(it.classList.contains('opened')){ shut(it); return; } buzz(8);
     if(it.getAttribute('data-gid')){ openGroup(it.getAttribute('data-gid')); return; }
+    if(MIN_VIEW==='arch'){ var cid0=it.getAttribute('data-id')||''; if(cid0.indexOf('s_sub_')===0){ if(P.subSheet) P.subSheet(cid0); else toast('过程抽屉没加载上'); } else openChat(cid0); return; }
     openChat(it.getAttribute('data-id'));
   });
   /* [位置:phone-chats.js·openChat] [打开会话（可带定位）] [搜索点一条结果要落在那条消息上，而不是只打开会话尾部] [注释时间 2026-10-21]
      loc = {sidx,q}：sidx 是后端 /v1/search 给的「第几条」（与 /v1/history 可见序列同口径），q 是搜索词，聊天页据此定位并高亮。 */
+  function refreshUnread(){
+    if(!P.sessUnread) return;
+    Array.prototype.forEach.call(ls.querySelectorAll('.cs-it[data-id]'),function(r){
+      var id=r.getAttribute('data-id'), x=id&&byId(id);
+      r.classList.toggle('cs-unr',!!(x&&P.sessUnread.isUnread(x,S.arch)));
+    });
+  }
   function openChat(id,loc){
+    if(P.sessUnread){
+      var prevId=P.talkCtx&&P.talkCtx.id;
+      if(prevId&&prevId!==id){ var px=byId(prevId); if(px) P.sessUnread.markRead(prevId,px); }
+      P.sessUnread.markRead(id,byId(id));
+      Array.prototype.forEach.call(ls.querySelectorAll('.cs-it[data-id]'),function(r){ if(r.getAttribute('data-id')===id) r.classList.remove('cs-unr'); });
+    }
     if(live||cachedShown) P.net.req('/heartbeat/admin/current-session',{method:'PUT',body:{session:id}}).catch(function(){});   /* 11-09：缓存先画出来的列表也算（见 pushTalk 注释） */
     pushTalk(id,loc);
   }
@@ -581,15 +721,27 @@ function setup(win){
       box.addEventListener('click',function(e){ var b=e.target.closest('.nw'); if(!b) return; close(); if(!b.classList.contains('ghost')) go(); });
     },'opts');
   }
-  /* [位置:phone-chats.js·rename] [会话改名] [长按菜单改名/清名，存云端改名映射，刷新换设备不丢] [注释时间 2026-10-27 改：PUT 改增量格式 {set:{id:名}}/{unset:[id]}——旧裸键值 {id:名} 服务端 9-26（1d08055）起不认、却照样回成功，名字静默没存上，下次拉列表被云端冲回] */
+  /* [位置:phone-chats.js·rename] [会话改名] [长按菜单改名/清名，存云端改名映射，刷新换设备不丢] [注释时间 2026-10-27 改：PUT 改增量格式 {set:{id:名}}/{unset:[id]}——旧裸键值 {id:名} 服务端 9-26（1d08055）起不认、却照样回成功，名字静默没存上，下次拉列表被云端冲回；2026-11-27 改：防连点 + 乐观即时生效（同步更新 S.names、chats 缓存与当前聊天标题栏并立即关窗），去掉 live 拦截避免慢网/连接排队时按钮卡死，失败再回滚] */
   function rename(id){
-    var x=byId(id)||{id:id}; sheet('<div class="hd">改名</div><div class="opt"><div class="ro"><label>名称</label><input class="rn" value="'+esc(S.names[id]||'')+'" placeholder="'+esc(nameOf(x))+'"><button class="sv tap">保存</button></div></div>',function(box,close){
-      var inp=box.querySelector('.rn'); setTimeout(function(){ try{ inp.focus(); }catch(_){} },300);
+    var x=byId(id)||{id:id}; sheet('<div class="hd">改名</div><div class="opt"><div class="ro"><label>名称</label><input class="rn" value="'+esc(S.names[id]||'')+'" placeholder="'+esc(nameOf(x))+'"><button class="sv tap" type="button">保存</button></div></div>',function(box,close){
+      var inp=box.querySelector('.rn'), btn=box.querySelector('.sv'), busy=false;
+      setTimeout(function(){ try{ inp.focus(); }catch(_){} },300);
+      function applyName(nm){
+        if(nm) S.names[id]=nm; else delete S.names[id];
+        try{ var c0=P.net.peek&&P.net.peek('chats'); if(c0&&typeof c0==='object'){ c0.names=c0.names||{}; if(nm) c0.names[id]=nm; else delete c0.names[id]; if(P.net.keep) P.net.keep('chats',c0); } }catch(e){}
+        try{ if(P.talkCtx&&P.talkCtx.id===id){ var disp=nameOf(x); P.talkCtx.name=disp; var D0=P.D||win.parentNode, tnm=D0&&D0.querySelector('.win.tk-layer #tkNm'); if(tnm){ if(tnm.firstChild) tnm.firstChild.nodeValue=disp; else tnm.textContent=disp; } } }catch(e){}
+        render(true);
+      }
       /* [位置:phone-chats.js·rename 回车] [改名弹窗按回车就保存] [11-13：原来输完按回车没反应，得抬手点保存] [注释时间 2026-11-13] */
-      inp.addEventListener('keydown',function(e){ if(e.key!=='Enter') return; e.preventDefault(); box.querySelector('.sv').click(); });
-      box.querySelector('.sv').addEventListener('click',function(){
-        var v=inp.value.trim(), st={}; st[id]=v; var body=v?{set:st}:{unset:[id]}; var done=function(){ if(v) S.names[id]=v; else delete S.names[id]; render(); close(); toast('名字改好了'); };
-        if(live) put('/heartbeat/admin/session-names',body).then(done,function(){ toast('没改成'); }); else toast('没连上后台，没改');
+      inp.addEventListener('keydown',function(e){ if(e.key!=='Enter') return; e.preventDefault(); btn.click(); });
+      btn.addEventListener('click',function(){
+        if(busy) return; busy=true; buzz(6);
+        var v=inp.value.trim(), hadOld=Object.prototype.hasOwnProperty.call(S.names,id), oldName=hadOld?S.names[id]:'';
+        var st={}; st[id]=v; var body=v?{set:st}:{unset:[id]};
+        applyName(v); close(); toast('名字改好了');
+        put('/heartbeat/admin/session-names',body).catch(function(){
+          applyName(hadOld?oldName:''); toast('没改成');
+        });
       });
     },'dwg',{drag:1});
   }
@@ -729,6 +881,9 @@ function setup(win){
     } else if(Array.isArray(p.mcps)){
       var seen=(Array.isArray(p.mcp_seen)&&p.mcp_seen.length)?p.mcp_seen:p.mcps;
       jobs.push(step(P.net.req('/heartbeat/admin/session-mcp',{method:'PUT',body:{session_id:sid,exact:true,on:p.mcps.slice(0,1000),seen:seen.slice(0,1000)}}),'工具'));
+    }
+    if(p.mcp_lazy===true||(Array.isArray(p.mcp_pinned)&&p.mcp_pinned.length)){
+      jobs.push(step(P.net.req('/heartbeat/admin/session-mcp',{method:'PUT',body:{session_id:sid,mcp_lazy:p.mcp_lazy===true,mcp_pinned:Array.isArray(p.mcp_pinned)?p.mcp_pinned.slice(0,500):[]}}),'按需工具'));
     }
     if(P.sessPref){ if(p.style) P.sessPref.setStyle(sid,p.style); if(p.av) P.sessPref.setAv(sid,p.av); }
     jobs.push(step(P.net.post('/v1/sessions/'+encodeURIComponent(sid)+'/pinned-scope',{pinned_scope:'preset:'+p.id,pinned_enabled:p.perm_on===true}),'永久上下文'));
@@ -876,7 +1031,9 @@ function setup(win){
     $('.cs-bar .ttl',win).firstChild.nodeValue=curTab==='list'?(inG?(g.name||'会话组'):TT.list):TT[curTab];
   }
   function openGroup(gid){ if(!gById(gid)) return; GROUP=gid; render(true); barSync(); sc.scrollTop=0; slide(1); }
-  function closeGroup(){ if(MULTI){ MULTI=null; host.classList.remove('cs-multi'); } GROUP=null; render(true); barSync(); slide(-1); }
+  function closeGroup(){ if(MULTI){ MULTI=null; host.classList.remove('cs-multi'); } if(GROUP){ GROUP=null; render(true); barSync(); sc.scrollTop=0; slide(-1); return; } if(MIN_VIEW){ MIN_VIEW=null; ARCH_Q=''; render(true); barSync(); sc.scrollTop=0; slide(-1); } }
+  function openProjects(){ if(!isMinOn()) return; GROUP=null; MIN_VIEW='projects'; render(true); barSync(); sc.scrollTop=0; slide(1); }
+  function openArchView(){ if(!isMinOn()) return; GROUP=null; MIN_VIEW='arch'; ARCH_Q=''; render(true); barSync(); sc.scrollTop=0; slide(1); }
   $('#csGb',win).addEventListener('click',function(){ buzz(6); closeGroup(); });
   function newGroup(){
     if(!live){ toast('没连上后台，建不了'); return; }
@@ -993,7 +1150,7 @@ function setup(win){
   /* 列表上向右划 → 抽屉 */
   var gx=0, gy=0, g=false;
   sc.addEventListener('pointerdown',function(e){ gx=e.clientX; gy=e.clientY; g=true; });
-  sc.addEventListener('pointerup',function(e){ if(!g) return; g=false; if(swallow||openIt||MULTI) return; var dx=e.clientX-gx, dy=e.clientY-gy; if(dx>70&&Math.abs(dy)<Math.abs(dx)*.6){ clearTimeout(lpT); swallow=true; setTimeout(function(){ swallow=false; },60); if(GROUP) closeGroup(); else drawer(); } });
+  sc.addEventListener('pointerup',function(e){ if(!g) return; g=false; if(swallow||openIt||MULTI) return; var dx=e.clientX-gx, dy=e.clientY-gy; if(dx>70&&Math.abs(dy)<Math.abs(dx)*.6){ clearTimeout(lpT); swallow=true; setTimeout(function(){ swallow=false; },60); if(GROUP||MIN_VIEW) closeGroup(); else if(isMinOn()&&P.minLayout&&P.minLayout.openPocket) P.minLayout.openPocket(); else drawer(); } });
 
   /* [位置:phone-chats.js·顶部「···」菜单 / 多选 / 导入] [会话列表右上角] [10-24：右上角「+」换成「···」，点开三项（都带图标）：多选 / 导入 / 新建。多选 = 每行前出圆圈，点行选 / 取消，底栏 导出 / 归档 / 取消；导出选一个会话 = 旧聊天页同款 {name,messages} 的 JSON，选多个 = {version,sessions:[…]} 一个文件；归档走原来的 session-archive（可从右滑抽屉取回）。导入参考旧聊天页 importSession：认 JSON（单个会话 / 消息数组 / 多会话文件）和纯文本（`日期 · 名字` 分块、`[时间] 名字: 内容` 两种），每个文件建一个新会话，消息整批一次发 /v1/timeline/sync（后端按 id 去重补齐，不能分批发——后端会按「请求里没有的盘尾回复」清尾），再写会话名；一次选多个文件就建多个；10-31 补：组里配了「新建用预设」后点「新建」直达按预设开会话，不再弹选择窗（grpEdit/directStart）] [注释时间 2026-10-24，10-31 补直达；2026-11-09 组内菜单加「搜索」（data-a=srch→findInGroup 组内搜索），原「检索」开关项改叫「AI检索」防与新搜索项混淆，图标状态语义不变] */
   function topMenu(){
@@ -1102,7 +1259,7 @@ function setup(win){
       if(!r||r.ok===false||!(r.appended>0||r.total>0)) throw new Error((r&&r.error)||'后端没收下');
       var st={}; st[sid]=s.name;
       /* [位置:phone-chats.js·saveImported] [导入会话起名同步云端] [时间线落库后名字走改名映射，与手动改名同格式] [注释时间 2026-10-27 改：PUT 改增量 {set}（同 rename：裸键值后端不认、静默丢名）] */
-      return put('/heartbeat/admin/session-names',{set:st}).then(function(){},function(){}).then(function(){ S.names[sid]=s.name; S.sessions.unshift({id:sid,total:n,real:n,last_time:s.messages[n-1].time}); return sid; }); }); }
+      return put('/heartbeat/admin/session-names',{set:st}).then(function(){},function(){}).then(function(){ S.names[sid]=s.name; var imp={id:sid,total:n,real:n,last_time:s.messages[n-1].time}; S.sessions.unshift(imp); if(P.sessUnread) P.sessUnread.markRead(sid,imp); return sid; }); }); }
   function importFiles(fs){
     toast('正在导入…'); var okS=0, okM=0, bad=[], lastSid=null;
     (function next(i){
@@ -1132,7 +1289,7 @@ function setup(win){
   });
   /* 底部三颗：就在这一页里切，不跳新窗口（我的 / 配置 的内容由 phone-pages.js 挂进来） */
   /* [位置:phone-chats.js·mountApps] [宽屏「应用」页：手机上能点到的应用都放进来] [10-28：宽屏没有手机桌面，左栏第 4 个标签放应用入口。第一版只克隆了桌面第一页的图标，漏了手机上要翻页/点小组件才进得去的：月历（桌面月历小组件）、用途提示词（桌面第二页）、游戏胶囊（桌面第二页，暂未开放）；现在按清单用桌面同一个图标生成器（PH.icon）生成。聊天自己已在左栏，不重复；点击走原来的 openApp（宽屏下开在右栏）] [注释时间 2026-10-28] */
-  var APP_ORDER=window.PH&&window.PH.appOrder||['todo','note','cal','diary','wake','mem','tools','star','perm','trace','pulse','theme','set'];   /* [位置:phone-chats.js·APP_ORDER] [宽屏应用页顺序·引用注册表] [批次4a：唯一来源在 phone-new.html·appOrder（挂 window.PH），这里只留兜底；game→trace 11-07 已确定；11-16 批1 与 appOrder 同步（撤下 待办/唤醒/标星/后台/记忆池/信封）；11-20 晚与 appOrder 同步补回 6 个真页面（待办/唤醒/记忆池/标星/后台/日记）] [注释时间 2026-11-20 改] */
+  var APP_ORDER=window.PH&&window.PH.appOrder||['todo','note','cal','diary','wake','mem','tools','star','perm','pulse','theme','set'];   /* [位置:phone-chats.js·APP_ORDER] [宽屏应用页顺序·引用注册表] [批次4a：唯一来源在 phone-new.html·appOrder（挂 window.PH），这里只留兜底；game→trace 11-07 已确定；11-16 批1 与 appOrder 同步（撤下 待办/唤醒/标星/后台/记忆池/信封）；11-20 晚与 appOrder 同步补回 6 个真页面（待办/唤醒/记忆池/标星/后台/日记）] [注释时间 2026-11-20 改] */
   function mountApps(pane){
     var box=document.createElement('div'); box.className='cs-ag';
     box.innerHTML=APP_ORDER.map(function(id,i){ try{ return P.icon(id,'',i); }catch(e){ return ''; } }).join('');
@@ -1171,9 +1328,75 @@ function setup(win){
     if(S.sessions.length) P.net.keep('chats',{sessions:S.sessions,names:S.names,arch:S.arch,pins:S.pins,locked:S.locked,groups:S.groups,status:S.status,subst:S.subst});
     return true;
   }
+  /* [位置:phone-chats.js·patchLook] [会话外观改动同步回列表与缓存] [11-27：头像菜单切聊天主题/换头像后同步改 S.sessions 与 ph_c_chats 缓存，避免刷新时首屏缓存把旧 chat_style 灌回 P.sessPref.remote 导致主题回跳] [注释时间 2026-11-27] */
+  function patchLook(sid,o){
+    if(!sid||!o) return false;
+    var hit=false;
+    S.sessions.forEach(function(x){
+      if(!x||x.id!==sid) return;
+      if('style' in o&&x.chat_style!==(o.style||'')){ x.chat_style=o.style||''; hit=true; }
+      if('av' in o&&x.avatar!==(o.av||'')){ x.avatar=o.av||''; hit=true; }
+    });
+    try{
+      var c0=P.net.peek&&P.net.peek('chats');
+      if(c0&&Array.isArray(c0.sessions)){
+        var ch=false;
+        c0.sessions.forEach(function(x){
+          if(!x||x.id!==sid) return;
+          if('style' in o&&x.chat_style!==(o.style||'')){ x.chat_style=o.style||''; ch=true; }
+          if('av' in o&&x.avatar!==(o.av||'')){ x.avatar=o.av||''; ch=true; }
+        });
+        if(ch&&P.net.keep) P.net.keep('chats',c0);
+      }
+    }catch(e){}
+    return hit;
+  }
   /* [位置:phone-chats.js·P.chats.invalidateSnapshots] [快照角标全量失效] [10-28：设置页「清除所有会话快照」成功后调用——前端 SNAP 缓存不清的话，回列表红点还亮着] [注释时间 2026-10-28] */
   function invalidateSnapshots(){ SNAP={}; refreshDots(); }
-  P.chats={switchTo:switchTo,patchMeta:patchMeta,refresh:function(){ if(!live&&!cachedShown) return; load(); },invalidateSnapshots:invalidateSnapshots,swipe:function(i,dx,end){ var it=ls.querySelectorAll('.cs-it')[i||0], r=it.getBoundingClientRect(), y=r.top+20, x0=r.right-30; function ev(t,x){ it.dispatchEvent(new PointerEvent(t,{bubbles:true,clientX:x,clientY:y,pointerId:7})); } ev('pointerdown',x0); ev('pointermove',x0-10); ev('pointermove',x0+dx); if(end) ev('pointerup',x0+dx); },tab:tab,find:find,newSess:newSess,drawer:drawer,top:topMenu,menu:function(i){ var it=ls.querySelectorAll('.cs-it')[i||0]; if(it) menu(it); }};
+  /* [位置:phone-chats.js·findArchived/smartFind/smartNew] [极简侧栏顶部搜索与底部新建按当前视图联动] [11-27：在哪个页面就搜哪个页面（主列表/项目/组内/已归档）、新建也按所在页面规则走（组内直达预设或自动归组，项目页新建会话组）] [注释时间 2026-11-27] */
+  function findArchived(){
+    sheet('<div class="hd fd"><input class="fq" type="search" placeholder="搜归档会话" enterkeyhint="search"></div><div class="ls"></div>',function(box,close){
+      var inp=box.querySelector('.fq'), out=box.querySelector('.ls');
+      setTimeout(function(){ try{ inp.focus(); }catch(_){} },260);
+      function paint(){
+        var q=String(inp.value||'').trim().toLowerCase(), all=archived();
+        var hit=q?all.filter(function(x){ return (nameOf(x)+' '+brief(x)).toLowerCase().indexOf(q)>=0; }):all;
+        out.innerHTML=hit.map(archMinRowHTML).join('')||('<div class="lv-empty">'+(q?'没有匹配的归档会话':'没有归档的会话')+'</div>');
+      }
+      inp.addEventListener('input',paint);
+      paint();
+      out.addEventListener('click',function(e){
+        var b=e.target.closest('[data-back]');
+        if(b){ e.stopPropagation(); var id=b.getAttribute('data-back');
+          var done=function(){ S.arch=S.arch.filter(function(y){ return y!==id; }); paint(); if(MIN_VIEW==='arch') paintArchInDrawer(); else render(); toast('取回来了'); };
+          if(live) put('/heartbeat/admin/session-archive',{remove:[id]}).then(done,function(){ toast('没取回来'); }); else toast('没连上后台，没取回');
+          return; }
+        var rw=e.target.closest('.cs-it'); if(!rw) return;
+        var cid=rw.getAttribute('data-id')||''; close();
+        if(cid.indexOf('s_sub_')===0){ if(P.subSheet) P.subSheet(cid); else toast('过程抽屉没加载上'); } else openChat(cid);
+      });
+    },'dwg',{drag:1});
+  }
+  function smartFind(){
+    if(GROUP){ findInGroup(); return; }
+    if(isMinOn()&&MIN_VIEW==='projects'){
+      var ids=[]; allGroups().forEach(function(g){ gMembers(g).forEach(function(x){ if(ids.indexOf(x.id)<0) ids.push(x.id); }); });
+      if(!ids.length){ toast('项目里还没有会话'); return; }
+      find(null,{sids:ids,name:'项目'}); return;
+    }
+    if(isMinOn()&&MIN_VIEW==='arch'){ findArchived(); return; }
+    find();
+  }
+  function smartNew(){
+    if(GROUP){
+      if(inSubGroup()){ toast('子会话由系统自动生成，不用手动新建'); return; }
+      var g2=gById(GROUP); if(g2&&g2.sp) directStart(g2); else newSess();
+      return;
+    }
+    if(isMinOn()&&MIN_VIEW==='projects'){ newGroup(); return; }
+    newSess();
+  }
+  P.chats={switchTo:switchTo,patchMeta:patchMeta,patchLook:patchLook,refresh:function(){ if(!live&&!cachedShown) return; load(); },invalidateSnapshots:invalidateSnapshots,openProjects:openProjects,openArchView:openArchView,smartFind:smartFind,smartNew:smartNew,swipe:function(i,dx,end){ var it=ls.querySelectorAll('.cs-it')[i||0], r=it.getBoundingClientRect(), y=r.top+20, x0=r.right-30; function ev(t,x){ it.dispatchEvent(new PointerEvent(t,{bubbles:true,clientX:x,clientY:y,pointerId:7})); } ev('pointerdown',x0); ev('pointermove',x0-10); ev('pointermove',x0+dx); if(end) ev('pointerup',x0+dx); },tab:tab,find:find,newSess:newSess,drawer:drawer,top:topMenu,menu:function(i){ var it=ls.querySelectorAll('.cs-it')[i||0]; if(it) menu(it); }};
 }
 
 P.register('chats',{html:html,setup:setup});

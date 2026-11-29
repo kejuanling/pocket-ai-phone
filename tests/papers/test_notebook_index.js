@@ -76,7 +76,7 @@ test("indexLines：树形目录——文件夹段 fid 行 + 根目录文件段�
   assert.match(items[0], /^\d+｜岛志8｜摘要8$/, "行= id｜标题｜摘要，没有时间列");
   const idsDesc = items.map(l => Number(l.split("｜")[0]));
   assert.deepEqual(idsDesc, idsDesc.slice().sort((x, y) => y - x));
-  assert.match(lines[lines.length - 1], /notebook action=list/);
+  assert.match(lines[lines.length - 1], /notebook（action=read.*action=search.*action=list/);
 });
 
 test("indexLines：文件夹默认折叠；单篇开启 show_in_index 后缩进显示 id｜标题｜摘要；syncIndexNote 同款", () => {

@@ -11,9 +11,28 @@ var CHEV=SVGF+'<path d="m9 6 6 6-6 6"/></svg>';
 var PNAME={'☁️':'优先','🔖':'方案','🌱':'计划','🍃':'再说'};   /* 默认分类=☁️优先（10-29：之前一直是🔖方案，顺手修掉） */
 function pn(p){ return PNAME[p]||''; }
 
-/* [位置:phone-jot.js·open] [随手记入口] [「我的」页单独一行进来。未完成按分类分组（☁️🔖🌱🍃，组内保持文件里的先后），已完成放最下面] [注释时间 2026-10-28] */
+/* [位置:phone-jot.js·copyText] [随手记条目文本复制] [11-28：随手记长按菜单新增「复制」，优先 Clipboard API，失败退回临时 textarea execCommand] [注释时间 2026-11-28] */
+function copyText(txt,ok,bad){
+  var fb=function(){
+    try{
+      var ta=document.createElement('textarea');
+      ta.value=txt; ta.setAttribute('readonly','');
+      ta.style.cssText='position:fixed;left:-9999px;top:0;opacity:0';
+      document.body.appendChild(ta); ta.select();
+      var r=document.execCommand&&document.execCommand('copy');
+      ta.remove();
+      if(r) ok(); else bad();
+    }catch(_){ bad(); }
+  };
+  try{
+    if(navigator.clipboard&&navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok,fb);
+    else fb();
+  }catch(_){ fb(); }
+}
+
+/* [位置:phone-jot.js·open] [随手记入口] [「我的」页单独一行进来。未完成按分类分组，已完成放最下面默认折叠] [注释时间 2026-10-28；2026-11-28 改：默认折叠并合入后端返回的归档已完成项] */
 function open(win){
-  var st={items:[],head:'',pris:['☁️','🔖','🌱','🍃'],fold:false,ok:false,editId:'',pri:'☁️'};
+  var st={items:[],head:'',pris:['☁️','🔖','🌱','🍃'],fold:true,ok:false,editId:'',pri:'☁️'};
   var s=PG.sub(win,'随手记',
     '<div class="jt"><div class="jt-cp"><div class="jt-cpi"><div class="pg-g jt-cg"><div class="jt-in"><span class="jt-sq"></span><textarea class="jt-ti" rows="1" placeholder="请输入…" maxlength="300" enterkeyhint="done"></textarea><button type="button" class="jt-sv" aria-label="保存">'+CHK+'</button></div><div class="jt-qc"></div></div></div></div>'+
     '<div class="jt-box"><div class="pg-empty">读取中…</div></div></div>',
@@ -39,7 +58,12 @@ function open(win){
       (st.fold?'':'<div class="pg-g jt-g jt-dn">'+done.slice().reverse().map(function(x){ return row(x,true); }).join('')+'</div>');
     box.innerHTML=h;
   }
-  function apply(r){ st.items=r.items||[]; st.head=r.head||''; if(r.pris&&r.pris.length) st.pris=r.pris; st.ok=true; paint(); }
+  /* [位置:phone-jot.js·apply] [合并未完成与归档已完成项] [2026-11-28 改：兼容后端 done 字段，去重后统一交给 paint 在底部渲染「已完成」折叠项] [注释时间 2026-11-28] */
+  function apply(r){
+    var seen={}, all=[];
+    (r.items||[]).concat(r.done||[]).forEach(function(x){ if(!x||!x.id||seen[x.id]) return; seen[x.id]=1; all.push(x); });
+    st.items=all; st.head=r.head||''; if(r.pris&&r.pris.length) st.pris=r.pris; st.ok=true; paint();
+  }
   function load(){
     P.net.get(AB).then(function(r){ if(r&&r.ok) apply(r); else fail((r&&r.msg)||'读不到'); },function(e){ fail(e&&e.status===404?'后台还没带上随手记接口，重启一下 gateway 就好':'没连上后台'); });   /* 404＝后端没重启，路由还没加载，别说成断网 */
   }
@@ -100,15 +124,16 @@ function open(win){
   });
 
 
-  /* [位置:phone-jot.js·长按菜单] [长按一条出「编辑 / 删除」；编辑＝打开顶上输入行并带上原文和分类，删除先确认] [10-28 设计稿] [注释时间 2026-10-28] */
+  /* [位置:phone-jot.js·长按菜单] [长按一条出「复制 / 编辑 / 删除」；编辑＝打开顶上输入行并带上原文和分类，删除先确认] [10-28 设计稿；2026-11-28 改：新增「复制」项] [注释时间 2026-10-28；2026-11-28 改] */
   PG.hold(box,function(el){
     var sw=el.closest('.jt-sw'); if(!sw) return; var id=sw.dataset.id;
     var x=st.items.filter(function(z){ return z.id===id; })[0]; if(!x) return;
     buzz([10,30,10]);
-    PG.sheet(win,'这一条','<div class="pg-g">'+PG.r({t:'编辑',act:'ed'})+PG.r({t:'删除',act:'del',red:1})+'</div>',function(sh,close){
+    PG.sheet(win,'这一条','<div class="pg-g">'+PG.r({t:'复制',act:'cp'})+PG.r({t:'编辑',act:'ed'})+PG.r({t:'删除',act:'del',red:1})+'</div>',function(sh,close){
       sh.addEventListener('click',function(e){
         var b=e.target.closest('[data-act]'); if(!b) return; close();
-        if(b.dataset.act==='ed'){ s.querySelector('.pg-sc').scrollTo({top:0,behavior:'smooth'}); openCp(id); }
+        if(b.dataset.act==='cp'){ copyText(x.text,function(){ buzz(6); toast('已复制'); },function(){ toast('复制失败'); }); }
+        else if(b.dataset.act==='ed'){ s.querySelector('.pg-sc').scrollTo({top:0,behavior:'smooth'}); openCp(id); }
         else PG.confirm(win,'删除这一条？',esc(x.text.length>40?x.text.slice(0,40)+'…':x.text),'删除',true,function(){
           P.net.post(AB+'/delete',{id:id}).then(function(r){ if(r&&r.ok){ apply(r); toast('删掉了'); } else toast((r&&r.msg)||'没删掉'); },
             function(er){ toast(er&&er.status===404?'这条找不到了，刷新看看':'没删掉，没连上后台'); if(er&&er.status===404) load(); });

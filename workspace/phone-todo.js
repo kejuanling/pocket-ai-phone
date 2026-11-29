@@ -14,10 +14,12 @@ function mapTodo(t){
   var uPrefix=(P.names&&P.names.me)?P.names.me()+'：':'';
   if(uPrefix&&raw.indexOf(uPrefix)===0) raw=raw.slice(uPrefix.length).trim();
   var today=P.net.ymd(), when='today', tag='';
-  /* [位置:phone-todo.js·mapTodo 分组] [过期待办归「之前」] [11-16 批3 J1/J2：以前只有 今天/之后 两档，定时日在昨天及以前的、以及很久前建的没定时的全挤在「今天」；现在：定时日>今天=之后，<今天=之前，=今天=今天；没定时的按创建日，创建日不是今天就归「之前」] [注释时间 2026-11-16] */
-  if(t.remind_at){ var d=t.remind_at.slice(0,10), hm=t.remind_at.slice(11,16); when=d>today?'later':(d<today?'before':'today'); tag=d===today?hm:(d.slice(5)+' '+hm); }
+  /* [位置:phone-todo.js·mapTodo 分组] [兼容 due_date/due_time/remind_at 分组与提醒标] [11-16 批3 J1/J2；2026-11-28 改：用户新建待办支持指定日期/时间与 WebPush 提醒] [注释时间 2026-11-16；2026-11-28 改] */
+  var remind=!!t.remind_at;
+  if(t.remind_at){ var d=t.remind_at.slice(0,10), hm=t.remind_at.slice(11,16); when=d>today?'later':(d<today?'before':'today'); tag=(d===today?hm:(d.slice(5)+' '+hm))+' · 提醒'; }
+  else if(t.due_date){ var dd=String(t.due_date).slice(0,10), dh=String(t.due_time||'').slice(0,5); when=dd>today?'later':(dd<today?'before':'today'); tag=dd===today?dh:(dd.slice(5)+(dh?' '+dh:'')); }
   else if(created){ var cd=created.slice(0,10); if(cd<today) when='before'; if(cd!==today) tag=cd.slice(5); }
-  return {id:t.id,t:raw||'（空）',by:t.by==='xie'?'ai':'me',tag:tag,when:when,pos:(t.pos==null?null:t.pos)};
+  return {id:t.id,t:raw||'（空）',by:t.by==='xie'?'ai':'me',tag:tag,when:when,remind:remind,dueDate:(t.remind_at?t.remind_at.slice(0,10):(t.due_date||'')),dueTime:(t.remind_at?t.remind_at.slice(11,16):(t.due_time||'')),pos:(t.pos==null?null:t.pos)};
 }
 
 function html(){
@@ -88,7 +90,7 @@ function setup(win){
       x.done=true; el.classList.add('done'); spark(el); buzz(12); ring();
       var req=live?P.net.post('/todo/api/todos/delete',{id:x.id}):Promise.resolve();
       req.catch(function(){ x.done=false; el.classList.remove('done'); delete el.dataset.busy; ring(); toast('没划掉，稍后再试'); throw 0; }).then(function(){
-        sync();
+        sync(); try{ window.dispatchEvent(new Event('ph:todo')); }catch(_){}
         setTimeout(function(){
           var h=el.offsetHeight;
           anim(el,[{height:h+'px',opacity:1,marginBottom:'8px',paddingTop:'13px',paddingBottom:'13px'},{height:'0px',opacity:0,marginBottom:'0px',paddingTop:'0px',paddingBottom:'0px'}],{duration:380,easing:'cubic-bezier(.4,0,.2,1)'}).finished.then(function(){
@@ -100,8 +102,8 @@ function setup(win){
     }
     var dx=findDone(id); if(!dx){ delete el.dataset.busy; return; }
     /* 从已完成里放回去：后端已经删掉了，重新写一条（他的用「📌」那条通道） */
-    var txt=dx.t, back=live?P.net.post(dx.by==='ai'?'/todo/api/todos/xie':'/todo/api/todos/add',{text:txt}):Promise.resolve();
-    back.then(function(){ doneBin=doneBin.filter(function(y){ return y!==dx; }); buzz(8); return live?load():render(); })
+    var txt=dx.t, back=live?P.net.post(dx.by==='ai'?'/todo/api/todos/xie':'/todo/api/todos/add',{text:txt,due_date:dx.dueDate||undefined,due_time:dx.dueTime||undefined}):Promise.resolve();
+    back.then(function(){ doneBin=doneBin.filter(function(y){ return y!==dx; }); buzz(8); try{ window.dispatchEvent(new Event('ph:todo')); }catch(_){} return live?load():render(); })
       .catch(function(){ delete el.dataset.busy; toast('没放回去，稍后再试'); });
   });
   /* [位置:phone-todo.js·长按排序] [待办长按拖动排序] [10-23 需求 53：长按一条约 0.4 秒它浮起来（轻震一下），手指拖动，其它条让位，松手落位；只能在同一组里拖（「今天」「之后」各排各的，已完成的不参与）；边缘附近自动滚动；落位后把当前全部未完成待办按显示顺序的 id 交给 POST /todo/api/todos/reorder，GET /todo/api/todos 之后会带 pos，没排过的新待办仍排在最前；没动就不发请求；存不上弹回去并提示。手指先动超过 8px 就当是滚动，不触发] [注释时间 2026-10-23] */
@@ -163,13 +165,49 @@ function setup(win){
       },210);
     }
   })();
+  /* [位置:phone-todo.js·#tdAdd 新建待办] [支持日期/时间与到点 WebPush 提醒] [11-28：不再限制只能加当天；可选任意日期、可选时间、可开关到点 WebPush 提醒，并与月历实时联动] [注释时间 2026-11-28] */
   $('#tdAdd',win).addEventListener('click',function(){
-    P.sheet(win,{title:'新待办',ph:'要做什么…',hint:aiName()+'可以看到',btn:'添加',onSubmit:function(v){
-      if(!live){ toast('没连上后台，没添加成功'); return false; }
-      return P.net.post('/todo/api/todos/add',{text:v}).then(function(){ return load(); }).then(function(){
-        var ne=elT.querySelector('.td-item'); if(ne) ne.classList.add('popin'); $('#tdSc',win).scrollTo({top:0,behavior:'smooth'}); buzz(10);
-      }).catch(function(e){ toast('没添加成功，内容还在，再点一次'); throw e; });
-    }});
+    var today=P.net.ymd();
+    var body='<div class="td-form">'+
+      '<div><label>待办内容</label><textarea class="pg-in nt-ww" id="tdAddTx" rows="2" maxlength="200" placeholder="要做什么…（'+esc(aiName())+'可以看到）"></textarea></div>'+
+      '<div class="td-dt-row"><div><label>日期</label><input class="pg-in" type="date" id="tdAddDt" value="'+esc(today)+'"></div>'+
+      '<div><label>时间（可选）</label><input class="pg-in" type="time" id="tdAddTm"></div></div>'+
+      '<label class="td-rm-row"><span><b>到点推送提醒</b><small>到设定时间后推送 WebPush 通知</small></span><input type="checkbox" id="tdAddRm"><i class="td-sw"></i></label>'+
+    '</div><div class="pg-bts"><button class="pg-btn pri tap" type="button" data-tdok>添加</button></div>';
+    P.pages.sheet(win,'新待办',body,function(s,close){
+      var tx=s.querySelector('#tdAddTx'), dt=s.querySelector('#tdAddDt'), tm=s.querySelector('#tdAddTm'), rm=s.querySelector('#tdAddRm'), ok=s.querySelector('[data-tdok]');
+      var busy=false;
+      setTimeout(function(){ try{ tx.focus(); }catch(_){} },260);
+      rm.addEventListener('change',function(){
+        if(rm.checked&&!tm.value){
+          var d=new Date(Date.now()+30*60000);
+          tm.value=('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);
+        }
+      });
+      ok.addEventListener('click',function(){
+        if(busy) return;
+        if(!live){ toast('没连上后台，没添加成功'); return; }
+        var v=tx.value.trim(); if(!v){ tx.focus(); toast('写点什么再添加'); return; }
+        var dv=(dt.value||today).trim(), tv=(tm.value||'').trim(), rv=!!rm.checked;
+        if(rv&&!tv){ tm.focus(); toast('开启提醒需要选一个时间'); return; }
+        busy=true; ok.disabled=true;
+        P.net.post('/todo/api/todos/add',{text:v,due_date:dv,due_time:tv,remind:rv}).then(function(r){
+          if(r&&r.error) throw new Error(r.error);
+          close();
+          try{ window.dispatchEvent(new Event('ph:todo')); }catch(_){}
+          return load().then(function(){
+            var ne=elT.querySelector('.td-item'); if(ne) ne.classList.add('popin');
+            $('#tdSc',win).scrollTo({top:0,behavior:'smooth'});
+            buzz(10); toast(rv?'已添加并设好提醒':'已添加');
+          });
+        },function(e){
+          busy=false; ok.disabled=false;
+          var msg=String((e&&e.message)||'').replace(/^HTTP \d+\s*/,'');
+          try{ var j=JSON.parse(msg); if(j&&j.error) msg=j.error; }catch(_){}
+          toast(msg||'没添加成功，再试一次');
+        });
+      });
+    });
   });
 }
 P.register('todo',{html:html,setup:setup});

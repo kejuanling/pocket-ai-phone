@@ -49,7 +49,9 @@ self.addEventListener('notificationclick', function (event) {
 
 /* ===================== C4 静态资源缓存（加载提速批第二批，2026-11-19 产品确定） =====================
    [位置:sw.js·ph-static 段] [静态资源 cache-first + 统一对齐] [需求：热启动（杀掉重开/切回 PWA）时 49 个 js/css 不再逐个发 304 协商请求——弱网下这一轮要占 1-2 个 RTT；现在首屏零网络请求，由 SW 缓存直接秒回。html 与全部接口永不缓存（html 本身 no-store，改完直接生效的口径不变）。更新收敛闭环：① 打开页面（navigate）时后台把缓存条目协商对齐一轮（2 分钟节流）；② phone-kit frontUpdate 的 15s ETag 检查发现资产变了要自动 reload 时，先发 ph-sync 等 SW 把缓存同步换新（回执 ph-synced）再刷——保证「刷新出来的就是新版」，不会出现「刷了还是旧的」。只收根目录 js/css/png/svg/ico/webmanifest/jpg/webp + /anim/ /vendor/ /stickers/ 前缀；API 都带路径前缀天然不匹配；fonts/uploads 是 immutable 长缓存交给浏览器 HTTP 缓存，不进这里。白名单外一切放行（网络原样）。注释时间 2026-11-19] */
-var PHC = 'ph-static-v1';
+/* [位置:sw.js·ph-static 段] [静态资源缓存：升版清旧 + JS/CSS 网络优先、图片/动画缓存优先] [2026-11-28：原 ph-static-v2 对 JS/CSS 走 cache-first 且 phRevalidate 带 2 分钟节流/无 waitUntil/无 no-cache，导致改完前端划掉重开仍吃旧 phone-pages.js；升到 ph-static-v3 清掉旧缓存，根目录 .js/.css 改为 network-first（cache:no-cache 走 304 协商，离线回退缓存），图片/图标/anim/vendor/stickers 保持 cache-first] [注释时间 2026-11-28] */
+var PHC = 'ph-static-v3';
+var PH_CODE = /\.(js|css)$/;
 var PH_TLD = /\.(js|css|png|svg|ico|webmanifest|jpe?g|webp)$/;
 var PH_PRE = ['/anim/', '/vendor/', '/stickers/'];
 var phLastSync = 0;
@@ -61,15 +63,19 @@ function phStatic(u) {
   return p.lastIndexOf('/') === 0 && PH_TLD.test(p);   /* 仅根目录文件；带路径前缀的（API、world、diary…）一概不管 */
 }
 
-/* 缓存条目全量协商对齐：304 不动（浏览器会把 304 合成 200，put 同内容无害），200 换新；任何一条失败不挡其余 */
+function phIsCode(u) {
+  return u.origin === self.location.origin && u.pathname.lastIndexOf('/') === 0 && PH_CODE.test(u.pathname);
+}
+
+/* 缓存条目全量协商对齐：强制 no-cache 走 304/200，任何一条失败不挡其余 */
 function phRevalidate(force) {
   var now = Date.now();
-  if (!force && now - phLastSync < 120000) return Promise.resolve();
+  if (!force && now - phLastSync < 30000) return Promise.resolve();
   phLastSync = now;
   return caches.open(PHC).then(function (c) {
     return c.keys().then(function (ks) {
       return Promise.all(ks.map(function (req) {
-        return fetch(req).then(function (r) { if (r && r.ok) return c.put(req, r); }).catch(function () {});
+        return fetch(req, { cache: 'no-cache' }).then(function (r) { if (r && r.ok) return c.put(req, r); }).catch(function () {});
       }));
     });
   }).catch(function () {});
@@ -78,13 +84,28 @@ function phRevalidate(force) {
 self.addEventListener('fetch', function (ev) {
   var req = ev.request;
   if (req.method !== 'GET') return;
-  if (req.mode === 'navigate') { phRevalidate(false); return; }   /* 打开页面：顺手后台对齐（节流），不阻塞导航本身 */
+  if (req.mode === 'navigate') { ev.waitUntil(phRevalidate(false)); return; }
   var u; try { u = new URL(req.url); } catch (e) { return; }
   if (!phStatic(u)) return;
+  if (phIsCode(u)) {
+    /* JS / CSS：网络优先（走 ETag 304 协商，改完立刻生效），断网时回退缓存 */
+    ev.respondWith(
+      fetch(req, { cache: 'no-cache' }).then(function (r) {
+        if (r && r.ok) {
+          var cp = r.clone();
+          caches.open(PHC).then(function (c) { c.put(req, cp); }).catch(function () {});
+        }
+        return r;
+      }).catch(function () {
+        return caches.open(PHC).then(function (c) { return c.match(req); });
+      })
+    );
+    return;
+  }
   ev.respondWith(
     caches.open(PHC).then(function (c) {
       return c.match(req).then(function (hit) {
-        if (hit) return hit;   /* cache-first：秒回零网络；更新统一走 phRevalidate，不做逐请求后台拉 */
+        if (hit) return hit;   /* 图片/图标/动画仍走 cache-first，保持秒开 */
         return fetch(req).then(function (r) {
           if (r && r.ok) c.put(req, r.clone());
           return r;

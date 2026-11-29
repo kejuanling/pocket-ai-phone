@@ -16,12 +16,54 @@ const A = (id, c, pos) => ({ id, role: "assistant", content: c, position: pos ||
 // 时间线：sys, u1, a1, u2, a2(旧), a2b(旧)
 const timeline = [{ role: "system", content: "sp" }, U("u1", "你好"), A("a1", "嗨", 2), U("u2", "讲个故事"), A("a2", "故事一", 4), A("a2b", "补充一", 5)];
 
-t("首次存档：2 槽、当前是第 2 个", () => {
+t("首次存档（user层）：2 槽、当前是第 2 个", () => {
   const store = {};
-  const r = tv.archive(store, "u2", { content: "讲个故事", tail: timeline.slice(4) });
-  assert.deepStrictEqual(r, { count: 2, cur: 1 });
+  const r = tv.archive(store, "u2", { content: "讲个故事", tail: timeline.slice(4) }, "user");
+  assert.deepStrictEqual(r, { level: "user", count: 2, cur: 1 });
   assert.strictEqual(store.u2.slots[0].tail.length, 2);
   assert.strictEqual(store.u2.slots[1].tail, null);
+});
+
+t("首次存档（ai层）：顶层 1 用户槽、ai 子树 2 槽", () => {
+  const store = {};
+  const r = tv.archive(store, "u2", { content: "讲个故事", tail: timeline.slice(4) }, "ai");
+  assert.deepStrictEqual(r, { level: "ai", count: 2, cur: 1 });
+  assert.strictEqual(store.u2.slots.length, 1);
+  assert.strictEqual(store.u2.slots[0].ai.slots.length, 2);
+  assert.strictEqual(store.u2.slots[0].ai.cur, 1);
+  assert.strictEqual(store.u2.slots[0].ai.slots[0].tail.length, 2);
+});
+
+t("双层嵌套：既编辑用户消息又重生成 AI，切用户版本后各自的 AI 子树互不干扰", () => {
+  const store = {};
+  tv.archive(store, "u2", { content: "讲个故事", tail: [A("a1_v1", "故事一")] }, "ai");        // u1 下 2 个 AI
+  tv.archive(store, "u2", { content: "讲个故事", tail: [A("a1_v2", "故事二")] }, "user");      // 编辑成 u2
+  tv.archive(store, "u2", { content: "讲个笑话", tail: [A("a2_v1", "笑话一")] }, "ai");        // u2 下 2 个 AI
+  const sNow = tv.summary(store, [U("u2", "讲个笑话"), A("a2_v2", "笑话二")]);
+  assert.deepStrictEqual(sNow, { u2: { user: { count: 2, cur: 1 }, ai: { count: 2, cur: 1, targetId: "a2_v2" } } });
+  // 切 AI 层到第 1 个
+  const outAi = tv.switchTo(store, "u2", 0, { content: "讲个笑话", tail: [A("a2_v2", "笑话二")] }, "ai");
+  assert.strictEqual(outAi.content, "讲个笑话");
+  assert.deepStrictEqual(outAi.tail.map(m => m.id), ["a2_v1"]);
+  // 切用户层回第 1 个，原来的 AI 子树还在
+  const outU = tv.switchTo(store, "u2", 0, { content: "讲个笑话", tail: outAi.tail }, "user");
+  assert.strictEqual(outU.content, "讲个故事");
+  assert.deepStrictEqual(outU.tail.map(m => m.id), ["a1_v2"]);
+  const sBack = tv.summary(store, [U("u2", "讲个故事"), A("a1_v2", "故事二")]);
+  assert.deepStrictEqual(sBack, { u2: { user: { count: 2, cur: 0 }, ai: { count: 2, cur: 1, targetId: "a1_v2" } } });
+});
+
+t("旧单层数据兼容：用户正文全相同自动归类到 ai 层，有差异保留在 user 层；空尾巴 AI 幽灵槽自动裁掉", () => {
+  const oldAiOnly = { u2: { cur: 1, slots: [{ content: "吃上了", tail: [A("a1", "回1")], at: "t1" }, { content: null, tail: null, at: "t2" }] } };
+  const s1 = tv.summary(oldAiOnly, [U("u2", "吃上了"), A("a2", "回2")]);
+  assert.deepStrictEqual(s1, { u2: { ai: { count: 2, cur: 1, targetId: "a2" } } });
+  const oldUserEdit = { u2: { cur: 1, slots: [{ content: "吃上了", tail: [A("a1", "回1")], at: "t1" }, { content: null, tail: null, at: "t2" }] } };
+  const s2 = tv.summary(oldUserEdit, [U("u2", "刚吃完"), A("a2", "回2")]);
+  assert.deepStrictEqual(s2, { u2: { user: { count: 2, cur: 1 } } });
+  const ghostAi = { u2: { v: 2, cur: 0, slots: [{ content: null, tail: null, ai: { cur: 1, slots: [{ tail: [], at: "t1" }, { tail: null, at: "t2" }] } }] } };
+  assert.deepStrictEqual(tv.summary(ghostAi, [U("u2", "吃上了"), A("a2", "回2")]), {});
+  assert.strictEqual(tv.pruneEmptyAiSlots(ghostAi, "u2"), true);
+  assert.strictEqual(ghostAi.u2, undefined);
 });
 
 t("存档是深拷贝，之后改时间线不影响存档", () => {
@@ -59,7 +101,7 @@ t("在第 1 个版本上再重新生成：新槽追加到末尾，旧的第 1 �
   tv.archive(store, "u2", { content: "q", tail: [A("a1v", "v1")] });         // 槽0=v1, 槽1=活
   tv.switchTo(store, "u2", 0, { content: "q", tail: [A("a2v", "v2")] });      // 活到槽0，v2 回写槽1
   const r = tv.archive(store, "u2", { content: "q", tail: [A("a1v", "v1")] }); // 在 v1 上再生成
-  assert.deepStrictEqual(r, { count: 3, cur: 2 });
+  assert.deepStrictEqual(r, { level: "user", count: 3, cur: 2 });
   assert.strictEqual(store.u2.slots[0].tail[0].id, "a1v");
   assert.strictEqual(store.u2.slots[1].tail[0].id, "a2v");
 });
@@ -88,7 +130,7 @@ t("summary 只返回锚点还在时间线里、且至少 2 个版本的", () => 
   tv.archive(store, "u2", { content: "q", tail: [] });
   tv.archive(store, "gone", { content: "q", tail: [] });
   const s = tv.summary(store, new Set(["u2"]));
-  assert.deepStrictEqual(s, { u2: { count: 2, cur: 1 } });
+  assert.deepStrictEqual(s, { u2: { user: { count: 2, cur: 1 } } });
 });
 
 t("composeTimeline：换内容换尾巴，不改原数组", () => {

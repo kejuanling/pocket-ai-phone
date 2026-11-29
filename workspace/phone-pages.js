@@ -37,7 +37,8 @@ var I={
   server:svg('<rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><circle cx="7" cy="7" r=".8" fill="currentColor" stroke="none"/><circle cx="7" cy="17" r=".8" fill="currentColor" stroke="none"/><path d="M11 7h6M11 17h6"/>'),
   backup:svg('<path d="M12 3a9 9 0 1 1-6.4 2.6"/><path d="M3 4v5h5M12 8v4l3 2"/>'),
   wrench:svg('<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4l-5.6 5.6a1.6 1.6 0 0 0 2.3 2.3l5.6-5.6a4 4 0 0 0 5.4-5.4l-2.3 2.3-2.3-2.3z"/>'),
-  detail:svg('<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/>')
+  detail:svg('<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/>'),
+  copy:svg('<rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>')
 };
 var AV=(function(){ var g=function(k){ var m=(getComputedStyle(document.documentElement).getPropertyValue('--av-'+k)||'').match(/url\("?([^")]+)/); return m?m[1]:''; }; return {me:function(){ return g('me')||'/uploads/img-mu9ojyma-e5b58623.jpg'; },ai:function(){ return g('ai')||'/uploads/img-mu9ok9in-09f154a0.jpg'; }}; })();
 
@@ -68,7 +69,8 @@ function wire(root,ctx){
     if((t=e.target.closest('.pv-i[data-tip]'))){ e.stopPropagation(); tip(t); return; }
     if((t=e.target.closest('[data-x="back"]'))&&root.contains(t)){ e.stopPropagation(); if(ctx.back) ctx.back(t); return; }
     if((t=e.target.closest('.pg-st button'))){ var st=t.parentNode, b=st.querySelector('input'), step=+st.dataset.step, v=Math.max(+st.dataset.min,Math.min(+st.dataset.max,(+b.value.replace(/,/g,''))+step*(+t.dataset.d))); b.value=v; b.dataset.last=v; b.classList.remove('bump'); void b.offsetWidth; b.classList.add('bump'); buzz(5); return; }
-    if((t=e.target.closest('.pg-r.tg .pg-sw'))){ var sw=t; t=t.closest('.pg-r'); t.classList.toggle('on'); sw.setAttribute('aria-checked',t.classList.contains('on')?'true':'false'); buzz(8); if(ctx.toggle) ctx.toggle(t,t.classList.contains('on')); return; }
+    /* [位置:phone-pages.js·wire·开关行] [开关行整行可点] [11-28：点 .pg-r.tg 整行（避开行内其他按钮/输入框与 .pv-i 提示）均可切换 .pg-sw，与 .pg-r.go 和聊天抽屉热区一致] [注释时间 2026-11-28] */
+    if((t=e.target.closest('.pg-r.tg'))&&!e.target.closest('a,input,select,textarea,button:not(.pg-sw),.pv-i')){ var sw=t.querySelector('.pg-sw'); if(sw){ t.classList.toggle('on'); sw.setAttribute('aria-checked',t.classList.contains('on')?'true':'false'); buzz(8); if(ctx.toggle) ctx.toggle(t,t.classList.contains('on')); } return; }
     if((t=e.target.closest('[data-seg]'))){ var sg=t.parentNode, k=+t.dataset.seg; sg.style.setProperty('--k',k); Array.prototype.forEach.call(sg.querySelectorAll('button'),function(x,i){ x.classList.toggle('on',i===k); });
       /* [2026-11-06 AI的/我的 固定到顶部槽] 侧切换改成切 .lk-pane（跟页签的 .pg-pane 分开，两者都在顶部槽的兄弟关系下就不会互相干扰）；页签切换时连带显隐侧行（只有「气泡」页签有他的/我的） */
       if(sg.classList.contains('lk-side')){ var lkHost=sg.closest('.pg-sub')||sg.closest('.pg')||document; Array.prototype.forEach.call(lkHost.querySelectorAll('.lk-pane'),function(p,i){ p.classList.toggle('on',i===k); }); }
@@ -380,8 +382,9 @@ function meMount(win,root,onBack){
     markPostsSeen();
     var s=document.createElement('div'); s.className='pg-sub dysub'; s.innerHTML=app.html();
     win.querySelector('.content').appendChild(s);
-    var bk=s.querySelector('.back'); bk.classList.add('dy-bk');
-    function close(){ s.classList.remove('show'); setTimeout(function(){ s.remove(); },420); buzz(6); markPostsSeen(); }
+    var bk=s.querySelector('.back'); bk.classList.add('dy-bk'); bk.setAttribute('data-x','back');
+    var closed=false;
+    function close(){ if(closed) return; closed=true; s.classList.remove('show'); setTimeout(function(){ s.remove(); },420); buzz(6); markPostsSeen(); }
     bk.addEventListener('click',function(e){ e.stopPropagation(); close(); });
     app.setup(s);
     /* 头像下面一句话：这里只看，改在「我的」名片里 */
@@ -401,39 +404,215 @@ function meMount(win,root,onBack){
      注意区分：这里是 AI 的 world 沙盒；旧的「小世界·月下」门户是 workspace/index.html 那份静态网页（含在一起计时、日记入口等），本页不搬那些。情绪海图（sea）本来就在 world 目录里，会自动出现。] [注释时间 2026-10-24] */
   function openWorld(){
     var s=sub(win,'小世界','<div id="meWorld"></div>',{
-      right:'<button class="pg-cb tap" data-act="up" aria-label="添加页面">'+I.plus+'</button>',
-      act:function(k){ if(k==='up') pickWorldPage(); }
+      right:'<button class="pg-cb tap" data-act="new" aria-label="新建页面">'+I.plus+'</button>',
+      act:function(k){ if(k==='new') openWorldEditor(); }
     });
-    var box=s.querySelector('#meWorld'), n=0, LD=subLoad(s,box);
-    function card(href,title,small){ var i=n++; return '<li class="pg-rise" style="--i:'+Math.min(i,10)+'"><button class="wd-c tap" type="button" data-href="'+esc(href)+'" data-t="'+esc(title)+'"><span class="phase p'+(i%8)+'"></span><span class="tx"><b>'+esc(title)+'</b>'+(small?'<small>'+esc(small)+'</small>':'')+'</span>'+I.ch+'</button></li>'; }
+    var box=s.querySelector('#meWorld'), n=0, LD=subLoad(s,box), shareMap={}, suppressClickUntil=0, delPop=null;
+    function encPath(p){ return String(p||'').split('/').map(function(seg){ return seg?encodeURIComponent(seg):''; }).join('/'); }
+    function card(href,title,small,share,relPath){ var i=n++; if(share) shareMap[href]=share; return '<li class="pg-rise" style="--i:'+Math.min(i,10)+'"><button class="wd-c tap" type="button" data-href="'+esc(href)+'" data-share="'+esc(share||'')+'" data-t="'+esc(title)+'"'+(relPath?' data-path="'+esc(relPath)+'"':'')+'><span class="phase p'+(i%8)+'"></span><span class="tx"><b>'+esc(title)+'</b>'+(small?'<small>'+esc(small)+'</small>':'')+'</span>'+I.ch+'</button></li>'; }
     /* [位置:phone-pages.js·openWorld paint] [手势中推迟重画] [缓存画一次、请求回来再整段重画，落在按下与抬起之间就把按下的卡片摘掉了] [注释时间 2026-10-27] */
-    function paint(pages){ if(P.afterGesture&&!P.afterGesture('world',function(){ paint(pages); })) return; n=0;
-      var cs=pages.map(function(p){ return card('/world/'+p.path,p.title,(p.desc?p.desc+' · ':'')+'更新 '+(P.net.fmtTime?P.net.fmtTime(p.mtime):'')); });
-      cs.push(card('/xie-sandbox/','谢的沙盒','纸条墙 · 暗号门 · 成分表'));   /* 谢的沙盒也是小世界里的一个，不单独分区（10-24） */
+    function paint(pages,sbShare){ if(P.afterGesture&&!P.afterGesture('world',function(){ paint(pages,sbShare); })) return; n=0;
+      var cs=pages.map(function(p){ return card('/world/'+p.path,p.title,(p.desc?p.desc+' · ':'')+'更新 '+(P.net.fmtTime?P.net.fmtTime(p.mtime):''),p.share||'',p.path); });
+      cs.push(card('/xie-sandbox/','谢的沙盒','纸条墙 · 暗号门 · 成分表',sbShare||'',''));   /* 谢的沙盒也是小世界里的一个，不单独分区（10-24） */
       box.innerHTML='<div class="wd-st">世 界</div><ul class="wd-road">'+cs.join('')+'</ul>'; }
+    /* [位置:phone-pages.js·openWorld closeDelPop/showDelPop] [小世界列表长按气泡删除] [11-27：长按非内置页面卡片弹出带全屏透明蒙板的圆角矩形删除气泡；首次点击变为红色「确认」，再点调用 /admin/world-pages/delete 删除并刷新；点蒙板空白处直接消失且不穿透点击] [注释时间 2026-11-27] */
+    function closeDelPop(){
+      if(!delPop) return;
+      var m=delPop; delPop=null;
+      m.classList.remove('show');
+      setTimeout(function(){ if(m.parentNode) m.parentNode.removeChild(m); },180);
+    }
+    (s.__phOnClose=s.__phOnClose||[]).push(closeDelPop);
+    function showDelPop(cardEl){
+      closeDelPop();
+      var relPath=cardEl.getAttribute('data-path')||'';
+      if(!relPath) return;
+      suppressClickUntil=Date.now()+420;
+      buzz([10,30,10]);
+      var mask=document.createElement('div');
+      mask.className='wd-pop-mask';
+      mask.innerHTML='<div class="wd-pop" role="dialog" aria-label="删除选项"><button type="button" class="wd-pop-btn">删除</button><i class="wd-pop-ar"></i></div>';
+      s.appendChild(mask);
+      delPop=mask;
+      var pop=mask.querySelector('.wd-pop'), btn=mask.querySelector('.wd-pop-btn'), ar=mask.querySelector('.wd-pop-ar');
+      var sr=s.getBoundingClientRect(), cr=cardEl.getBoundingClientRect();
+      var cardTop=cr.top-sr.top, cardBot=cr.bottom-sr.top, cardMid=(cr.left+cr.right)/2-sr.left;
+      var popW=pop.offsetWidth||84, popH=pop.offsetHeight||36;
+      var placeDown=cardTop<92;
+      var left=Math.max(14,Math.min(sr.width-popW-14,cardMid-popW/2));
+      var top=placeDown?(cardBot+8):(cardTop-popH-8);
+      pop.style.left=Math.round(left)+'px';
+      pop.style.top=Math.round(top)+'px';
+      if(placeDown) pop.classList.add('down');
+      var arLeft=Math.max(14,Math.min(popW-14,cardMid-left));
+      ar.style.left=Math.round(arLeft)+'px';
+      requestAnimationFrame(function(){ mask.classList.add('show'); });
+      var armed=false, deleting=false;
+      mask.addEventListener('pointerdown',function(e){
+        if(!pop.contains(e.target)){ e.preventDefault(); e.stopPropagation(); suppressClickUntil=Date.now()+350; closeDelPop(); }
+      });
+      mask.addEventListener('click',function(e){
+        e.preventDefault(); e.stopPropagation();
+        if(!pop.contains(e.target)){ suppressClickUntil=Date.now()+350; closeDelPop(); }
+      });
+      btn.addEventListener('click',function(e){
+        e.preventDefault(); e.stopPropagation();
+        if(deleting) return;
+        if(!armed){
+          armed=true; buzz(8);
+          pop.classList.add('arm');
+          btn.textContent='确认';
+          return;
+        }
+        deleting=true; buzz(8);
+        pop.classList.add('busy');
+        btn.textContent='删除中…';
+        P.net.post('/heartbeat/admin/world-pages/delete',{path:relPath}).then(function(res){
+          if(res&&res.ok){
+            closeDelPop();
+            var li=cardEl.closest('li');
+            if(li) li.remove();
+            toast('已删除'); buzz([8,30,8]);
+            load();
+          } else {
+            deleting=false; pop.classList.remove('busy'); btn.textContent='确认';
+            toast((res&&res.msg)||'删除失败');
+          }
+        },function(err){
+          deleting=false; pop.classList.remove('busy'); btn.textContent='确认';
+          toast((err&&err.body&&err.body.msg)||'删除失败');
+        });
+      });
+    }
+    hold(box,showDelPop,'.wd-c[data-path]');
     /* [位置:phone-pages.js·openWorld load] [小世界列表缓存秒显] [页面列表只有他摆文件时才变：有缓存（ph_c_world）先秒出，后台照常拉新的覆盖；拉失败且已画出缓存就不清屏。2026-11-16 批4 I1：读取中的占位不再塞行内 loadBox，改由 subLoad 铺整页动画（创建即转），成功/失败都 off() 散去，缓存先画的那层由动画盖着] [注释时间 2026-10-26；2026-11-16 改] */
     var shown=false, staleW=0;   /* [2026-11-17 批5] staleW=缓存降级一次性提示标记（拉失败又画着旧列表时 toast 一次，成功后复位） */
-    function load(){ var c0=P.net.peek('world'); if(c0&&c0.length&&!shown){ shown=true; paint(c0); } P.net.get('/heartbeat/admin/world-pages').then(function(r){ var ps=(r&&r.pages)||[]; P.net.keep('world',ps); shown=true; paint(ps); staleW=0; LD.off(); },function(){ if(!shown) box.innerHTML=P.net.failBox?P.net.failBox('没连上后台'):'没连上后台'; else if(!staleW){ staleW=1; toast('没连上，先显示上次的内容'); } LD.off(); }); }
-    function openPage(href,title){ var t=String(title||'').slice(0,14);
-      var f=sub(win,esc(t),'<div class="wd-fw"><iframe class="wd-fr" src="'+esc(href)+'" referrerpolicy="no-referrer"></iframe><i class="wd-edge"></i></div>',{}); f.classList.add('wd-view'); }
-    box.addEventListener('click',function(e){ if(e.target.closest('[data-retry]')){ LD.on(); load(); return; }
-      var c=e.target.closest('[data-href]'); if(!c) return; buzz(6); openPage(c.getAttribute('data-href'),c.getAttribute('data-t')); });
-    function pickWorldPage(){
-      var inp=document.createElement('input'); inp.type='file'; inp.accept='.html,.htm,text/html'; inp.style.display='none';
-      document.body.appendChild(inp);
-      inp.addEventListener('change',function(){
-        var fl=inp.files&&inp.files[0]; document.body.removeChild(inp);
-        if(!fl) return;
-        var nm=fl.name.replace(/\.[^.]+$/,'').replace(/[^\w\u4e00-\u9fa5.-]/g,'_').slice(0,30)||'page';
-        var r=new FileReader();
-        r.onload=function(){
-          P.net.post('/heartbeat/admin/world-pages/upload',{name:nm,data:r.result}).then(function(res){
-            if(res&&res.ok){ toast('已添加：'+nm); load(); } else toast((res&&res.msg)||'添加失败');
-          },function(){ toast('添加失败'); });
-        };
-        r.readAsDataURL(fl);
+    function load(){ var c0=P.net.peek('world'), ps0=Array.isArray(c0)?c0:(c0&&c0.pages), sb0=Array.isArray(c0)?'':((c0&&c0.sandboxShare)||''); if(ps0&&ps0.length&&!shown){ shown=true; paint(ps0,sb0); } P.net.get('/heartbeat/admin/world-pages').then(function(r){ var ps=(r&&r.pages)||[], sb=(r&&r.sandboxShare)||''; P.net.keep('world',{pages:ps,sandboxShare:sb}); shown=true; paint(ps,sb); staleW=0; LD.off(); },function(){ if(!shown) box.innerHTML=P.net.failBox?P.net.failBox('没连上后台'):'没连上后台'; else if(!staleW){ staleW=1; toast('没连上，先显示上次的内容'); } LD.off(); }); }
+    /* [位置:phone-pages.js·openWorld copyWorldUrl] [小世界子页右上角复制带钥匙链接] [11-26：优先复制后端签发的按页独立路径钥匙链接（/w/<key>/<path> 或 /ws/<key>/），免登录直开且子资源不裂；若后端尚未重启返回 share，兜底复制编码后的原地址并提示] [注释时间 2026-11-26] */
+    function copyWorldUrl(href,share){
+      var sPath=shareMap[href]||share||'';
+      var url=location.origin+(sPath||encPath(href));
+      var okMsg=sPath?'已复制免登录链接':'已复制链接（重启网关后自动带钥匙）';
+      function ok(){ toast(okMsg); buzz(8); }
+      function fallback(){
+        var ta=document.createElement('textarea'); ta.value=url;
+        ta.style.cssText='position:fixed;left:-999px;top:0;opacity:0';
+        document.body.appendChild(ta); ta.select();
+        var g=false; try{ g=document.execCommand('copy'); }catch(_e){}
+        ta.remove(); if(g) ok(); else toast('复制没成功，换个方式试试');
+      }
+      try{ if(navigator.clipboard&&navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(ok,fallback); else fallback(); }catch(_er){ fallback(); }
+    }
+    function openPage(href,title,share){ var t=String(title||'').slice(0,14);
+      var isTxt=/\.(?:md|txt|json)$/i.test(String(href||''));
+      if(isTxt){
+        var ft=sub(win,esc(t),'<pre class="wd-txt">读取中…</pre>',{
+          right:'<button class="pg-cb tap" data-act="copy" aria-label="复制链接">'+I.copy+'</button>',
+          act:function(k){ if(k==='copy') copyWorldUrl(href,share); }
+        });
+        var pre=ft.querySelector('.wd-txt');
+        fetch(encPath(href),{credentials:'include'}).then(function(r){ return r.ok?r.text():Promise.reject(); }).then(function(txt){ if(pre) pre.textContent=txt; },function(){ if(pre) pre.textContent='读取失败'; });
+        return;
+      }
+      var f=sub(win,esc(t),'<div class="wd-fw"><iframe class="wd-fr" src="'+esc(href)+'" referrerpolicy="no-referrer"></iframe><i class="wd-edge"></i></div>',{
+        right:'<button class="pg-cb tap" data-act="copy" aria-label="复制链接">'+I.copy+'</button>',
+        act:function(k){ if(k==='copy') copyWorldUrl(href,share); }
+      }); f.classList.add('wd-view'); }
+    box.addEventListener('click',function(e){ if(Date.now()<suppressClickUntil) return; if(e.target.closest('[data-retry]')){ LD.on(); load(); return; }
+      var c=e.target.closest('[data-href]'); if(!c) return; buzz(6); openPage(c.getAttribute('data-href'),c.getAttribute('data-t'),c.getAttribute('data-share')); });
+    /* [位置:phone-pages.js·openWorldEditor] [小世界新建编辑页] [11-27：右上角 + 跳转编辑页；二期重构：修复软键盘弹起时头部卡片被 flexbox 压扁的 bug，避开 iOS 自动填充联系人；文件名左对齐带后缀预览、文件类型改圆角矩形切换标签、去重复底部保存键仅留顶栏勾选并接 bgo/bend 动效、正文顶部放字数与导入文件细条、未保存退出二次确认] [注释时间 2026-11-27] */
+    function openWorldEditor(){
+      buzz(6);
+      var exts=[{v:'.html',l:'HTML'},{v:'.md',l:'MD'},{v:'.txt',l:'TXT'},{v:'.json',l:'JSON'}];
+      var extHtml=exts.map(function(x,idx){ return '<button type="button" class="wd-ext-b tap'+(idx===0?' on':'')+'" data-ext="'+x.v+'">'+x.l+'</button>'; }).join('');
+      var curExt='.html', saved=false, nmIn=null, bdTa=null, sufEl=null, cntEl=null, svBtn=null, closeRef=null;
+      var ed=sub(win,'新建文件',
+        '<div class="wd-ed-meta">'+
+          '<div class="wd-ed-nrow">'+
+            '<input class="wd-ed-title" id="wdEdSlug" name="world_file_slug" type="text" maxlength="40" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" inputmode="text" placeholder="输入文件名，例如 my-page">'+
+            '<span class="wd-ed-suf" id="wdEdSuf">.html</span>'+
+          '</div>'+
+          '<div class="wd-ed-exts" id="wdEdExts" role="radiogroup" aria-label="文件类型">'+extHtml+'</div>'+
+        '</div>'+
+        '<div class="wd-ed-card">'+
+          '<div class="wd-ed-bar">'+
+            '<span class="wd-ed-cnt" id="wdEdCnt">0 字</span>'+
+            '<button type="button" class="wd-ed-imp tap" id="wdEdImp">导入文件</button>'+
+          '</div>'+
+          '<textarea class="wd-ed-ta" id="wdEdBody" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="把代码或内容粘贴到这里…"></textarea>'+
+        '</div>',
+        {
+          right:'<button class="pg-cb tap" data-act="save" aria-label="保存">'+I.ok+'</button>',
+          act:function(k){ if(k==='save') doSave(); },
+          guard:function(close){
+            if(saved) return false;
+            var hasVal=(nmIn&&nmIn.value.trim())||(bdTa&&bdTa.value.trim());
+            if(!hasVal) return false;
+            confirmBox(win,'放弃新建？','已填写的内容还没保存','放弃',true,function(){ saved=true; close(); });
+            return true;
+          },
+          setup:function(el,close){ closeRef=close; }
+        }
+      );
+      ed.classList.add('wd-ed');
+      nmIn=ed.querySelector('#wdEdSlug');
+      bdTa=ed.querySelector('#wdEdBody');
+      sufEl=ed.querySelector('#wdEdSuf');
+      cntEl=ed.querySelector('#wdEdCnt');
+      svBtn=ed.querySelector('[data-act="save"]');
+      var extsEl=ed.querySelector('#wdEdExts'), impBtn=ed.querySelector('#wdEdImp');
+      function setExt(v){
+        curExt=v||'.html';
+        if(sufEl) sufEl.textContent=curExt;
+        Array.prototype.forEach.call(extsEl.querySelectorAll('.wd-ext-b'),function(b){ b.classList.toggle('on',b.getAttribute('data-ext')===curExt); });
+      }
+      function updCnt(){
+        var len=(bdTa.value||'').length;
+        if(cntEl) cntEl.textContent=len+' 字';
+      }
+      extsEl.addEventListener('click',function(e){
+        var b=e.target.closest('.wd-ext-b'); if(!b) return;
+        buzz(6); setExt(b.getAttribute('data-ext'));
       });
-      inp.click();
+      bdTa.addEventListener('input',updCnt);
+      function doSave(){
+        if(!svBtn) return;
+        var nm=(nmIn.value||'').trim(), body=bdTa.value||'';
+        if(!nm){ toast('先填个文件名'); try{ nmIn.focus(); }catch(_){} return; }
+        if(!body.trim()){ toast('先粘贴点内容'); try{ bdTa.focus(); }catch(_){} return; }
+        if(!bgo(svBtn)) return;
+        P.net.post('/heartbeat/admin/world-pages/upload',{name:nm,ext:curExt,content:body}).then(function(res){
+          if(res&&res.ok){
+            saved=true;
+            bend(svBtn,true);
+            toast('已保存：'+nm.replace(/\.(?:html?|md|txt|json)$/i,'')+curExt);
+            load();
+            later(function(){ if(closeRef) closeRef(); });
+          } else {
+            bend(svBtn,false);
+            toast((res&&res.msg)||'保存失败');
+          }
+        },function(err){
+          bend(svBtn,false);
+          toast((err&&err.body&&err.body.msg)||'保存失败');
+        });
+      }
+      impBtn.addEventListener('click',function(){
+        buzz(6);
+        var inp=document.createElement('input'); inp.type='file'; inp.accept='.html,.htm,.md,.txt,.json,text/*'; inp.style.display='none';
+        document.body.appendChild(inp);
+        inp.addEventListener('change',function(){
+          var fl=inp.files&&inp.files[0]; if(inp.parentNode) inp.parentNode.removeChild(inp);
+          if(!fl) return;
+          var m=fl.name.match(/\.(html?|md|txt|json)$/i), ext=m?('.'+m[1].toLowerCase().replace('htm','html')):'';
+          if(ext) setExt(ext);
+          if(!nmIn.value.trim()) nmIn.value=fl.name.replace(/\.[^.]+$/,'').slice(0,40);
+          var r=new FileReader();
+          r.onload=function(){ bdTa.value=String(r.result||''); updCnt(); toast('已导入到编辑框'); };
+          r.readAsText(fl,'utf-8');
+        });
+        inp.click();
+      });
     }
     load();
   }
@@ -792,7 +971,7 @@ function mcFrom(list,fromCache){ MCPD.length=0; (list||[]).forEach(function(x){ 
   if(!fromCache){ MC_OK=true; if(P.net&&P.net.keep&&list) P.net.keep('mcpsrv',list); cfgReady('mc',true); } }
 function mcTo(m){ var o=Object.assign({},m.raw||{}); ['connected','toolCount','tools','error','note','headers_set','managedTools'].forEach(function(k){ delete o[k]; }); if(!m.id) m.id=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():'mc_'+Date.now().toString(36);
   o.id=m.id; o.name=m.n; o.type=m.ty; o.url=m.url; o.enabled=!!m.on; var h={}; (m.hd||[]).forEach(function(x){ if(x[0]) h[x[0]]=x[1]||''; }); o.headers=h; if(!m.own&&m.tools.length) o.blockTools=m.tools.filter(function(t){ return !t.on; }).map(function(t){ return t.n; }); return o; }
-function mcSave(){ if(!MC_OK) return Promise.resolve(); return P.net.req(MCAB+'mcp/servers',{method:'PUT',body:{servers:MCPD.map(mcTo)}}).catch(function(e){ toast('MCP 没存上'); buzz([20,30,20]); throw e; }); }
+function mcSave(){ if(!MC_OK) return Promise.resolve(); return P.net.req(MCAB+'mcp/servers',{method:'PUT',body:{servers:MCPD.map(mcTo)}}).then(function(r){ try{ if(P.sessPref) P.sessPref._at=0; Object.keys(localStorage).forEach(function(k){ if(k.indexOf('tkMcp:')===0) localStorage.removeItem(k); }); }catch(e){} return r; },function(e){ toast('MCP 没存上'); buzz([20,30,20]); throw e; }); }
 /* [位置:phone-pages.js·mcLoad] [force 与并发合并] [11-21：force=true 带 ?refresh=1 让后端跳过 60 秒探测缓存（探测按钮用）；在途请求直接复用同一个 Promise——30 秒后台轮询和页面各自触发也不会打出双份] [注释时间 2026-11-21] */
 function mcLoad(force){
   if(MC_PEND&&!force) return MC_PEND;
@@ -823,10 +1002,132 @@ function mcpList(win,o){
     buzz(6); mcpEdit(win,i,paint); });
   P.cfg.mcpEdit=function(i,tab){ mcpEdit(win,i==null?1:i,paint,tab); }; P.cfg.mcpAdd=function(){ mcpEdit(win,-1,paint); };
 }
+/* [位置:phone-pages.js·TLSRV/tlLoad/tlOpenTool] [MCP 工具说明与参数覆写编辑（跨组共用）] [11-28：工具集删除下方「服务器」折叠区后，单个工具的说明与参数编辑入口收敛到「编辑 MCP → 工具」页签的卡片长按气泡「编辑」；8771「工具集合」仍走 /admin/tools，其余本机自建 MCP 走 /admin/mcp/tool-overrides，保存/还原后同步刷新底板工具卡] [注释时间 2026-11-28] */
+var TLB='/heartbeat/admin/mcp/tool-overrides', TLSRV=[], TLHIST=[], TL_PEND=null;
+function tlJsonEq(a,b){ function sk(o){ if(Array.isArray(o)) return o.map(sk); if(o&&typeof o==='object'){ var x={}; Object.keys(o).sort().forEach(function(k){ x[k]=sk(o[k]); }); return x; } return o; } return JSON.stringify(sk(a))===JSON.stringify(sk(b)); }
+function tlErr(er){ var m=String((er&&er.message)||er||''); return m.replace(/^HTTP \d+ ?/,'').replace(/^\{"ok":false,"error":"?/,'').replace(/"?\}$/,'').slice(0,44)||'没存上'; }
+function tlSeed(){
+  if(TLSRV.length||!P.net||!P.net.peek) return;
+  var c0=P.net.peek('tools');
+  if(c0&&Array.isArray(c0.servers)){ TLSRV=c0.servers.slice(); TLHIST=c0.history||[]; }
+}
+function tlLoad(force){
+  if(!force) tlSeed();
+  if(TL_PEND&&!force) return TL_PEND;
+  TL_PEND=P.net.get(TLB+(force?'?refresh=1':'')).then(function(j){
+    if(!j||!j.ok) throw new Error((j&&j.error)||'读不到工具清单');
+    TLSRV=j.servers||[]; TLHIST=j.history||[];
+    if(P.net&&P.net.keep) P.net.keep('tools',{servers:TLSRV,history:TLHIST});
+    return TLSRV;
+  });
+  var fin=function(){ TL_PEND=null; };
+  TL_PEND.then(fin,fin);
+  return TL_PEND;
+}
+function tlFind(m,toolName){
+  if(!m||!toolName) return null;
+  var s=null;
+  for(var i=0;i<TLSRV.length;i++){
+    var x=TLSRV[i];
+    if(m.id&&String(x.id)===String(m.id)){ s=x; break; }
+  }
+  if(!s&&m.n){
+    for(var k=0;k<TLSRV.length;k++){
+      if(TLSRV[k].name===m.n){ s=TLSRV[k]; break; }
+    }
+  }
+  if(!s||!Array.isArray(s.tools)) return null;
+  for(var j=0;j<s.tools.length;j++){
+    if(s.tools[j]&&s.tools[j].name===toolName) return {s:s,t:s.tools[j]};
+  }
+  return null;
+}
+function tlSaveReq(s,name,v){
+  if(s.managed){
+    var body={descriptions:{},schemas:{}};
+    body.descriptions[name]=(v.description==null?null:v.description);
+    body.schemas[name]=(v.inputSchema==null?null:v.inputSchema);
+    return P.net.req('/heartbeat/admin/tools',{method:'PUT',body:body});
+  }
+  return P.net.req(TLB,{method:'PUT',body:{serverId:s.id,tool:name,description:(v.description==null?null:v.description),inputSchema:(v.inputSchema==null?null:v.inputSchema)}});
+}
+function tlOpenTool(win,m,toolIdx,onSaved){
+  var mt=m&&m.tools&&m.tools[toolIdx]; if(!mt) return;
+  function openSub(s,t){
+    var hs=TLHIST.filter(function(h){ return h.tool===t.name&&(!h.server_id||h.server_id===s.id); }).slice(0,5).map(function(h){
+      var F={enabled:'开关',description:'说明',inputSchema:'参数'};
+      return r({t:esc((F[h.field]||h.field)+(h.field==='enabled'?(h['new']?' · 开':' · 关'):'')),s:esc((function(w){ return w?(w.ym+' '+w.hm):String(h.time||'').replace('T',' ').slice(0,16); })(wallLocal(h.time))+(h.source?' · '+h.source:''))});
+    });
+    var pg=sub(win,esc(t.name),
+      '<div class="tl-note">改的是他调用工具时看到的说明和参数，不改工具本身</div>'+
+      '<div class="pg-gt">工具说明</div><textarea class="pg-in tl-ta" data-f="d">'+esc(t.description||'')+'</textarea>'+
+      '<div class="pg-gt">参数定义（JSON）</div><textarea class="pg-in mono tl-ta tl-js" data-f="s" spellcheck="false">'+esc(JSON.stringify(t.inputSchema||{type:'object',properties:{}},null,1))+'</textarea>'+
+      '<div class="pg-bts"><button class="pg-btn tap" type="button" data-tl="rs">还原</button><button class="pg-btn pri tap" type="button" data-tl="sv">保存</button></div>'+
+      (hs.length?grp('改动记录',hs,null,2):''));
+    pg.classList.add('tl-ed-sub');
+    var dta=pg.querySelector('[data-f="d"]'), sta=pg.querySelector('[data-f="s"]');
+    function applySaved(j){
+      if(j&&j.history) TLHIST=j.history;
+      if(s.managed){
+        var c=(j&&j.config)||{}, d=(c.descriptions||{})[t.name], sc=(c.schemas||{})[t.name];
+        t.overridden={description:d!=null,inputSchema:sc!=null};
+        t.description=(d!=null?d:t.defaultDescription||'');
+        t.inputSchema=(sc!=null?sc:(t.defaultInputSchema||{type:'object',properties:{}}));
+      } else {
+        t.overridden={description:!!(j&&j.description!=null),inputSchema:!!(j&&j.inputSchema!=null)};
+        t.description=(j&&j.description!=null?j.description:(t.defaultDescription||''));
+        t.inputSchema=(j&&j.inputSchema!=null?j.inputSchema:(t.defaultInputSchema||{type:'object',properties:{}}));
+      }
+      mt.d=t.description||'';
+      mt.p=Object.keys((t.inputSchema&&t.inputSchema.properties)||{});
+      if(P.net&&P.net.keep) P.net.keep('tools',{servers:TLSRV,history:TLHIST});
+      if(onSaved) onSaved();
+      mcLoad(true).catch(function(){});
+    }
+    pg.addEventListener('click',function(e){
+      var b=e.target.closest('[data-tl]'); if(!b) return;
+      if(b.dataset.tl==='sv'){
+        var dv=dta.value.trim();
+        if(!dv){ dta.focus(); buzz([20,30,20]); toast('说明不能是空的'); return; }
+        var sv=sta.value.trim(), obj=null;
+        if(sv){
+          try{ obj=JSON.parse(sv); }catch(er){ sta.focus(); buzz([20,30,20]); toast('参数 JSON 格式不对：'+String(er.message).replace(/\s+/g,' ').slice(0,50)); return; }
+          if(!obj||typeof obj!=='object'||Array.isArray(obj)){ sta.focus(); buzz([20,30,20]); toast('参数定义要是一个 JSON 对象'); return; }
+        }
+        var defD=String(t.defaultDescription||''), defS=t.defaultInputSchema||{type:'object',properties:{}};
+        var dVal=(dv!==defD.trim())?dv:null;
+        var sVal=(obj&&!tlJsonEq(obj,defS))?obj:null;
+        if(dVal===null&&sVal===null){ toast('和最初的一样，没东西要存'); buzz(6); return; }
+        if(!bgo(b)) return;
+        tlSaveReq(s,t.name,{description:dVal,inputSchema:sVal}).then(function(j){ bend(b,true); applySaved(j);
+          buzz([8,30,8]); toast('存好了 · 他下次调工具就看到'); },function(er){ bend(b,false); toast(tlErr(er)); buzz([20,30,20]); });
+      } else {
+        confirmBox(win,'还原成最初的样子？','你改过的说明和参数都会被丢掉，回到工具自带的那份。','还原',true,function(){
+          if(!bgo(b)) return;
+          tlSaveReq(s,t.name,{description:null,inputSchema:null}).then(function(j){ bend(b,true); applySaved(j);
+            dta.value=t.defaultDescription||''; sta.value=JSON.stringify(t.defaultInputSchema||{type:'object',properties:{}},null,1);
+            buzz(6); toast('回到最初的样子了'); },function(er){ bend(b,false); toast(tlErr(er)); buzz([20,30,20]); });
+        });
+      }
+    });
+  }
+  tlSeed();
+  var hit=tlFind(m,mt.n);
+  if(hit){ openSub(hit.s,hit.t); return; }
+  if(TLSRV.length){
+    toast('仅本机自建 MCP 支持编辑说明'); buzz([20,30,20]); return;
+  }
+  toast('读取工具定义中…');
+  tlLoad(false).then(function(){
+    var hit2=tlFind(m,mt.n);
+    if(!hit2){ toast('仅本机自建 MCP 支持编辑说明'); buzz([20,30,20]); return; }
+    openSub(hit2.s,hit2.t);
+  },function(){ toast('没读到工具定义，稍后再试'); buzz([20,30,20]); });
+}
 /* 编辑 / 添加：基础设置 / 工具 两页 */
 function mcpEdit(win,i,repaint,tab){
   var isNew=i<0, m=isNew?{n:'',ty:'streamable-http',on:1,url:'',hd:[],tools:[]}:MCPD[i];
-  function toolsHTML(){ if(m.on&&!m.ok) return '<div class="mc-err">'+esc(m.err||'还没连上')+'</div>'; if(!m.tools.length) return '<div class="pg-empty">这个服务没有工具</div>'; return m.tools.map(function(t,j){ return '<div class="mc-tool pg-rise'+(t.on?'':' off')+'" style="--i:'+j+'"><div class="h"><b>'+esc(t.n)+'</b><i class="pg-sw'+(t.on?' on':'')+'" data-tl="'+j+'"></i></div>'+(t.d?'<p>'+esc(t.d)+'</p>':'')+(t.p.length?'<div class="ps">'+t.p.map(function(x){ return '<em>'+esc(x)+'</em>'; }).join('')+'</div>':'')+'</div>'; }).join(''); }
+  function toolsHTML(){ if(m.on&&!m.ok) return '<div class="mc-err">'+esc(m.err||'还没连上')+'</div>'; if(!m.tools.length) return '<div class="pg-empty">这个服务没有工具</div>'; return m.tools.map(function(t,j){ return '<div class="mc-tool pg-rise'+(t.on?'':' off')+'" style="--i:'+j+'" data-ti="'+j+'"><div class="h"><b>'+esc(t.n)+'</b><i class="pg-sw'+(t.on?' on':'')+'" data-tl="'+j+'"></i></div>'+(t.d?'<p>'+esc(t.d)+'</p>':'')+(t.p.length?'<div class="ps">'+t.p.map(function(x){ return '<em>'+esc(x)+'</em>'; }).join('')+'</div>':'')+'</div>'; }).join(''); }
   var tySeg=seg(['Streamable HTTP','JSON-RPC','自动'],['streamable-http','custom-jsonrpc','auto'].indexOf(m.ty)).replace('pg-seg','pg-seg pv-seg mc-ty');
   var base='<div class="pg-g">'+r({t:'启用',tg:1,on:m.on,tgname:'en'})+'</div>'+
     '<div class="pg-g pv-form" style="margin-top:12px">'+fd('名称','<input class="pg-in" id="mcN" placeholder="给它起个名" value="'+esc(m.n)+'">')+fd('传输类型',tySeg)+fd('服务器地址','<input class="pg-in mono" id="mcU" placeholder="https://…/mcp" value="'+esc(m.url)+'">')+'</div>'+
@@ -836,11 +1137,73 @@ function mcpEdit(win,i,repaint,tab){
     function(sh,close){
       sh.classList.add('mc-sheet'); if(!isNew) sh.classList.add('mc-fix'); kvWire(sh);
       var bts=sh.querySelector('.mc-bts'); sh.querySelector('.pane').appendChild(bts);
-      sh.addEventListener('click',function(e){ var g=e.target.closest('[data-seg]'); if(g) bts.hidden=g.dataset.seg==='1'; });
+      /* [位置:phone-pages.js·mcpEdit 工具卡长按气泡] [长按 .mc-tool 弹出带尖角「编辑」气泡，点击进入工具编辑子页] [11-28：替代工具集页下方已删除的「服务器」列表；避开右侧开关，滑动取消，点蒙板空白收起且不穿透] [注释时间 2026-11-28] */
+      var tPop=null, lpT=0, lpMoved=false, lpX=0, lpY=0, lpSuppressUntil=0;
+      function closeToolPop(){
+        if(!tPop) return;
+        var mask=tPop; tPop=null;
+        mask.classList.remove('show');
+        setTimeout(function(){ if(mask.parentNode) mask.parentNode.removeChild(mask); },180);
+      }
+      function showToolPop(cardEl,j){
+        closeToolPop();
+        if(isNew||!m.tools||!m.tools[j]) return;
+        lpSuppressUntil=Date.now()+420;
+        buzz([10,30,10]);
+        var mask=document.createElement('div');
+        mask.className='mc-tpop-mask';
+        mask.innerHTML='<div class="mc-tpop" role="dialog" aria-label="工具操作"><button type="button" class="mc-tpop-btn">编辑</button><i class="mc-tpop-ar"></i></div>';
+        sh.appendChild(mask);
+        tPop=mask;
+        var pop=mask.querySelector('.mc-tpop'), btn=mask.querySelector('.mc-tpop-btn'), ar=mask.querySelector('.mc-tpop-ar');
+        var sr=sh.getBoundingClientRect(), cr=cardEl.getBoundingClientRect();
+        var cardTop=cr.top-sr.top, cardBot=cr.bottom-sr.top, cardMid=(cr.left+cr.right)/2-sr.left;
+        var popW=pop.offsetWidth||84, popH=pop.offsetHeight||36;
+        var placeDown=cardTop<72;
+        var left=Math.max(14,Math.min(sr.width-popW-14,cardMid-popW/2));
+        var top=placeDown?(cardBot+8):(cardTop-popH-8);
+        pop.style.left=Math.round(left)+'px';
+        pop.style.top=Math.round(top)+'px';
+        if(placeDown) pop.classList.add('down');
+        var arLeft=Math.max(14,Math.min(popW-14,cardMid-left));
+        ar.style.left=Math.round(arLeft)+'px';
+        requestAnimationFrame(function(){ mask.classList.add('show'); });
+        mask.addEventListener('pointerdown',function(e){
+          if(!pop.contains(e.target)){ e.preventDefault(); e.stopPropagation(); lpSuppressUntil=Date.now()+350; closeToolPop(); }
+        });
+        mask.addEventListener('click',function(e){
+          e.preventDefault(); e.stopPropagation();
+          if(!pop.contains(e.target)){ lpSuppressUntil=Date.now()+350; closeToolPop(); }
+        });
+        btn.addEventListener('click',function(e){
+          e.preventDefault(); e.stopPropagation();
+          buzz(6); closeToolPop();
+          tlOpenTool(win,m,j,function(){ var pane=sh.querySelector('.mc-tools'); if(pane) pane.innerHTML=toolsHTML(); });
+        });
+      }
+      if(!isNew){
+        sh.addEventListener('pointerdown',function(e){
+          if(e.button&&e.button!==0) return;
+          if(e.target.closest('[data-tl]')||e.target.closest('.mc-tpop-mask')) return;
+          var card=e.target.closest('.mc-tools .mc-tool'); if(!card) return;
+          lpMoved=false; lpX=e.clientX; lpY=e.clientY; clearTimeout(lpT);
+          lpT=setTimeout(function(){ lpT=0; if(!lpMoved&&card.isConnected) showToolPop(card,+card.dataset.ti); },450);
+        });
+        sh.addEventListener('pointermove',function(e){
+          if(!lpT) return;
+          if(Math.hypot(e.clientX-lpX,e.clientY-lpY)>8){ lpMoved=true; clearTimeout(lpT); lpT=0; }
+        });
+        var cancelLp=function(){ clearTimeout(lpT); lpT=0; };
+        sh.addEventListener('pointerup',cancelLp);
+        sh.addEventListener('pointercancel',cancelLp);
+        sh.addEventListener('contextmenu',function(e){ if(e.target.closest('.mc-tools .mc-tool')) e.preventDefault(); });
+      }
+      sh.addEventListener('click',function(e){ var g=e.target.closest('[data-seg]'); if(g){ closeToolPop(); bts.hidden=g.dataset.seg==='1'; } });
       if(isNew) setTimeout(function(){ sh.querySelector('#mcN').focus(); },380);
       if(tab) setTimeout(function(){ var b=sh.querySelector('[data-seg="1"]'); if(b) b.click(); },50);
       var hdBtn=sh.querySelector('.mc-hdt [data-kv]'); hdBtn.addEventListener('click',function(e){ e.stopPropagation(); var g=sh.querySelector('.mc-kv'); g.insertAdjacentHTML('beforeend',kvRow(['',''])); g.lastChild.classList.add('flash'); g.lastChild.querySelector('input').focus(); buzz(6); });
       sh.addEventListener('click',function(e){
+        if(Date.now()<lpSuppressUntil&&!e.target.closest('.mc-tpop')) return;
         var sw=e.target.closest('[data-tl]'); if(sw){ if(!MC_OK){ noLive(sw); return; } var t=m.tools[+sw.dataset.tl]; t.on=!t.on; if(!isNew) mcTools(m); sw.classList.toggle('on',t.on); sw.closest('.mc-tool').classList.toggle('off',!t.on); var sb=sh.querySelector('[data-seg="1"]'); if(sb) sb.textContent='工具 '+m.tools.filter(function(x){ return x.on; }).length+'/'+m.tools.length; buzz(8); return; }
         var b=e.target.closest('[data-mc]'); if(!b) return;
         if(b.dataset.mc==='ok'){ var n=sh.querySelector('#mcN'), u=sh.querySelector('#mcU'); if(!n.value.trim()){ n.focus(); buzz([20,30,20]); return; } if(!u.value.trim()){ u.focus(); buzz([20,30,20]); return; }
@@ -857,7 +1220,7 @@ function mcpEdit(win,i,repaint,tab){
     if(MC_OK){ mcLoad(true).then(function(){ rf.classList.remove('spin'); var nm=MCPD.filter(function(x){ return x.id===m.id; })[0]; if(nm){ m=nm; } pane.innerHTML=toolsHTML(); toast(m.ok?'工具列表刷新了 · '+m.tools.length+' 个':'还是连不上'); buzz(m.ok?[8,30,8]:[20,40,20]); },function(){ rf.classList.remove('spin'); }); return; }
     rf.classList.remove('spin'); noLive(rf); });
 }
-P.pages.mcp={data:MCPD,ok:function(){ return MC_OK; },done:function(){ return !!CDONE.mc; },err:function(){ return !!CERR.mc; },seed:function(list){ if(!MC_OK&&!MCPD.length&&list&&list.length) mcFrom(list,true); },card:mcpCard,load:mcLoad,save:mcSave,edit:mcpEdit};
+P.pages.mcp={data:MCPD,ok:function(){ return MC_OK; },done:function(){ return !!CDONE.mc; },err:function(){ return !!CERR.mc; },seed:function(list){ if(!MC_OK&&!MCPD.length&&list&&list.length) mcFrom(list,true); },card:mcpCard,load:mcLoad,save:mcSave,edit:mcpEdit,tlLoad:tlLoad};
 /* [位置:phone-pages.js·mcpBriefSrc/mcpBriefRows] [设置页「MCP 工具」组：启用的服务器一行一台 + 详情] [11-21：设置里直接看启用的 MCP 服务器（一行：名字 + 已连接 · 开着/总数 个工具 / 没连上），末行「详情」进工具集整页。数据优先内存（MCPD），没有就吃本地缓存 ph_c_mcpsrv（登录后 30 秒后台轮询在写），都没有先显示读取中，mcLoad 回来由 cfgMount 里的 cfgWait('mc') 重画整组] [注释时间 2026-11-21] */
 function mcpBriefSrc(){
   var raw=null;
@@ -892,9 +1255,10 @@ function pulseBriefRows(){
 function cfgBody(){
   var accRows=[r({ic:'bell',t:'系统通知',tg:1,on:1}),r({ic:'key',t:'网关 Key',v:'',go:'pass'}),r({ic:'lock',t:'修改密码',go:'pwd'}),r({ic:'phone',t:'本机数据',v:'',go:'local'})];
   if(P.minLayout&&P.minLayout.on) accRows.push(r({ic:'grid',t:'桌面图标',v:'换一张',go:'icon'}),r({ic:'sliders',t:'其他',v:'推送 · 天气 · 网络',go:'other'}));
-  accRows.push(r({ic:'out',t:'退出登录 <span class="pv-na-t">未接</span>',red:1,act:'logout'}));
+  /* [位置:phone-pages.js·cfgBody 账号与AI组] [去掉退出登录残留「未接」标、自定义开始移到人设提示词前] [11-29：退出登录已接通去掉「未接」；AI 组调整为 自定义开始→人设提示词→生成定义] [注释时间 2026-11-29] */
+  accRows.push(r({ic:'out',t:'退出登录',red:1,act:'logout'}));
   return (
-    grp('AI',[r({ic:'prompt',t:'人设提示词',v:PERS.length?PERS.length+' 个':'',go:'prompts'}),r({ic:'grid',t:'自定义开始',v:'',go:'spreset'}),r({ic:'sliders',t:'生成定义',v:'跟随默认',go:'gen'})],null,0)+
+    grp('AI',[r({ic:'grid',t:'自定义开始',v:'',go:'spreset'}),r({ic:'prompt',t:'人设提示词',v:PERS.length?PERS.length+' 个':'',go:'prompts'}),r({ic:'sliders',t:'生成定义',v:'跟随默认',go:'gen'})],null,0)+
     /* [位置:phone-pages.js·cfgBody 模型组] [精简为 4 项，去掉外层语音识别与用途提示词分组] [11-21：语音识别与语音转写提示词已在语音模型内；图片转写改为二级页（含模型+提示词）；笔记模型与提示词收进笔记本页右上角设置] [注释时间 2026-11-21] */
     grp('模型',[r({ic:'cloud',t:'模型供应商',v:'',go:'prov',c:'rgba(122,160,216,.2)'}),mdSelHtml({ic:'ai',t:'默认聊天模型',k:'def'}),r({ic:'cam',t:'图片转写',v:'',go:'imgdesc'}),r({ic:'mic',t:'语音模型',v:'',go:'voice',c:'rgba(224,138,160,.18)',ci:'#c9607a'})],null,1)+
     grp('MCP 工具',mcpBriefRows(),null,2)+
@@ -1002,7 +1366,43 @@ function cfgMount(win,root,onBack){
   /* ================= 自定义开始：新会话预设 ================= */
   /* [位置:phone-pages.js·presetPage] [自定义开始管理页] [10-26：预设 = 一套建会话配置（名称/头像/人设/模型/聊天主题/时间缀给AI/跨窗口注入/MCP 工具预开），存 chat-settings.cfg.sess_presets；新建会话弹窗点预设卡直接开始，这里只管增删改；入口计数走 setRv('spreset')] [注释时间 2026-10-26] */
   function presetList(){ var L=LV.cs&&LV.cs.cfg&&LV.cs.cfg.sess_presets; return Array.isArray(L)?L:[]; }
-  function spSum(p){ return P.sessPref&&P.sessPref.sum?P.sessPref.sum(p):''; }   /* 摘要与弹窗预设卡共用 P.sessPref.sum（2026-10-26 晚收拢） */
+  /* [位置:phone-pages.js·spSum] [自定义开始列表全量摘要] [11-29：自定义开始列表的灰色小字补全预设内部全部配置（含默认/关闭态及人设/笔记本/状态机提示词名称），仅用于此页，新会话弹窗继续用 P.sessPref.sum 保持精简] [注释时间 2026-11-29] */
+  function spSum(p,meta){
+    if(!p) return '';
+    meta=meta||{};
+    var a=[];
+    var psName=p.ps?((meta.ps&&meta.ps[p.ps])||'已选'):'';
+    a.push(p.ps?('人设 '+psName):'默认人设');
+    var mm=String(p.md||'').split('|'), mdName=mm.length>1?mm.slice(1).join('|'):'';
+    a.push(mdName||'默认模型');
+    var mdgN=Array.isArray(p.mdg)?p.mdg.length:0;
+    a.push(mdgN?('备用 '+mdgN+' 个'):'无备用');
+    a.push(p.style==='min'?'极简':(p.style==='bubble'?'气泡':'主题跟本机'));
+    a.push(p.tt===true?'时间缀开':(p.tt===false?'时间缀关':'时间缀默认'));
+    if(p.et===true||p.et===false) a.push(p.et?'距上一轮开':'距上一轮关');
+    var nbId=p.nb||'';
+    if(!nbId||nbId==='none'||nbId==='default') a.push('无笔记本');
+    else a.push('笔记本 '+((meta.nb&&meta.nb[nbId])||'已选'));
+    a.push(p.perm_on?'永久上下文开':'永久上下文关');
+    if(p.xw&&p.xw.on===false) a.push('跨窗关');
+    else a.push(Array.isArray(p.xw&&p.xw.blocks)?('跨窗开('+p.xw.blocks.length+'块)'):'跨窗开(默认)');
+    var cm0=String(p.cmp_model||'');
+    if(cm0==='__role__') a.push('状态机独立');
+    else if(cm0.indexOf('|')>0) a.push('状态机 '+cm0.slice(cm0.indexOf('|')+1));
+    else a.push('状态机跟会话');
+    if(p.cmp_prompt) a.push('状态机词 '+((meta.cmpp&&meta.cmpp[p.cmp_prompt])||'自定义'));
+    else a.push('状态机词默认');
+    var isGlobal=p.mcp_mode==='g'||(!p.mcp_mode&&!Array.isArray(p.mcps)&&!(p.mcp_rules&&p.mcp_rules.servers));
+    if(isGlobal) a.push('工具跟全局');
+    else if(p.mcp_rules&&p.mcp_rules.servers){
+      var full=0, part=0;
+      Object.keys(p.mcp_rules.servers).forEach(function(id){ var sr=p.mcp_rules.servers[id]; if(sr.def==='on') full++; else if((sr.except||[]).length) part++; });
+      a.push((full||part)?((full?full+' 组全开':'')+(full&&part?' · ':'')+(part?part+' 组部分':'')):'工具全关');
+    } else a.push(Array.isArray(p.mcps)?(p.mcps.length?p.mcps.length+' 工具':'工具全关'):'工具跟全局');
+    var pinN=Array.isArray(p.mcp_pinned)?p.mcp_pinned.filter(Boolean).length:0;
+    a.push(p.mcp_lazy?('按需开'+(pinN?'(常驻'+pinN+')':'')):'按需关');
+    return a.join(' · ');
+  }
   function presetPage(){
     grpResetOpen('sp');   /* 每次进页分组全部收起（11-16 批3 H3） */
     var pg=sub(win,'自定义开始',
@@ -1084,9 +1484,16 @@ function cfgMount(win,root,onBack){
                spSetGrp(idx,v,function(){ grpRenameKey('sp',g,v); close(); toast('改好了'); }); }); }); }
          s.addEventListener('pointerup',spDrop); s.addEventListener('pointercancel',spDrop);
          s.addEventListener('touchmove',function(e){ if(DG&&DG.on) e.preventDefault(); },{passive:false});
+         var META={ps:{},nb:{},cmpp:{}};
+         function fillPs(list){
+           var flat=P.sessFlat?P.sessFlat(list||[]):(list||[]);
+           flat.forEach(function(x){ if(x&&x[0]) META.ps[x[0]]=x[1]||x[0]; });
+         }
+         if(Array.isArray(PERS)) PERS.forEach(function(x){ if(x&&x[0]) META.ps[x[0]]=x[1]||x[0]; });
+         if(P.sessOpts&&P.sessOpts.now){ var so0=P.sessOpts.now(); if(so0&&so0.pers) fillPs(so0.pers); }
          function paint(){ var L=presetList(), box=s.querySelector('#spLs'); if(!box) return;
            function row(p,i){ var avh=P.sessPref&&P.sessPref.avHtml?P.sessPref.avHtml(p.av,p.id||p.name,'sp-pav'):('<span class="av ai sp-pav'+(p.av?' hasimg':'')+'" style="background-image:'+(p.av?P.sessPref.avBg(p.av):'none')+'" data-l="'+esc(Array.from(String(p.name||'设'))[0])+'"></span>');
-             return '<button type="button" class="pg-r ic go" data-sped="'+i+'">'+avh+'<span class="rt"><b>'+esc(p.name||'未命名')+'</b><small>'+esc(spSum(p))+'</small></span>'+I.ch+'</button>'; }
+             return '<button type="button" class="pg-r ic go" data-sped="'+i+'">'+avh+'<span class="rt"><b>'+esc(p.name||'未命名')+'</b><small>'+esc(spSum(p,META))+'</small></span>'+I.ch+'</button>'; }
            /* [位置:phone-pages.js·presetPage·paint 分组] [预设按 grp 字段分区] [11-14：rp 预设组——不带 grp 的在前照旧平铺，带 grp 的收进组（组头=组名+条数，点按收起/展开，长按改名/解散）；全没分组时和原来一样] [注释时间 2026-11-14] */
            var html='';
            if(L.some(function(p){ return p&&p.grp; })){
@@ -1099,6 +1506,15 @@ function cfgMount(win,root,onBack){
            P.markAv&&P.markAv(); }
          paint();
          if(!LV.cs) P.net.get(AB+'chat-settings',{noLogin:true}).then(function(r){ if(!LV.cs&&s.isConnected){ LV.cs=(r&&r.data)||{}; paint(); setRv('spreset',presetList().length?presetList().length+' 个':''); } },function(){});
+         if(P.sessOpts) P.sessOpts(true).then(function(o){ if(s.isConnected&&o&&o.pers){ fillPs(o.pers); paint(); } },function(){});
+         if(P.net){
+           P.net.get('/papers/api/notebooks',{noLogin:true}).then(function(r){
+             if(s.isConnected&&r&&Array.isArray(r.notebooks)){ r.notebooks.forEach(function(x){ if(x&&x.id) META.nb[x.id]=x.name||x.id; }); paint(); }
+           },function(){});
+           P.net.get('/heartbeat/admin/context-compaction/prompts',{noLogin:true}).then(function(r){
+             if(s.isConnected&&r&&Array.isArray(r.list)){ r.list.forEach(function(x){ if(x&&x.id) META.cmpp[x.id]=x.name||x.id; }); paint(); }
+           },function(){});
+         }
          s.addEventListener('click',function(e){
            if(Date.now()-JUST<450) return;
            var gh2=e.target.closest('[data-grpk="sp"]');
@@ -1188,10 +1604,15 @@ function cfgMount(win,root,onBack){
   /* [位置:phone-pages.js·presetEdit] [预设编辑页] [新建（idx=-1）/编辑共用。头像走主题页同款压缩上传（thShrink+/v1/upload-image）；人设/主题/时间缀用列表弹层、模型是行内原生分组下拉（mdSelHtml/mdBind）；跨窗口复用 P.xinject 九宫格；MCP 工具清单读 /admin/session-mcp（占位会话号预览清单），勾选存预设，「跟随全局」开=不带工具设置；会话头像/聊天主题是本机映射，建会话时才落；保存走 P.sessPref.save（chat-settings.cfg_patch.sess_presets 整键合并）。2026-11-16 批3：加「距上一轮回复时间」三态（p.et，建会话时才落会话级 elapsed-tag）。2026-11-24：头像按钮排加「选图标」（emSheet），图标头像存成 emoji:图标|#底色，渲染在 P.sessPref 一处] [注释时间 2026-10-26；2026-11-16 加距上一轮；2026-11-24 加选图标] */
   function presetEdit(idx,repaint){
     var isNew=idx<0;
-    var p=isNew?{id:'sp_'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),name:'',av:'',ps:'',md:'',mdg:[],style:'',tt:null,et:null,perm_on:false,xw:{on:true,blocks:null},mcps:null,mcp_mode:'s',mcp_seen:null}
+    var p=isNew?{id:'sp_'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),name:'',av:'',ps:'',md:'',mdg:[],style:'',tt:null,et:null,perm_on:false,xw:{on:true,blocks:null},mcps:null,mcp_mode:'s',mcp_seen:null,mcp_lazy:false,mcp_pinned:[]}
                :JSON.parse(JSON.stringify(presetList()[idx]||{}));
     p.xw=p.xw||{on:true,blocks:null};
     p.perm_on=!!p.perm_on;
+    p.mcp_lazy=!!p.mcp_lazy;
+    /* [位置:phone-pages.js·presetEdit·按需加载与常驻工具] [11-26：预设独立开关 mcp_lazy（默认关=直接注入，开=按需加载）与常驻工具列表 mcp_pinned；开时已启用的工具旁显示圆角「常驻」标签，关时隐藏但保留记录] [注释时间 2026-11-26] */
+    var PIN=Array.isArray(p.mcp_pinned)?Array.from(new Set(p.mcp_pinned.map(String).filter(Boolean))):[];
+    function isPin(k){ return PIN.indexOf(k)>=0; }
+    function togglePin(k){ var ix=PIN.indexOf(k); if(ix>=0) PIN.splice(ix,1); else PIN.push(k); }
     /* [位置:phone-pages.js·presetEdit·永久上下文与未保存守卫] [11-25：每个预设独立永久上下文与独立开关 perm_on；新建/编辑未保存退出弹 threeBox] [注释时间 2026-11-25] */
     var permCount=isNew?0:-1, permTouched=false, savedOk=false, userTouched=false, initSig='';
     /* [位置:phone-pages.js·presetEdit·工具三态] [工具来源跟全局/本预设自选] [10-26 晚：全不勾=明确全关，不再被当成跟随全局；旧预设没这个字段按 mcps 推断] [注释时间 2026-10-26 晚] */
@@ -1209,7 +1630,7 @@ function cfgMount(win,root,onBack){
           (P.sessPref&&P.sessPref.avHtml?P.sessPref.avHtml(p.av,p.id||p.name||'new','sp-av','spAv'):('<span class="av ai sp-av'+(p.av?' hasimg':'')+'" style="background-image:'+(p.av?P.sessPref.avBg(p.av):'none')+'" data-l="'+esc(Array.from(String(p.name||'设'))[0])+'" id="spAv"></span>'))+
           '<span class="sp-avcap">更换头像</span></button></div>'+
         '<div class="pg-r sp-fdr"><span class="rt"><b>名称</b></span><input class="sp-fi" id="spN" maxlength="20" placeholder="比如：自定义1" value="'+esc(p.name)+'"></div>'+
-        '<div class="pg-r sp-fdr sp-selr"><span class="rt"><b>分组</b></span><select class="sp-fs" id="spG">'+grpOptsHtml(p.grp||'',presetList().map(function(q){ return q&&q.grp; }))+'</select><span class="sp-chv">'+I.arr+'</span></div>'+
+        '<div class="pg-r sp-fdr sp-selr"><span class="rt"><b>分组</b></span><select class="sp-fs" id="spG">'+grpOptsHtml(p.grp||'',presetList().map(function(q){ return q&&q.grp; }))+'</select><span class="sp-chv">'+I.ch+'</span></div>'+
       '</div>'+
       grp('会话配置',[
         r({t:'人设',v:'',go:'ps',id:'spRowPs'}), mdSelHtml({t:'模型',k:'spmd',id:'spRowMd'}),
@@ -1226,11 +1647,17 @@ function cfgMount(win,root,onBack){
         mdSelHtml({t:'状态机模型',k:'spcmpm',id:'spRowCmpM',follow:'跟随会话模型'}),
         mdSelHtml({t:'状态机提示词',k:'spcmpp',id:'spRowCmpP',follow:'跟随默认'}),
         r({t:'管理提示词',id:'spRowCmpMg',right:'<button type="button" class="sp-cm-btn tap" data-spcmpmg>管理</button>'})],null,4)+
-      grp('MCP 工具预开',[r({t:'工具来源',v:'',go:'mcpmode',id:'spRowMm'}),'<div id="spMcp"><div class="pg-empty">读取工具清单…</div></div>'],null,5)+
+      grp('MCP 工具预开',[
+        r({t:'工具来源',v:'',go:'mcpmode',id:'spRowMm'}),
+        r({t:'按需加载',tg:1,tgname:'splazy',on:!!p.mcp_lazy}),
+        '<div id="spMcp"><div class="pg-empty">读取工具清单…</div></div>'],null,5)+
       '<div class="pg-bts"><button class="pg-btn pri tap" type="button" data-spsv>保存</button></div>',
-      /* [位置:phone-pages.js·presetEdit] [删除按钮挪到标题行右上（10-26：点进去就得能看到删）；11-25 补独立永久上下文开关与未保存退出确认] [注释时间 2026-11-25] */
+      /* [位置:phone-pages.js·presetEdit] [删除按钮挪到标题行右上（10-26：点进去就得能看到删）；11-25 补独立永久上下文开关与未保存退出确认；11-26 补按需加载开关] [注释时间 2026-11-26] */
       {right:(isNew?'':'<button class="pg-cb tap" data-spdel2 aria-label="删除这个预设" style="color:#c9607a">'+I.trash+'</button>'),go:spGo,
-       toggle:function(t,on){ if(t.dataset.tg==='spperm'){ userTouched=true; p.perm_on=!!on; buzz(6); } },
+       toggle:function(t,on){
+         if(t.dataset.tg==='spperm'){ userTouched=true; p.perm_on=!!on; buzz(6); }
+         else if(t.dataset.tg==='splazy'){ userTouched=true; p.mcp_lazy=!!on; buzz(6); if(on) mcpAutoOpen(); mcpPaint(); }
+       },
        guard:function(close){
          if(savedOk||(!permTouched&&snapState()===initSig)) return false;
          threeBox(win,'要保存修改吗',isNew?'这个新预设还没保存。':'这一页的修改还没保存。',function(act){
@@ -1251,19 +1678,18 @@ function cfgMount(win,root,onBack){
         st:p.style||'', tt:p.tt==null?null:!!p.tt, et:p.et==null?null:!!p.et, nb:p.nb||'',
         po:!!p.perm_on, xw:P.xinject?P.xinject.read(pg):p.xw,
         cm:p.cmp_model||'', cp:p.cmp_prompt||'',
-        mm:p.mcp_mode||'g', mr:RUL||null
+        mm:p.mcp_mode||'g', mr:RUL||null, ml:!!p.mcp_lazy, mp:PIN.slice().sort()
       });
     }
-    var NB_LIST=[{id:'default',name:'默认笔记本',builtin:true,count:0}];
+    var NB_LIST=[];
     if(P.net) P.net.get('/papers/api/notebooks',{noLogin:true}).then(function(r){
-      if(r&&Array.isArray(r.notebooks)&&r.notebooks.length){ NB_LIST=r.notebooks; rname(); }
+      if(r&&Array.isArray(r.notebooks)){ NB_LIST=r.notebooks; rname(); }
     },function(){});
     /* [位置:phone-pages.js·presetEdit·分组下拉绑定] [新建分组入口] [11-15：选「新建分组…」弹 grpNewSheet，确定后选项就地插入并选中] [注释时间 2026-11-15] */
     grpSelBind(pg.querySelector('#spG'),function(done){ grpNewSheet(win,done); });
     pg.querySelector('#spG').addEventListener('change',function(){ userTouched=true; });
     function nbLabelOf(id){
-      if(id==='none') return '无';
-      if(!id||id==='default') return '默认笔记本';
+      if(!id||id==='none'||id==='default') return '无';
       var hit=NB_LIST.filter(function(x){ return x&&x.id===id; })[0];
       return hit?hit.name:'已选笔记本';
     }
@@ -1422,33 +1848,49 @@ function cfgMount(win,root,onBack){
       var html=items.map(function(x){ return (x&&Array.isArray(x[1]))?('<div class="mp-gh">'+esc(x[0])+'</div>'+x[1].map(it).join('')):it(x); }).join('');
       sheet(win,title,'<div class="mp-sc">'+html+'</div>',function(s,close){
         s.addEventListener('click',function(e){ var b=e.target.closest('.mp-it'); if(!b) return; cb(b.getAttribute('data-v')); close(); buzz(6); }); }); }
-    /* [位置:phone-pages.js·presetEdit·loadMcp] [预设的 MCP 工具预开列表] [10-26：照会话级 MCP 弹层那样——服务器一行（名字+「工具: n/m」pill+整组开关），点行展开工具，不铺满平铺；勾选只以规则 RUL 为准（返回里的 on 是占位会话的状态，忽略；10-27 起存规则不存清单）；全局停用的服务器点行带 probe 拉一次，停用工具置灰] [注释时间 2026-10-26] */
-    var MSCP={servers:[],open:{}};
+    /* [位置:phone-pages.js·presetEdit·loadMcp] [预设的 MCP 工具预开列表] [10-26：照会话级 MCP 弹层那样——服务器一行（名字+「工具: n/m」pill+整组开关），点行展开工具，不铺满平铺；勾选只以规则 RUL 为准（返回里的 on 是占位会话的状态，忽略；10-27 起存规则不存清单）；全局停用的服务器点行带 probe 拉一次，停用工具置灰；11-28 改：加 loaded 守卫防加载中拨开关误报空态、开按需自动展开首个有开启工具的服务器、胶囊常显「常驻 N · n/tot」、工具全关时出单行灰字提示] [注释时间 2026-11-28] */
+    var MSCP={servers:[],open:{},loaded:false};
     function mcpBox(){ return pg.querySelector('#spMcp'); }
+    function mcpAutoOpen(){
+      if(Object.keys(MSCP.open).some(function(k){ return MSCP.open[k]; })) return;
+      for(var i=0;i<MSCP.servers.length;i++){
+        var s2=MSCP.servers[i];
+        if(s2.tools&&s2.tools.length&&MR.count(VIEW(),s2).n>0){ MSCP.open[i]=true; break; }
+      }
+    }
     function loadMcp(){
       var box=mcpBox(); if(!box) return;
-      if(!P.net){ box.innerHTML='<div class="pg-empty">没连上后台，读不到工具清单</div>'; return; }
+      if(!P.net){ MSCP.loaded=true; box.innerHTML='<div class="pg-empty">没连上后台，读不到工具清单</div>'; return; }
       function mapSv(s2){ return {id:s2.id,name:s2.name||s2.id,probed:!!s2.probed,connected:s2.connected,enabled_global:s2.enabled_global!==false,
           tools:((s2.tools)||[]).map(function(t2){ return {key:t2.key,name:t2.name,dis:!!t2.disabled_server,blocked:!!t2.blocked,on:!!t2.on}; })}; }
       /* [位置:phone-pages.js·presetEdit·loadMcp 结构打底] [MCP 清单先吃全局结构缓存] [聊天页抽屉写的 tkMcp:struct（服务器+工具清单，探测贵、基本不变）先画出来秒显，勾选仍只认规则 RUL；拉到真数据覆盖；拉失败且已画出缓存就不清屏。只读不写——这里映射后的形状比抽屉的精简，回写会弄丢抽屉要的字段] [注释时间 2026-10-26] */
       var c0=null; try{ c0=JSON.parse(localStorage.getItem('tkMcp:struct')||'null'); }catch(e){}
-      if(c0&&c0.servers&&c0.servers.length){ MSCP.servers=c0.servers.map(mapSv); seedSel(); mcpPaint(); }
+      if(c0&&c0.servers&&c0.servers.length){ MSCP.loaded=true; MSCP.servers=c0.servers.map(mapSv); seedSel(); mcpPaint(); }
       P.net.get('/heartbeat/admin/session-mcp?session_id=sp_preview',{noLogin:true}).then(function(r){
+        MSCP.loaded=true;
         MSCP.servers=((r&&r.servers)||[]).map(mapSv);
         /* [位置:phone-pages.js·presetEdit·loadMcp 打底] [10-26：新建预设的勾选以全局现状打底（照会话级弹层 follow_global 语义）——进来看到的勾选=全局开着的那些，pill 也就不是凭空全开；编辑已有预设时不覆盖已存的勾选；10-26 晚：只在本预设自选模式且还没存过勾选清单时打底（跟随全局不打底，全关预设也不被重新填上）] [注释时间 2026-10-26 晚改] */
         seedSel();
+        if(p.mcp_lazy) mcpAutoOpen();
         mcpPaint();
-      },function(){ if(!MSCP.servers.length) box.innerHTML='<div class="pg-empty">没读成，返回再进一次</div>'; }); }
+      },function(){ MSCP.loaded=true; if(!MSCP.servers.length) box.innerHTML='<div class="pg-empty">没读成，返回再进一次</div>'; }); }
     function mcpPaint(){
       var box=mcpBox(); if(!box) return;
-      if(!MSCP.servers.length){ box.innerHTML='<div class="pg-empty">没有配置 MCP 服务</div>'; return; }
-      box.innerHTML='<div class="sp-mcl'+(p.mcp_mode==='s'?'':' g')+'">'+MSCP.servers.map(function(s2,i){
+      if(!MSCP.servers.length){ box.innerHTML='<div class="pg-empty">'+(MSCP.loaded?'没有配置 MCP 服务':'读取工具清单…')+'</div>'; return; }
+      var totOn=0;
+      var listHtml=MSCP.servers.map(function(s2,i){
         var ct=MR.count(VIEW(),s2), tot=ct.tot, n=ct.n;   /* 分母含停用工具：与聊天页弹层、全局工具页同口径（16/18） */
-        var pill=!s2.probed?'工具: –':(s2.connected===false?'没连上':'工具: '+n+'/'+tot);
+        totOn+=n;
+        var pinN=p.mcp_lazy?s2.tools.filter(function(t2){ return !t2.dis&&MR.toolOn(VIEW(),s2,t2)&&isPin(t2.key); }).length:0;
+        var pill=!s2.probed?'工具: –':(s2.connected===false?'没连上':((p.mcp_lazy&&n>0)?('常驻 '+pinN+' · '+n+'/'+tot):('工具: '+n+'/'+tot)));
         var rows=(MSCP.open[i]&&s2.tools.length)?'<div class="sp-mct">'+s2.tools.map(function(t2){
-            return '<div class="sp-mtl'+(t2.dis?' dis':(MR.toolOn(VIEW(),s2,t2)?' on':''))+'" data-spk="'+esc(t2.key)+'"><label>'+esc(t2.name)+'</label><i class="sp-sw"></i></div>'; }).join('')+'</div>':'';
-        return '<div class="sp-mcg"><div class="sp-mcs'+(n>0?' on':'')+(s2.enabled_global?'':' off')+'" data-sps="'+i+'"><label>'+esc(s2.name)+'</label><span class="sp-pill">'+esc(pill)+'</span><i class="sp-sw"></i></div>'+rows+'</div>';
-      }).join('')+'</div>'; }
+            var tOn=!t2.dis&&MR.toolOn(VIEW(),s2,t2);
+            var pinBtn=(p.mcp_lazy&&tOn)?'<button type="button" class="sp-pin tap'+(isPin(t2.key)?' on':'')+'" data-sppin="'+esc(t2.key)+'">常驻</button>':'';
+            return '<div class="sp-mtl'+(t2.dis?' dis':(tOn?' on':''))+'" data-spk="'+esc(t2.key)+'"><label>'+esc(t2.name)+'</label>'+pinBtn+'<i class="sp-sw"></i></div>'; }).join('')+'</div>':'';
+        return '<div class="sp-mcg"><div class="sp-mcs'+(n>0?' on':'')+(s2.enabled_global?'':' off')+'" data-sps="'+i+'"><label>'+esc(s2.name)+'</label><span class="sp-pill'+(pinN>0?' has-pin':'')+'">'+esc(pill)+'</span><i class="sp-sw"></i></div>'+rows+'</div>';
+      }).join('');
+      var tip=(p.mcp_lazy&&totOn===0)?'<div class="sp-lazy-tip">当前没有开启的工具，打开工具后可点「常驻」</div>':'';
+      box.innerHTML='<div class="sp-mcl'+(p.mcp_mode==='s'?'':' g')+(p.mcp_lazy?' lazy':'')+'">'+tip+listHtml+'</div>'; }
     function mcpProbe(i,then){
       var box=mcpBox(); if(box) box.classList.add('busy');
       P.net.get('/heartbeat/admin/session-mcp?session_id=sp_preview&probe='+encodeURIComponent(MSCP.servers[i].id),{noLogin:true}).then(function(r){
@@ -1538,10 +1980,13 @@ function cfgMount(win,root,onBack){
       if(P.xinject.click(e,pg)) return;
       if(e.target.closest('[data-spcmpmg]')){ buzz(6); spCmpPrm(win,p.cmp_prompt,function(){ if(CMPP.reload) CMPP.reload(); }); return; }
       if(e.target.closest('[data-spavopen],#spAv')){ buzz(6); avSheet(); return; }
+      var spPin=e.target.closest('[data-sppin]');
+      if(spPin){ e.stopPropagation(); userTouched=true; togglePin(spPin.getAttribute('data-sppin')); buzz(6); mcpPaint(); return; }
       if(p.mcp_mode!=='s'&&e.target.closest('.sp-sw')&&e.target.closest('.sp-mcs,.sp-mtl')){ toast('现在是跟随全局，切「本预设自选」再勾'); return; }
       var tl=e.target.closest('.sp-mtl');
-      if(tl){ if(tl.classList.contains('dis')){ toast('该工具已停用，到全局设置里启用'); return; }
-        var k5=tl.getAttribute('data-spk'), hit=findTool(k5); if(hit) RUL=MR.setTool(VIEW(),hit.s,hit.t,!MR.toolOn(VIEW(),hit.s,hit.t)); buzz(6); mcpPaint(); return; }
+      if(tl){ if(p.mcp_mode!=='s'){ toast('现在是跟随全局，切「本预设自选」再勾'); return; }
+        if(tl.classList.contains('dis')){ toast('该工具已停用，到全局设置里启用'); return; }
+        userTouched=true; var k5=tl.getAttribute('data-spk'), hit=findTool(k5); if(hit) RUL=MR.setTool(VIEW(),hit.s,hit.t,!MR.toolOn(VIEW(),hit.s,hit.t)); buzz(6); mcpPaint(); return; }
       var mcs=e.target.closest('.sp-mcs');
       if(mcs){ var i5=+mcs.getAttribute('data-sps'), s5=MSCP.servers[i5]; if(!s5) return;
         if(e.target.closest('.sp-sw')&&s5.probed){ var any5=MR.count(VIEW(),s5).n>0; RUL=MR.setServer(VIEW(),s5,!any5); buzz(6); mcpPaint(); return; }
@@ -1569,6 +2014,10 @@ function cfgMount(win,root,onBack){
         if(RUL||MSCP.servers.length){ p.mcp_rules=MR.prune(VIEW(),MSCP.servers); delete p.mcps; delete p.mcp_seen; }
         else if(!p.mcp_rules&&!Array.isArray(p.mcps)){ toast('工具清单还没读到，稍等一下再存'); buzz([20,30,20]); return; }
       } else { p.mcp_rules=null; p.mcps=null; p.mcp_seen=null; }
+      /* [位置:phone-pages.js·presetEdit·save 按需加载] [11-26：保存 mcp_lazy 与 mcp_pinned；关时不落 mcp_lazy，保留已点过的常驻清单便于再开] [注释时间 2026-11-26] */
+      if(p.mcp_lazy) p.mcp_lazy=true; else delete p.mcp_lazy;
+      var cleanPin=Array.from(new Set(PIN.filter(function(k){ return typeof k==='string'&&k.indexOf('::')>0; }))).slice(0,500);
+      if(cleanPin.length) p.mcp_pinned=cleanPin; else delete p.mcp_pinned;
       /* [位置:phone-pages.js·presetEdit·save 状态机两项] [提示词套已经不在清单里就清成跟随默认，没选的字段不落] [11-06] [注释时间 2026-11-06] */
       if(p.cmp_prompt&&CMPP.loaded&&!CMPP.list.some(function(x){ return x&&x.id===p.cmp_prompt; })) p.cmp_prompt='';
       if(!p.cmp_prompt) delete p.cmp_prompt;
@@ -1821,7 +2270,7 @@ function provDetail(i,repaint){
     (p.oauth
       ? '<div class="pg-g pg-rise pv-fold" style="--i:1;margin-top:12px"><button type="button" class="pg-r pv-fold-hd tap" data-act="fold"><span class="rt"><b>基本配置</b><small>名称 · 接口地址 · 消息格式</small></span><span class="rv" id="pvFoldN">'+esc(p.n)+'</span><svg class="pv-fchv" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button><div class="pv-fold-bd pv-form">'+formFields+'<div class="pg-bts" style="padding:12px 14px 16px"><button class="pg-btn pri tap" data-act="save">保存</button></div></div></div>'+
         '<div class="pg-g pg-rise" style="--i:2;margin-top:12px">'+r({t:'订阅登录',v:pvOauthText(p.st),act:'oa',s:(p.st&&p.st.needs_reauth?'点这里重新授权':'换号或重新授权')})+
-        ((p.oauth==='claude'||p.oauth==='antigravity'||p.oauth==='grok')?r({t:'订阅额度',act:'qt',right:'<span class="rv" id="pvQ">点一下查</span>'+I.ch})+'<div class="pv-qt" id="pvQt"></div>':'')+'</div>'
+        ((p.oauth==='claude'||(p.oauth==='antigravity'&&!(p.raw&&p.raw.use_agy_cli))||p.oauth==='grok')?r({t:'订阅额度',act:'qt',right:'<span class="rv" id="pvQ">点一下查</span>'+I.ch})+'<div class="pv-qt" id="pvQt"></div>':'')+'</div>'
       : '<div class="pg-g pg-rise pv-form" style="--i:1;margin-top:12px">'+formFields+'</div><div class="pg-bts" style="padding:18px 0 0"><button class="pg-btn pri tap" data-act="save">保存</button></div>');
   var s=sub(win,esc(p.n),'<div class="pg-pane on" id="pvCfg">'+cfgPane+'</div><div class="pg-pane" id="pvMd"></div>',{
     right:'<span class="pv-hd"><button class="pg-cb tap" data-act="test" aria-label="测试连接">'+PX.heart+'</button><button class="pg-cb tap" data-act="del" aria-label="删除">'+PX.trash+'</button></span>',
@@ -1973,7 +2422,7 @@ function provDetail(i,repaint){
         /* [位置:phone-pages.js·走代理锁定·点击拦截] [订阅类点「走代理」只提示] [开关是锁死状态，点了别让人以为切成功了；ⓘ 说明气泡照常弹] [注释时间 2026-11-11] */
         sh.addEventListener('click',function(e){ if(e.target.closest('.px-lock [data-tg="px"]')&&!e.target.closest('.pv-i')){ e.stopPropagation(); e.preventDefault(); toast('订阅类供应商全部走代理，不用开'); buzz([20,30,20]); } },true);
         if(isNew) setTimeout(function(){ sh.querySelector('#mdId').focus(); },380);
-        sh.addEventListener('click',function(e){ if(e.target.closest('[data-tg="so"] .pg-sw')) sh.querySelector('.so-box').classList.toggle('dis',!sh.querySelector('[data-tg="so"]').classList.contains('on')); });
+        sh.addEventListener('click',function(e){ if(e.target.closest('[data-tg="so"]')&&!e.target.closest('.pv-i')) sh.querySelector('.so-box').classList.toggle('dis',!sh.querySelector('[data-tg="so"]').classList.contains('on')); });
         sh.addEventListener('click',function(e){ var b=e.target.closest('[data-md]'); if(!b) return;
           if(b.dataset.md==='ok'){ var v=sh.querySelector('#mdId').value.trim(); if(!v){ sh.querySelector('#mdId').focus(); buzz([20,30,20]); return; } if(isNew) p.models.push(v); else p.models[p.models.indexOf(name)]=v; if(sh.querySelector('[data-tg="def"]').classList.contains('on')||!p.def) p.def=v; else if(name===p.def) p.def=v; var pxo=sh.querySelector('[data-tg="px"]'); if(!p.pxall){ p.pm=(p.pm||[]).filter(function(m){ return m!==name&&m!==v; }); if(pxo&&pxo.classList.contains('on')) p.pm.push(v); } var vis=sh.querySelector('[data-tg="vis"]'); p.vm=(p.vm||[]).filter(function(m){ return m!==name&&m!==v; }); if(vis&&vis.classList.contains('on')) p.vm.push(v); close(); paintM(); var n=md.querySelector('[data-m="'+p.models.indexOf(v)+'"]'); if(n) n.classList.add('flash'); repaint(); toast(isNew?'加好了':'改好了'); buzz(8); }
           else { close(); p.models.splice(p.models.indexOf(name),1); p.pm=(p.pm||[]).filter(function(m){ return m!==name; }); p.vm=(p.vm||[]).filter(function(m){ return m!==name; }); if(p.def===name) p.def=p.models[0]||''; paintM(); repaint(); toast('删掉了'); }
@@ -2178,7 +2627,7 @@ function provAdd(repaint){
           psSetGrp(members,v,function(){ grpRenameKey('ps',g,v); close(); toast('改好了'); }); }); }); }
     function edit(i){ var isNew=i<0, p=isNew?['','',0,'',0,'','']:PERS[i];
       var psEd=sub(win,isNew?'新建人设':esc(p[1]),'<div class="pg-g pv-form ps-form">'+fd('显示名称','<input class="pg-in" id="psN" placeholder="给这份人设起个名字" value="'+esc(p[1])+'">')+fd('分组','<select class="pg-in" id="psG">'+grpOptsHtml(p[5]||'',PERS.map(function(q){ return q[5]; }))+'</select>')+fd('提示词','<textarea class="pg-in ps-ta" id="psT" placeholder="他是谁、怎么说话…">'+(isNew?'':LV.ps?esc(PCONT[p[0]]||''):esc('（「'+p[1]+'」的人设全文，'+p[2]+' 字。预览里不放真实正文。）'))+'</textarea>')+'</div>'+
-        '<div class="pg-bts" style="padding:14px 0 0"><button class="pg-btn pri tap" data-act="sv">'+(isNew?'创建':'保存')+'</button></div>',
+        '<div class="pg-bts ps-svbts"><button class="pg-btn pri tap" data-act="sv">'+(isNew?'创建':'保存')+'</button></div>',
         {act:function(k,t){ var me=win.querySelector('.pg-sub:last-child'), nm=me.querySelector('#psN'), ta=me.querySelector('#psT'); if(!nm.value.trim()){ nm.focus(); buzz([20,30,20]); return; }
           var td=new Date(), md=P.net.two(td.getMonth()+1)+'-'+P.net.two(td.getDate());
           if(LV.ps){ var id=isNew?'pb_'+Date.now().toString(36)+Math.random().toString(36).slice(2,6):p[0], tx=ta.value, nmv=nm.value.trim().slice(0,60), gv=(me.querySelector('#psG').value||'').trim().slice(0,20), ev=p[6]||''; if(!bgo(t)) return;
@@ -2458,147 +2907,136 @@ function kwSheet(win,title,list,onSave){
   });
 }
 function memHTML(){
+  /* [位置:phone-pages.js·memHTML] [去分类极简记忆池顶栏] [2026-11-28：去掉 all/fact/rule/event 分类 Tab，左侧改显示条数统计] [注释时间 2026-11-28] */
   return shell('记忆池','<button class="pg-cb tap" id="mmSet" aria-label="设置">'+I.gear+'</button>',
     '<div class="pg-search mm4-s">'+I.find+'<input class="pg-in" id="mmQ" placeholder="搜记忆" aria-label="搜记忆"><span id="mmHit" aria-live="polite"></span></div>'+
-    '<div class="mm4-bar"><div class="mm3-tabs" id="mmK" role="tablist"><button class="on" data-k="">all</button><button data-k="fact">fact</button><button data-k="rule">rule</button><button data-k="event">event</button><i></i></div>'+
+    '<div class="mm4-bar"><span class="mm4-cnt" id="mmCnt"></span>'+
       '<button class="mm4-ic tap" id="mmPickBtn" aria-label="多选">'+svg('<circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.5 2.5 4.5-5"/>')+'</button><button class="mm4-ic tap" id="mmSort" aria-label="排序">'+MI.sort+'</button><button class="mm4-q tap" id="mmQ2" aria-label="待审">'+QUEUE.length+'</button>'+
-      '<div class="mm-menu" id="mmMenu"><button data-s="recent" class="on">最新'+I.ok+'</button><button data-s="old">最早'+I.ok+'</button><button data-s="worth">值得记'+I.ok+'</button><button data-s="sunk">已沉底'+I.ok+'</button><hr><button data-s="sim" class="go">相似的放一起看<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button></div></div>'+
-    '<div class="mm-fl" id="mmFl"></div><div id="mmPin"></div><div id="mmL" class="mm4-list"></div>'+
-    /* [位置:phone-pages.js·memHTML mm-fab] [新增记忆悬浮按钮] [需求:11-06：记忆池一直没有新增入口；右下角常驻一个＋（圆角矩形，不做成圆的）] [注释时间 2026-11-06] */
+      '<div class="mm-menu" id="mmMenu"><button data-s="recent" class="on">最新'+I.ok+'</button><button data-s="old">最早'+I.ok+'</button><button data-s="worth">按评分'+I.ok+'</button><button data-s="sunk">已沉底'+I.ok+'</button><hr><button data-s="sim" class="go">相似的放一起看<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button></div></div>'+
+    '<div class="mm-fl" id="mmFl"></div><div id="mmL" class="mm4-list"></div>'+
     '<button class="mm-fab tap" id="mmAdd" aria-label="新增记忆">'+I.plus+'</button>'+
     '<div class="mm-mbar" id="mmMbar" hidden></div>');
 }
 function memSetup(win){
-  var L=$('#mmL',win), fk='', fs='recent', q='', pinOpen=false, live=false, mst='load', MB='/heartbeat/admin/memory-v2/', RQ='/heartbeat/admin/memory-review/queue', mmMulti=false, mmPick={};
-  /* ---- 真数据：/admin/memory-v2/entries（全量，不分页；superseded = 被新版本替掉的旧条，不显示）、/admin/memory-review/queue ----
-     置顶 = anchor（常驻注入）；沉底 = archived，后台 7 天后会自动删掉；值得记 / 会不会过时是门卫评估出来的，只用来看。 */
-  SJ.about_user='关于她'; SJ.toward_user='对她'; SJ.self_discipline='管自己';
-  function mFrom(x){ var c=String(x.created_at||''), wl=wallLocal(c); return {id:x.id,k:KN[x.kind]?x.kind:'fact',t:x.text||'',w:x.worth==null?null:+x.worth,wr:x.worth_reason||'',vol:x.volatility||'',sj:x.direction||'',tr:(x.triggers||[]).slice(),pin:!!x.anchor,d:wl?wl.d:c.slice(5,10),ts:c,sunk:x.status==='archived',o:x.origin||'',pv:x.provenance||null,se:x.search_enabled!==undefined?!!x.search_enabled:null}; }   /* 2026-11-06：带 provenance 供 srcOf 判来源细分通道；11-08：se=参与检索开关（null=存量没这字段，显示时按 kind 推默认） */
+  var L=$('#mmL',win), fs='recent', q='', live=false, mst='load', MB='/heartbeat/admin/memory-v2/', RQ='/heartbeat/admin/memory-review/queue', mmMulti=false, mmPick={}, foldM={};
+  function mFrom(x){ var c=String(x.created_at||''), wl=wallLocal(c); return {id:x.id,seq:x.seq!=null?x.seq:null,k:x.kind||'event',t:x.text||'',w:x.worth==null?null:+x.worth,wr:x.worth_reason||'',tr:(x.triggers||[]).slice(),d:wl?wl.d:c.slice(5,10),ts:c,sunk:x.status==='archived',o:x.origin||'',pv:x.provenance||null}; }
   function qFrom(x){ var c=x.candidate||{}, j=x.judge, bf=c.backfill, wl=wallLocal(x.created_at);
-    return {id:x.id,k:c.kind||'',k0:c.kind||'',t:c.text||'',o:c.origin||'',sj:c.direction||'',at:wl?(wl.d.replace('-','.')+' '+wl.hm):'',
-      j:j&&j.worth!=null?{w:+j.worth,wr:j.worth_reason||'',v:j.volatility||'',vr:j.volatility_reason||'',sk:j.suggested_kind||'',skr:j.suggested_kind_reason||''}:null,
+    return {id:x.id,k:c.kind||'event',k0:c.kind||'event',t:c.text||'',o:c.origin||'',at:wl?(wl.d.replace('-','.')+' '+wl.hm):'',
+      j:j&&j.worth!=null?{w:+j.worth,wr:j.worth_reason||''}:null,
       sim:((j&&j.similar)||[]).map(function(m){ return {id:m.id,t:m.text||m.content||'',rel:m.relation||m.rel||'need_review',sc:+(m.score!=null?m.score:m.sim||0),why:m.reason||m.why||''}; }),
-      /* 2026-11-06：tr = 候选关键词（后端本次起透传 draft.triggers）；pv = provenance 判来源；11-08：se=参与检索开关（null 推默认） */
-      tr:((c.triggers)||[]).slice(), pv:x.provenance||null, ts:String(x.created_at||''), js:x.judge_status||null, se:c.search_enabled===undefined||c.search_enabled===null?null:!!c.search_enabled,
-      bf:bf?{a:bf.action,old:bf.old_text||'',n:(bf.merge_ids||[]).length,ids:(bf.merge_ids||[]).length?(bf.merge_ids||[]):(bf.target_id?[bf.target_id]:[]),why:bf.reason||''}:null}; }   /* 2026-11-05：ids 给通过后本地标旧条沉底用（不再整池重拉）；11-08：js=评分状态供轮询局部回填；11-08 清洗器：sink 卡的 ids 取 target_id（通过后本地标 sunk、toast 文案判断用） */
+      tr:((c.triggers)||[]).slice(), pv:x.provenance||null, ts:String(x.created_at||''), js:x.judge_status||null,
+      bf:bf?{a:bf.action,old:bf.old_text||'',n:(bf.merge_ids||[]).length,ids:(bf.merge_ids||[]).length?(bf.merge_ids||[]):(bf.target_id?[bf.target_id]:[]),why:bf.reason||''}:null}; }
   function load(){ return P.net.get(MB+'entries').then(function(r2){ var a=((r2&&r2.items)||[]).filter(function(x){ return x.status!=='superseded'; }); MEMS.length=0; a.forEach(function(x){ MEMS.push(mFrom(x)); }); live=true; mst='ok';
       $('#mmQ',win).placeholder='在 '+MEMS.filter(function(m){ return !m.sunk; }).length+' 条里找'; paint(); },function(){ if(P.net.offline) P.net.offline(); mst='fail'; MEMS.length=0; paint(); }); }
   win.addEventListener('click',function(e){ if(e.target.closest('[data-retry]')){ mst='load'; paint(); load(); loadQ(); } });
   function loadQ(){ return P.net.get(RQ).then(function(r2){ QUEUE=((r2&&r2.items)||[]).map(qFrom); var b=$('#mmQ2',win); b.textContent=QUEUE.length; b.classList.toggle('done',!QUEUE.length); },function(){}); }
-  function mPin(m){ if(!live||!m.id) return; P.net.post(MB+'entries/'+encodeURIComponent(m.id)+'/pin',{pinned:m.pin}).catch(function(){ m.pin=!m.pin; paint(); toast('没改成'); }); }
   function mSink(m){ if(!live||!m.id) return; P.net.post(MB+'entries/'+encodeURIComponent(m.id)+'/status',{action:m.sunk?'archive':'revive'}).catch(function(){ m.sunk=!m.sunk; paint(); toast('没改成'); }); }
-  var mImap=null;   /* [位置:phone-pages.js·memSetup mImap] [渲染下标查表] [2026-10-27 审查：原来每行 indexOf 全表扫，
-     搜索时整列表重建+每行一次 indexOf = O(n²)，几百条记忆输入明显掉字；paint 开头建一次 Map] [注释时间 2026-10-27] */
+  var mImap=null;
   function hl(s){ var h=esc(s); if(!q) return h; var k=esc(q); return h.split(k).join('<mark>'+k+'</mark>'); }
-  /* [位置:phone-pages.js·memSetup row] [记忆列表多选：勾选圈] [11-13：记忆列表没有多选，只有左滑单条置顶/沉底；多选态下每行前出勾选圈，选中行高亮] [注释时间 2026-11-13] */
-  function row(m){ var i=(mImap&&mImap.get(m)!=null)?mImap.get(m):MEMS.indexOf(m); return '<div class="mm-sw'+(mmPick[m.id]?' sel':'')+'" data-i="'+i+'" data-mid="'+esc(String(m.id||''))+'"><i class="ck">'+I.ok+'</i><div class="acts"><button data-a="pin" class="p tap">'+I.pin+'<span>'+(m.pin?'取消':'置顶')+'</span></button><button data-a="sink" class="s tap">'+I.sink+'<span>'+(m.sunk?'恢复':'沉底')+'</span></button></div><button class="mm-it2'+(m.sunk?' sunk':'')+'"><div class="mt"><span class="kn k-'+m.k+'">'+KN[m.k][0]+'</span><span>'+m.d.replace('-','.')+'</span>'+(m.w==null?'':'<span class="wn" aria-label="值得记">'+m.w.toFixed(2)+'</span>')+'</div><p>'+hl(m.t)+'</p>'+(m.tr.length?'<div class="mm-kw2">'+m.tr.slice(0,5).map(function(x){ return '<span>'+esc(x)+'</span>'; }).join('')+'</div>':'')+'</button></div>'; }   /* [位置:phone-pages.js·memSetup row 关键词] [列表行显示关键词] [11-03：记忆列表里关键词没显示（详情抽屉里有、列表行没有）；正文下面一行小标签，最多 5 个，没有关键词的不占行] [注释时间 2026-11-03] */
+  /* [位置:phone-pages.js·memSetup row] [极简记忆卡片：只展示序号 id、评分、正文、关键词] [2026-11-28] [注释时间 2026-11-28] */
+  function row(m){ var i=(mImap&&mImap.get(m)!=null)?mImap.get(m):MEMS.indexOf(m); var seqTxt=m.seq!=null?('#'+m.seq):''; return '<div class="mm-sw'+(mmPick[m.id]?' sel':'')+'" data-i="'+i+'" data-mid="'+esc(String(m.id||''))+'"><i class="ck">'+I.ok+'</i><div class="acts"><button data-a="sink" class="s tap">'+I.sink+'<span>'+(m.sunk?'恢复':'沉底')+'</span></button></div><button class="mm-it2'+(m.sunk?' sunk':'')+'"><div class="mt">'+(seqTxt?'<span class="mm-seq">'+seqTxt+'</span>':'')+(m.w==null?'':'<span class="wn" aria-label="评分">'+m.w.toFixed(2)+'</span>')+'</div><p>'+hl(m.t)+'</p>'+(m.tr.length?'<div class="mm-kw2">'+m.tr.slice(0,5).map(function(x){ return '<span>'+esc(x)+'</span>'; }).join('')+'</div>':'')+'</button></div>'; }
+  function visList(){
+    return MEMS.filter(function(m){ return (!q||m.t.indexOf(q)>=0||String(m.seq||'').indexOf(q)>=0||m.tr.some(function(x){ return x.indexOf(q)>=0; }))&&(fs==='sunk'?m.sunk:!m.sunk); });
+  }
   function paint(){
     L.classList.toggle('picking',mmMulti);
-    if(mst!=='ok'){ L.innerHTML=mst==='load'?P.net.loadBox():P.net.failBox(); $('#mmPin',win).innerHTML=''; return; }
+    if(mst!=='ok'){ L.innerHTML=mst==='load'?P.net.loadBox():P.net.failBox(); return; }
     mImap=new Map(); MEMS.forEach(function(m,i){ mImap.set(m,i); });
-    var list=MEMS.filter(function(m){ return (!fk||m.k===fk)&&(!q||m.t.indexOf(q)>=0||m.tr.some(function(x){ return x.indexOf(q)>=0; }))&&(fs==='sunk'?m.sunk:!m.sunk); });
+    var list=visList();
     list=list.slice().sort(fs==='worth'?function(a,b){ return (b.w==null?-1:b.w)-(a.w==null?-1:a.w); }:fs==='old'?function(a,b){ return (a.ts||a.d)<(b.ts||b.d)?-1:1; }:function(a,b){ return (a.ts||a.d)<(b.ts||b.d)?1:-1; });
-    /* 置顶的放最上面一排横着滑；搜索 / 沉底时不出现 */
-    var pins=MEMS.filter(function(m){ return m.pin&&!m.sunk&&(!fk||m.k===fk); }), pv=$('#mmPin',win);
-    pv.innerHTML=(!q&&fs!=='sunk'&&pins.length)?'<button class="mm4-mh mm4-pt'+(pinOpen?' open':'')+'" type="button" aria-expanded="'+pinOpen+'"><b>置顶</b><small>'+pins.length+'</small><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button><div class="mm4-rw'+(pinOpen?' open':'')+'"><div class="mm4-rail">'+pins.map(function(m){ return '<button class="mm4-pc" data-i="'+((mImap&&mImap.get(m)!=null)?mImap.get(m):MEMS.indexOf(m))+'"><small class="kn k-'+m.k+'">'+KN[m.k][0]+'</small><p>'+esc(m.t)+'</p></button>'; }).join('')+'</div></div>':'';
+    var cntEl=$('#mmCnt',win); if(cntEl) cntEl.textContent=(fs==='sunk'?'已沉底 ':'共 ')+list.length+' 条';
     if(fs==='worth') L.innerHTML=list.length?'<div class="mm4-grp pg-rise">'+list.map(row).join('')+'</div>':'';
     else { var G=[], mp={}; list.forEach(function(m){ var k=m.d.slice(0,2); if(!mp[k]){ mp[k]={m:k,a:[]}; G.push(mp[k]); } mp[k].a.push(m); });
-      L.innerHTML=G.map(function(g,gi){ return '<div class="mm4-mh"><b>'+(+g.m)+' 月</b><small>'+g.a.length+'</small></div><div class="mm4-grp pg-rise" style="--i:'+gi+'">'+g.a.map(row).join('')+'</div>'; }).join(''); }
+      /* [位置:phone-pages.js·memSetup paint 月份折叠] [按月点击折叠/展开，收起不显箭头、展开显向下箭头] [2026-11-28] [注释时间 2026-11-28] */
+      L.innerHTML=G.map(function(g,gi){ var open=!!q||!foldM[g.m]; return '<button type="button" class="mm4-mh mm4-mf tap'+(open?' open':'')+'" data-mh="'+esc(g.m)+'" aria-expanded="'+open+'"><b>'+(+g.m)+' 月</b><small>'+g.a.length+'</small><svg class="mm4-ar" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button><div class="mm4-mw'+(open?' open':'')+'"><div class="mm4-mwi"><div class="mm4-grp pg-rise" style="--i:'+gi+'">'+g.a.map(row).join('')+'</div></div></div>'; }).join(''); }
     if(!list.length) L.innerHTML='<div class="pg-empty">'+(q?'没找到「'+esc(q)+'」':'这里空空的')+'</div>';
     $('#mmHit',win).textContent=q?list.length+' 条':'';
-    var fl=$('#mmFl',win), tags=[]; if(fs==='worth') tags.push('按值得记'); if(fs==='old') tags.push('从最早'); if(fs==='sunk') tags.push('已沉底');
+    var fl=$('#mmFl',win), tags=[]; if(fs==='worth') tags.push('按评分'); if(fs==='old') tags.push('从最早'); if(fs==='sunk') tags.push('已沉底');
     fl.innerHTML=tags.map(function(x){ return '<span>'+x+'</span>'; }).join('')+(tags.length?'<button class="tap" data-clr>清除</button>':''); fl.classList.toggle('on',!!tags.length);
+    if(mmMulti) mmBar();
   }
-  /* [位置:phone-pages.js·memSetup seDef/seEff] [参与检索默认口径（共用）] [11-08：event 默认开、fact/rule 默认关；11-16 D2 从 detail 提到 memSetup 顶层，批量动作与编辑弹层共用同一口径——seEff(m)=存量没字段的按 kind 推默认] [注释时间 2026-11-16] */
-  function seDef(k){ return k==='event'; }
-  function seEff(m){ return m.se==null?seDef(m.k):m.se; }
-  /* [位置:phone-pages.js·memSetup 多选底栏] [记忆列表批量置顶/沉底/参与检索] [11-13：列表加多选；底栏给置顶、沉底、参与检索、取消，不给彻底删除（沉底 7 天后自动删、可恢复）；串行提交，已成功的保留、失败的最后报数。11-16 D2 ：加「参与检索」批量动作，智能开关——选中项全部开着就整批关（按钮转「关检索」），否则整批开（同 11-14 供应商多选「看图/代理」的 pvBatchOn 模式）；存链路走单条 PUT entries/:id {search_enabled}（后端 11-08 起支持部分字段更新，已核对 routes/memory-v2-admin.js·PUT entries）] [注释时间 2026-11-16 改] */
-  function seBatchOn(){ var ms=MEMS.filter(function(m){ return mmPick[m.id]; }); return !!ms.length&&ms.every(seEff); }
   function mmBar(){ var bar=$('#mmMbar',win); if(!bar) return; var n=Object.keys(mmPick).length; bar.hidden=!mmMulti; var fab=$('.mm-fab',win); if(fab) fab.style.display=mmMulti?'none':''; if(!mmMulti){ bar.innerHTML=''; return; }
-    var seAll=seBatchOn();
-    bar.innerHTML='<span class="n">已选 '+n+' 条</span><button class="tap" data-mm="pin" type="button"'+(n?'':' disabled')+'>置顶</button><button class="tap" data-mm="sink" type="button"'+(n?'':' disabled')+'>沉底</button><button class="tap" data-mm="se" type="button"'+(n?'':' disabled')+(seAll?' data-on="1"':'')+'>'+(seAll?'关检索':'参与检索')+'</button><button class="tap" data-mm="cancel" type="button">取消</button>'; }
-  function mmApply(kind){ var ms=MEMS.filter(function(m){ return mmPick[m.id]; }); if(!ms.length) return; var done=0, bad=0, n=ms.length, seq=Promise.resolve(), seOn=false, LBL={pin:'置顶',sink:'沉底',se:'参与检索'};
-    if(kind==='se') seOn=!seBatchOn();   /* 智能开关：全开→整批关，否则整批开 */
-    toast(LBL[kind]+' '+n+' 条…');
+    var vl=visList(), allOn=!!vl.length&&vl.every(function(m){ return !!mmPick[m.id]; });
+    bar.innerHTML='<div class="mm-mr mm-mr1"><span class="n">已选 '+n+' 条</span><button class="tap'+(allOn?' on':'')+'" data-mm="all" type="button"'+(vl.length?'':' disabled')+'>'+(allOn?'全不选':'全选')+'</button><button class="tap" data-mm="cancel" type="button">取消</button></div>'+
+      '<div class="mm-mr mm-mr2"><button class="tap" data-mm="copy" type="button"'+(n?'':' disabled')+'>复制</button><button class="tap" data-mm="sink" type="button"'+(n?'':' disabled')+'>沉底</button></div>'; }
+  function mmCopy(){ var ms=MEMS.filter(function(m){ return mmPick[m.id]; }); if(!ms.length) return;
+    ms=ms.slice().sort(fs==='worth'?function(a,b){ return (b.w==null?-1:b.w)-(a.w==null?-1:a.w); }:fs==='old'?function(a,b){ return (a.ts||a.d)<(b.ts||b.d)?-1:1; }:function(a,b){ return (a.ts||a.d)<(b.ts||b.d)?1:-1; });
+    var tx=ms.map(function(m){ return (m.seq!=null?('#'+m.seq+' '):'')+String(m.t||'').trim(); }).join('\n\n');
+    var done=function(){ mmMulti=false; mmPick={}; var pb=$('#mmPickBtn',win); if(pb) pb.classList.remove('on'); paint(); mmBar(); toast('已复制 '+ms.length+' 条'); buzz(8); };
+    var fb=function(){ var g=false, ta=document.createElement('textarea'); ta.value=tx; ta.setAttribute('readonly',''); ta.style.cssText='position:fixed;left:-9999px;top:0;opacity:0'; document.body.appendChild(ta); ta.select(); try{ g=document.execCommand('copy'); }catch(_e){} ta.remove(); if(g) done(); else toast('复制没成功'); };
+    try{ if(navigator.clipboard&&navigator.clipboard.writeText) navigator.clipboard.writeText(tx).then(done,fb); else fb(); }catch(_e){ fb(); }
+  }
+  function mmApply(kind){ var ms=MEMS.filter(function(m){ return mmPick[m.id]; }); if(!ms.length) return; var done=0, bad=0, n=ms.length, seq=Promise.resolve();
+    toast('沉底 '+n+' 条…');
     ms.forEach(function(m){ seq=seq.then(function(){
-      var req=kind==='pin'?P.net.post(MB+'entries/'+encodeURIComponent(m.id)+'/pin',{pinned:true}):kind==='se'?P.net.req(MB+'entries/'+encodeURIComponent(m.id),{method:'PUT',body:{search_enabled:seOn}}):P.net.post(MB+'entries/'+encodeURIComponent(m.id)+'/status',{action:'archive'});
-      return req.then(function(){ if(kind==='pin') m.pin=true; else if(kind==='se') m.se=seOn; else m.sunk=true; done++; },function(){ bad++; }); }); });
-    seq.then(function(){ mmMulti=false; mmPick={}; var pb=$('#mmPickBtn',win); if(pb) pb.classList.remove('on'); paint(); mmBar(); toast(LBL[kind]+(kind==='se'?(seOn?' 已开 ':' 已关 '):'了 ')+done+' 条'+(bad?'，'+bad+' 条没成':'')); buzz(8); }); }
+      return P.net.post(MB+'entries/'+encodeURIComponent(m.id)+'/status',{action:'archive'}).then(function(){ m.sunk=true; done++; },function(){ bad++; }); }); });
+    seq.then(function(){ mmMulti=false; mmPick={}; var pb=$('#mmPickBtn',win); if(pb) pb.classList.remove('on'); paint(); mmBar(); toast('沉底了 '+done+' 条'+(bad?'，'+bad+' 条没成':'')); buzz(8); }); }
   $('#mmPickBtn',win).addEventListener('click',function(){ mmMulti=!mmMulti; mmPick={}; this.classList.toggle('on',mmMulti); paint(); mmBar(); buzz(6); });
   win.addEventListener('click',function(e){ var b=e.target.closest('[data-mm]'); if(!b) return; var k=b.dataset.mm;
-    if(k==='cancel'){ mmMulti=false; mmPick={}; var pb2=$('#mmPickBtn',win); if(pb2) pb2.classList.remove('on'); paint(); mmBar(); return; } mmApply(k); });
+    if(k==='cancel'){ mmMulti=false; mmPick={}; var pb2=$('#mmPickBtn',win); if(pb2) pb2.classList.remove('on'); paint(); mmBar(); return; }
+    if(k==='all'){ var vl=visList(); if(!vl.length) return; var allOn=vl.every(function(m){ return !!mmPick[m.id]; }); vl.forEach(function(m){ if(allOn) delete mmPick[m.id]; else mmPick[m.id]=1; }); Array.prototype.forEach.call(L.querySelectorAll('.mm-sw'),function(sw){ sw.classList.toggle('sel',!!mmPick[sw.dataset.mid]); }); mmBar(); buzz(6); return; }
+    if(k==='copy'){ mmCopy(); return; }
+    mmApply(k); });
   paint(); load(); loadQ();
   wire($('.pg',win),{back:function(){ closeWin(win); }});
-  var kt=$('#mmK',win);
-  function slide(){ var b=kt.querySelector('button.on'), i=kt.querySelector('i'); if(!b) return; i.style.width=b.offsetWidth-20+'px'; i.style.transform='translateX('+(b.offsetLeft+10)+'px)'; }
-  kt.addEventListener('click',function(e){ var b=e.target.closest('button'); if(!b) return; fk=b.dataset.k; Array.prototype.forEach.call(kt.querySelectorAll('button'),function(x){ x.classList.toggle('on',x===b); }); slide(); buzz(5); paint(); });
-  requestAnimationFrame(slide);
-  $('#mmFl',win).addEventListener('click',function(e){ if(!e.target.closest('[data-clr]')) return; fk=''; fs='recent'; Array.prototype.forEach.call(kt.querySelectorAll('button'),function(x){ x.classList.toggle('on',!x.dataset.k); }); slide(); Array.prototype.forEach.call($('#mmMenu',win).querySelectorAll('[data-s]'),function(x){ x.classList.toggle('on',x.dataset.s==='recent'); }); buzz(6); paint(); });
-  var mqT=0;   /* [位置:phone-pages.js·mmQ 防抖] [搜索输入 120ms 合并] [2026-10-27 审查：每敲一字全列表 innerHTML 重建，中文输入法每个拼音组合都触发] [注释时间 2026-10-27] */
+  $('#mmFl',win).addEventListener('click',function(e){ if(!e.target.closest('[data-clr]')) return; fs='recent'; Array.prototype.forEach.call($('#mmMenu',win).querySelectorAll('[data-s]'),function(x){ x.classList.toggle('on',x.dataset.s==='recent'); }); buzz(6); paint(); });
+  var mqT=0;
   $('#mmQ',win).addEventListener('input',function(){ q=this.value.trim(); clearTimeout(mqT); mqT=setTimeout(paint,120); });
   var menu=$('#mmMenu',win);
   $('#mmSort',win).addEventListener('click',function(e){ e.stopPropagation(); menu.classList.toggle('open'); buzz(5); });
   menu.addEventListener('click',function(e){ var b=e.target.closest('[data-s]'); if(!b) return; e.stopPropagation(); menu.classList.remove('open'); buzz(6); if(b.dataset.s==='sim'){ simGroups(); return; } fs=b.dataset.s; Array.prototype.forEach.call(menu.querySelectorAll('[data-s]'),function(x){ x.classList.toggle('on',x===b); }); paint(); });
   win.addEventListener('click',function(e){ if(!e.target.closest('#mmMenu')) menu.classList.remove('open'); });
-  /* 左滑：置顶 / 沉底 */
+  /* 左滑：沉底 / 恢复 */
   var sx=0, sy=0, cur=null, dx=0;
   function closeSw(except){ Array.prototype.forEach.call(L.querySelectorAll('.mm-sw.open'),function(x){ if(x!==except){ x.classList.remove('open'); x.querySelector('.mm-it2').style.transform=''; } }); }
   L.addEventListener('touchstart',function(e){ var s=e.target.closest('.mm-sw'); if(!s||mmMulti) return; cur=s; sx=e.touches[0].clientX; sy=e.touches[0].clientY; dx=0; closeSw(s); },{passive:true});
-  L.addEventListener('touchmove',function(e){ if(!cur) return; var x=e.touches[0].clientX-sx, y=e.touches[0].clientY-sy; if(Math.abs(y)>Math.abs(x)&&!dx) { cur=null; return; } dx=Math.min(0,Math.max(-150,x+(cur.classList.contains('open')?-140:0))); var it=cur.querySelector('.mm-it2'); it.style.transition='none'; it.style.transform='translateX('+dx+'px)'; },{passive:true});
-  L.addEventListener('touchend',function(){ if(!cur) return; var it=cur.querySelector('.mm-it2'); it.style.transition=''; if(dx<-60){ cur.classList.add('open'); it.style.transform='translateX(-140px)'; buzz(6); } else { cur.classList.remove('open'); it.style.transform=''; } cur=null; });
+  L.addEventListener('touchmove',function(e){ if(!cur) return; var x=e.touches[0].clientX-sx, y=e.touches[0].clientY-sy; if(Math.abs(y)>Math.abs(x)&&!dx) { cur=null; return; } dx=Math.min(0,Math.max(-90,x+(cur.classList.contains('open')?-74:0))); var it=cur.querySelector('.mm-it2'); it.style.transition='none'; it.style.transform='translateX('+dx+'px)'; },{passive:true});
+  L.addEventListener('touchend',function(){ if(!cur) return; var it=cur.querySelector('.mm-it2'); it.style.transition=''; if(dx<-40){ cur.classList.add('open'); it.style.transform='translateX(-74px)'; buzz(6); } else { cur.classList.remove('open'); it.style.transform=''; } cur=null; });
   L.addEventListener('click',function(e){
-    /* [位置:phone-pages.js·memSetup 多选点击] [多选态点行 = 勾选/取消，不进详情] [11-13] [注释时间 2026-11-13] */
+    var mh=e.target.closest('[data-mh]');
+    if(mh){
+      var mk=mh.dataset.mh, next=!mh.classList.contains('open');
+      if(next) delete foldM[mk]; else foldM[mk]=1;
+      mh.classList.toggle('open',next);
+      mh.setAttribute('aria-expanded',String(next));
+      var mw=mh.nextElementSibling;
+      if(mw&&mw.classList.contains('mm4-mw')) mw.classList.toggle('open',next);
+      buzz(5);
+      return;
+    }
     if(mmMulti){ var sw0=e.target.closest('.mm-sw'); if(sw0&&sw0.dataset.mid){ var id0=sw0.dataset.mid; if(mmPick[id0]) delete mmPick[id0]; else mmPick[id0]=1; sw0.classList.toggle('sel',!!mmPick[id0]); mmBar(); buzz(5); } return; }
     var a=e.target.closest('.acts button');
     if(a){ var sw=a.closest('.mm-sw'), m=MEMS[+sw.dataset.i]; buzz(8);
-      if(a.dataset.a==='pin'){ m.pin=!m.pin; mPin(m); toast(m.pin?'置顶了，每次都带上':'取消置顶'); closeSw(); setTimeout(paint,250); }
-      else { m.sunk=!m.sunk; mSink(m); sw.classList.add('gone'); setTimeout(paint,330); toast(m.sunk?(live?'沉底了 · 7 天后自动删掉':'沉底了'):'恢复了'); }
+      m.sunk=!m.sunk; mSink(m); sw.classList.add('gone'); setTimeout(paint,330); toast(m.sunk?(live?'沉底了 · 7 天后自动删掉':'沉底了'):'恢复了');
       return; }
     var it=e.target.closest('.mm-it2'); if(!it) return; var sw2=it.closest('.mm-sw'); if(sw2.classList.contains('open')){ closeSw(); return; }
     detail(MEMS[+sw2.dataset.i]);
   });
-  /* 点一条：全文可改；值得记的理由藏在 ⓘ 里 */
+  /* [位置:phone-pages.js·memSetup detail] [极简详情抽屉：只保留序号 id、正文、关键词、评分] [2026-11-28] [注释时间 2026-11-28] */
   function detail(m){
     buzz(6);
     function kw(x){ return '<span class="tr" data-kw>'+esc(x)+'</span>'; }
-    var KS=['fact','rule','event'], ki=KS.indexOf(m.k), mk=KS[ki<0?0:ki];
-    /* [位置:phone-pages.js·memSetup detail se] [参与检索开关（编辑页）] [需求:11-08：编辑弹层里直接勾选参与检索（event 默认开 fact/rule 默认关）；开着关键词行就显示（三类都能带词），关着收起；没手动动过开关时切分类跟随新分类默认值；切分类不再清关键词。11-16 批1 D3：关键词行不再单独占一行，并进门卫评价那行（见下方 mm-nw2 标签行）] [注释时间 2026-11-16 改] */
-    var seTouched=false;
-    var se=seEff(m);   /* se=编辑中的开关值（存量没字段的按 kind 推默认；seDef/seEff 11-16 从这里提到 memSetup 顶层，供批量「参与检索」共用同一口径） */
-    /* [位置:phone-pages.js·detail 标签行] [评价与关键词合并一行] [11-16：门卫评价（SJ/VOL）后接 #关键词，同一行、字号一致；kwset 是关键词组容器（.mm-nw2 .kwset：display:contents 并入行内，参与检索关着整组隐藏、评价标签保留），编辑交互不变——box=.kwset，长按改、点＋加、关开关收起] [注释时间 2026-11-16] */
-    sheet(win,'<span class="kn k-'+m.k+'">'+KN[m.k][0]+'</span><span class="mm-dd">'+m.d.replace('-','.')+'</span>','<textarea class="pg-in mm-ta">'+esc(m.t)+'</textarea>'+
-      '<div class="mm-nw">'+seg(KS,ki<0?0:ki)+'</div>'+
-      '<div class="mm-tags mm-nw2">'+(SJ[m.sj]?'<span>'+SJ[m.sj]+'</span>':'')+(VOL[m.vol]?'<span>'+VOL[m.vol]+'</span>':'')+'<span class="kwset'+(se?' on':'')+'">'+(se?(m.tr.map(kw).join('')+'<span class="tr add" data-addkw>＋</span>'):'')+'</span></div>'+
-      '<div class="pg-g" style="margin-top:12px">'+r({t:'置顶',tg:1,on:m.pin,tgname:'pin'})+r({t:'参与检索'+hint('开着且有关键词，AI 检索能靠词召回这条；开了还没词的，会插队老数据重跑先补词'),tg:1,on:se,tgname:'mmse'})+(m.w==null?'':r({t:'值得记'+(m.wr?hint(esc(m.wr)):''),v:m.w.toFixed(2)}))+r({t:'来源'+hint(esc(live?srcWhy(m.o,m.pv,m.ts):'对话 · 主会话')),v:live?srcOf(m.o,m.pv,m.ts):'对话 · 主会话'})+'</div>'+
+    var headTitle=(m.seq!=null?'<span class="mm-seq">#'+m.seq+'</span>':'记忆详情');
+    sheet(win,headTitle,'<textarea class="pg-in mm-ta">'+esc(m.t)+'</textarea>'+
+      '<div class="mm-tags mm-nw2"><span class="kwset on">'+m.tr.map(kw).join('')+'<span class="tr add" data-addkw>＋</span></span></div>'+
+      (m.w==null?'':'<div class="pg-g mm-meta">'+r({t:'评分'+(m.wr?hint(esc(m.wr)):''),v:m.w.toFixed(2)})+'</div>')+
       '<div class="pg-bts" style="padding:14px 0 0"><button class="pg-btn tap" data-x2="sink">'+(m.sunk?'恢复':'沉底')+'</button><button class="pg-btn pri tap" data-x2="sv">更新</button></div>',function(s,close){
-      var box=s.querySelector('.kwset');   /* 11-16 D3：关键词组并进 .mm-tags 行里，容器从 .mm-kws 换成 .kwset（编辑/联动逻辑原样） */
-      /* [位置:phone-pages.js·memSetup detail syncSe] [开关与关键词行联动] [需求:11-08：拨「参与检索」开关（或没碰过开关时切分类），关键词行平滑展开/收起；开着且行里没词时按原关键词重建] [注释时间 2026-11-08] */
-      function seNow(sh){ var tg=sh.querySelector('[data-tg="mmse"]'); return !!(tg&&tg.classList.contains('on')); }
-      function syncSe(sh){ se=seNow(sh); if(box){ box.classList.toggle('on',se); if(se&&!box.querySelector('[data-addkw]')) box.innerHTML=m.tr.map(kw).join('')+'<span class="tr add" data-addkw>＋</span>'; } }
+      var box=s.querySelector('.kwset');
       function edit(t){ if(!t||t.isContentEditable) return; t.contentEditable='true'; t.classList.add('ed'); t.focus(); var rg=document.createRange(); rg.selectNodeContents(t); var gsel=getSelection(); gsel.removeAllRanges(); gsel.addRange(rg); buzz([8,30,8]); }
-      function addKw(){ if(!box||!seNow(s)) return; var d=document.createElement('div'); d.innerHTML=kw(''); var n=d.firstChild; box.insertBefore(n,box.querySelector('[data-addkw]')); edit(n); }
-      /* 长按词进编辑（短按不响应，防误触）；点行尾虚线＋加一个；改空自动删；开关关着时关键词行收起，编辑入口一并关掉（三类都可带词，不再限 event） */
+      function addKw(){ if(!box) return; var d=document.createElement('div'); d.innerHTML=kw(''); var n=d.firstChild; box.insertBefore(n,box.querySelector('[data-addkw]')); edit(n); }
       if(box){
-        hold(box,function(t){ if(!live||!seNow(s)) return; edit(t); },'[data-kw]');
-        box.addEventListener('click',function(e){ if(!live||!seNow(s)) return; if(e.target.closest('[data-addkw]')){ addKw(); return; } if(e.target.closest('[data-kw]')) return; if(e.target===box) addKw(); });
+        hold(box,function(t){ if(!live) return; edit(t); },'[data-kw]');
+        box.addEventListener('click',function(e){ if(!live) return; if(e.target.closest('[data-addkw]')){ addKw(); return; } if(e.target.closest('[data-kw]')) return; if(e.target===box) addKw(); });
         box.addEventListener('focusout',function(e){ var t=e.target.closest('[data-kw]'); if(!t) return; t.contentEditable='false'; t.classList.remove('ed'); t.textContent=t.textContent.replace(/^#+/,'').trim(); if(!t.textContent){ t.classList.add('gone'); setTimeout(function(){ t.remove(); },250); } });
         box.addEventListener('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); e.target.blur(); } });
       }
       s.addEventListener('click',function(e){
-        /* [位置:phone-pages.js·memSetup detail 分类联动] [切分类同步标题] [需求:2026-11-08 分类可改：seg 点击后换 mk、标题 kn 跟着变色换字；11-08 起切分类不再清关键词、关键词行显隐只跟「参与检索」开关走——没碰过开关时切分类跟随新分类默认值] [注释时间 2026-11-08] */
-        var sg=e.target.closest('[data-seg]');
-        if(sg){ var nk=KS[+sg.dataset.seg]||'fact';
-          if(nk!==mk){ mk=nk; var kn2=s.querySelector('.sh .kn'); if(kn2){ kn2.className='kn k-'+nk; kn2.textContent=nk; }
-            if(!seTouched){ var tg0=s.querySelector('[data-tg="mmse"]'); if(tg0){ tg0.classList.toggle('on',seDef(nk)); tg0.setAttribute('aria-checked',seDef(nk)?'true':'false'); } syncSe(s); } }
-          return; }
-        /* 拨「参与检索」开关：标记已手动动过（之后切分类不再代管），并联动关键词行显隐 */
-        if(e.target.closest('[data-tg="mmse"]')){ seTouched=true; setTimeout(function(){ syncSe(s); },0); }
         var b=e.target.closest('[data-x2]'); if(!b) return; var k=b.dataset.x2, n;
-        if(k==='sv'&&live){ var nt=s.querySelector('textarea').value.trim(), np=s.querySelector('[data-tg="pin"]').classList.contains('on'), ns=seNow(s); if(!nt){ buzz([20,30,20]); return; } b.classList.add('busy');
-          var ntr=(ns&&box)?[].map.call(box.querySelectorAll('[data-kw]:not(.gone)'),function(x){ return x.textContent.trim(); }).filter(Boolean):null;
-          var body={content:nt,pinned:np,category:mk,search_enabled:ns}; if(ntr) body.triggers=ntr;
-          P.net.req(MB+'entries/'+encodeURIComponent(m.id),{method:'PUT',body:body}).then(function(r2){ var en=(r2&&r2.entry)||{}; m.t=en.text||nt; m.pin=np; m.k=en.kind||mk; m.tr=Array.isArray(en.triggers)?en.triggers.slice():(m.tr||[]); m.se=en.search_enabled!==undefined?!!en.search_enabled:ns; close(); paint(); var n2=L.querySelector('[data-i="'+MEMS.indexOf(m)+'"]'); if(n2) n2.classList.add('flash'); toast('更新好了'); buzz(8); },function(){ b.classList.remove('busy'); toast('没存上'); buzz([20,30,20]); }); return; }
-        if(k!=='sv'){ m.sunk=!m.sunk; mSink(m); close(); n=L.querySelector('[data-i="'+MEMS.indexOf(m)+'"]'); if(n) n.classList.add('gone'); setTimeout(paint,340); toast(m.sunk?(live?'沉底了 · 7 天后自动删掉':'沉底了'):'恢复了'); buzz(8); }   /* [2026-11-17 批5 清理] 原来 k==='sv' 还有一段 !live 的假保存死分支（只改内存就 toast「更新好了」，不落服务器）：detail 唯一入口是 MEMS 列表行（:1968），MEMS 非空必经 load() 成功（live=true），该分支不可达，删 */
+        if(k==='sv'&&live){ var nt=s.querySelector('textarea').value.trim(); if(!nt){ buzz([20,30,20]); return; } b.classList.add('busy');
+          var ntr=box?[].map.call(box.querySelectorAll('[data-kw]:not(.gone)'),function(x){ return x.textContent.trim(); }).filter(Boolean):[];
+          var body={content:nt,category:'event',search_enabled:true,triggers:ntr};
+          P.net.req(MB+'entries/'+encodeURIComponent(m.id),{method:'PUT',body:body}).then(function(r2){ var en=(r2&&r2.entry)||{}; m.t=en.text||nt; m.tr=Array.isArray(en.triggers)?en.triggers.slice():ntr; close(); paint(); var n2=L.querySelector('[data-i="'+MEMS.indexOf(m)+'"]'); if(n2) n2.classList.add('flash'); toast('更新好了'); buzz(8); },function(){ b.classList.remove('busy'); toast('没存上'); buzz([20,30,20]); }); return; }
+        if(k!=='sv'){ m.sunk=!m.sunk; mSink(m); close(); n=L.querySelector('[data-i="'+MEMS.indexOf(m)+'"]'); if(n) n.classList.add('gone'); setTimeout(paint,340); toast(m.sunk?(live?'沉底了 · 7 天后自动删掉':'沉底了'):'恢复了'); buzz(8); }
       });
     });
   }
@@ -2610,23 +3048,21 @@ function memSetup(win){
     var PAGE=30;   /* [位置:phone-pages.js·review PAGE] [每批渲染条数] [30 条一次布局约 19ms，118 条一次 180ms+；滚到底前 700px 自动接下一批] [注释时间 2026-11-05] */
     var multi=false, pick={}, shown=0, sent=null, io=null;
     var RVI={no:svg('<path d="M6 6l12 12M18 6 6 18"/>'),ed:svg('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m14 6 4 4"/>'),ok:svg('<path d="m5 12 4.5 4.5L19 7"/>')};
-    var s=sub(win,'待审 <span class="rv-n" id="rvN">'+QUEUE.length+'</span>','<div id="mmRv"></div>',{right:'<button class="pg-cb tap" data-act="multi" aria-label="多选">'+svg('<circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.5 2.5 4.5-5"/>')+'</button>',act:function(k,t){ if(k!=='multi') return; multi=!multi; pick={}; t.classList.toggle('on',multi); s.classList.toggle('multi',multi); markSel(); bar(); }});
-    s.classList.add('rvpg');   /* 本子页去掉父级 blur(30px)；多选的勾选圈 / 底部按钮 / 更换分类按钮由 CSS 按 .multi 显隐，切多选零重建 */
+    /* [位置:phone-pages.js·review 顶栏] [移除一键入池按钮，恢复仅保留多选按钮] [2026-11-28 随手记11] [注释时间 2026-11-28] */
+    var s=sub(win,'待审 <span class="rv-n" id="rvN">'+QUEUE.length+'</span>','<div id="mmRv"></div>',{right:'<button class="pg-cb tap" data-act="multi" aria-label="多选">'+svg('<circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.5 2.5 4.5-5"/>')+'</button>',act:function(k,t){
+      if(k!=='multi') return; multi=!multi; pick={}; t.classList.toggle('on',multi); s.classList.toggle('multi',multi); markSel(); bar(); }});
+    s.classList.add('rvpg');   /* 本子页去掉父级 blur(30px)；多选的勾选圈 / 底部按钮由 CSS 按 .multi 显隐，切多选零重建 */
     var box=s.querySelector('#mmRv'), sc=s.querySelector('.pg-sc');
     /* [位置:phone-pages.js·review scroll 兜底] [滚动到底接下一批] [IntersectionObserver 在部分环境下回调有延迟（headless / 低端机掉帧），滚动事件里再补一次检查，两个机制都调 more()，more() 自身幂等] [注释时间 2026-11-05] */
     var scT=0; sc.addEventListener('scroll',function(){ if(scT) return; scT=setTimeout(function(){ scT=0; checkFill(); },30); },{passive:true});
-    function card(x,i,anim){ var j=x.j, bf=x.bf;
+    function card(x,i,anim){ var j=x.j;
       return '<div class="rv2 rv3'+(anim?' pg-rise':'')+(multi&&pick[x.id]?' sel':'')+'"'+(anim?' style="--i:'+Math.min(i,5)+'"':'')+' data-id="'+esc(x.id)+'">'+
-        '<div class="rv2-m"><span class="kn k-'+(x.k||'none')+'">'+(x.k||'未分类')+'</span><span class="src">'+(bf?(bf.a==='decay'?SRC.decay:SRC.bf):srcOf(x.o,x.pv,x.ts))+' · '+x.at+'</span><i class="ck">'+I.ok+'</i></div>'+
+        '<div class="rv2-m"><span class="src">'+x.at+'</span>'+(j?'<span class="wn" aria-label="评分">'+j.w.toFixed(2)+'</span>':'<span class="src">未评分</span>')+'<i class="ck">'+I.ok+'</i></div>'+
         '<p class="rv2-t">'+esc(x.t)+'</p>'+
-        /* [位置:phone-pages.js·review card] [待审卡显示关键词] [需求:11-06：待审卡也要看得到关键词；点一下不动，长按进编辑底板改词（不用先通过）] [注释时间 2026-11-06] */
         ((x.tr&&x.tr.length)?('<div class="rv2-kw">'+x.tr.slice(0,5).map(function(t){ return '<span class="tr" data-kwt>'+esc(t)+'</span>'; }).join('')+(x.tr.length>5?('<span class="more">+'+(x.tr.length-5)+'</span>'):'')+'</div>'):'')+
-        (bf?'<div class="rv3-s"><h6>'+(BFA[bf.a]||bf.a)+(bf.n?' · '+bf.n+' 条':'')+'</h6>'+(bf.a==='sink'?'<small>通过 = 这条记忆直接沉底归档，不再出现在池里'+(bf.why?' · '+esc(bf.why):'')+'</small>':'<p class="old">'+esc(bf.old)+'</p><small>'+esc(bf.why)+'</small>')+'</div>':'')+
-        (j?'<div class="rv3-s rv3-ev"><div><h6>值得记</h6><b>'+Math.round(j.w*100)+'<i>%</i></b><small>'+esc(j.wr)+'</small></div><div><h6>会不会过时</h6><b>'+(VOLN[j.v]||j.v)+'</b><small>'+esc(j.vr)+'</small></div></div>':'<div class="rv3-s"><h6>评估</h6><small>还没评估</small></div>')+
-        (j&&j.sk&&j.sk!==x.k?'<div class="rv3-s rv3-sg"><div><h6>建议分类</h6><b class="kn k-'+j.sk+'">'+j.sk+'</b><small>'+esc(j.skr)+'</small></div><button class="tap" data-r="sk">更换</button></div>':'')+
-        /* [位置:phone-pages.js·review card 相似] [相似记忆默认展开] [需求:11-06：相似记忆默认收起，要看到内容得先点一下；判重判改最需要看的正是这部分，改成默认展开、点标题才收起] [注释时间 2026-11-06] */
+        (j&&j.wr?'<div class="rv3-s"><small>'+esc(j.wr)+'</small></div>':'')+
         (x.sim.length?'<div class="rv3-s"><button class="rv2-sh open" data-r="sim" type="button">相似 '+x.sim.length+' 条<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button><div class="rv2-sim open"><div>'+x.sim.map(function(m,k){ return '<div class="si'+(m.sunk?' sunk':'')+'" data-k="'+k+'"><p>'+esc(m.t)+'</p><div class="sb"><span class="rel r-'+m.rel+'">'+(REL[m.rel]||m.rel)+'</span><span>'+m.sc.toFixed(2)+'</span><button class="tap" data-r="sink"'+(m.sunk?' disabled':'')+'>'+(m.sunk?'已沉底':'沉底')+'</button></div><small class="why">'+esc(m.why)+'</small></div>'; }).join('')+'</div></div></div>':'')+
-        '<div class="rv2-bt"><button class="tap" data-r="no">'+RVI.no+'驳回</button><button class="tap" data-r="ed">'+RVI.ed+'编辑</button><button class="tap ok" data-r="ok">'+RVI.ok+(bf&&bf.n?'通过 · 旧沉':'通过')+'</button></div>'+
+        '<div class="rv2-bt"><button class="tap" data-r="no">'+RVI.no+'驳回</button><button class="tap" data-r="ed">'+RVI.ed+'编辑</button><button class="tap ok" data-r="ok">'+RVI.ok+'通过</button></div>'+
       '</div>'; }
     function el(x){ var ls=box.querySelectorAll('.rv2'); for(var i=0;i<ls.length;i++){ if(ls[i].dataset.id===x.id) return ls[i]; } return null; }
     function repl(x){ var n=el(x); if(!n) return null; var t=document.createElement('div'); t.innerHTML=card(x,0,false); var nn=t.firstChild; n.replaceWith(nn); return nn; }
@@ -2742,10 +3178,9 @@ function memSetup(win){
       if(k==='sim'){ b.classList.toggle('open'); b.nextElementSibling.classList.toggle('open'); buzz(5); return; }
       if(k==='sink'){ var si=b.closest('.si'), m=x.sim[+si.dataset.k]; confirmBox(win,'沉底这条记忆？','沉底后不再参与检索浮现。','沉底',true,function(){ m.sunk=1; if(live&&m.id){ P.net.post(MB+'entries/'+encodeURIComponent(m.id)+'/status',{action:'archive'}).then(function(){ for(var z=0;z<MEMS.length;z++) if(MEMS[z].id===m.id) MEMS[z].sunk=true; },function(){ toast('没沉成'); }); } si.classList.add('sunk'); b.textContent='已沉底'; b.disabled=true; toast('已沉底'); buzz(8); }); return; }
       if(k==='sk'){ x.k=x.j.sk; buzz(6); var n1=repl(x); if(n1) n1.classList.add('flash'); toast('分类换成 '+x.k); return; }
-      /* [位置:phone-pages.js·review 编辑候选] [待审编辑弹层带参与检索开关] [需求:11-08：编辑页里都要有开关（列表/新增/待审三处齐）；event 默认开 fact/rule 默认关，随 edit 接口落 draft] [注释时间 2026-11-08] */
-      if(k==='ed'){ var ki=['fact','rule','event'].indexOf(x.k); var ese=x.se===null||x.se===undefined?(x.k==='event'):x.se;
-        sheet(win,'编辑候选',seg(['fact','rule','event'],ki<0?0:ki)+'<textarea class="pg-in" style="min-height:150px;margin-top:12px">'+esc(x.t)+'</textarea><div class="pg-g" style="margin-top:12px">'+r({t:'参与检索'+hint('开着且有关键词，AI 检索能靠词召回这条；开了还没词的，会插队老数据重跑先补词'),tg:1,tgname:'edse',on:ese})+'</div><div class="pg-bts" style="padding:14px 0 0"><button class="pg-btn pri tap" data-sv>保存</button></div>',function(sh,close){
-          sh.querySelector('[data-sv]').addEventListener('click',function(){ var kk=+getComputedStyle(sh.querySelector('.pg-seg')).getPropertyValue('--k')||0; var etg=sh.querySelector('[data-tg="edse"]'); var es=!!(etg&&etg.classList.contains('on')); x.k=['fact','rule','event'][kk]; x.t=sh.querySelector('textarea').value.trim()||x.t; x.se=es; if(live) P.net.post(RQ+'/'+encodeURIComponent(x.id)+'/edit',{text:x.t,kind:x.k,search_enabled:es}).then(function(){ x.k0=x.k; },function(){ toast('没存上'); loadQ().then(paintQ); }); close(); var n2=repl(x); if(n2) n2.classList.add('flash'); toast('改好了'); buzz(8); }); }); return; }
+      if(k==='ed'){
+        sheet(win,'编辑候选','<textarea class="pg-in" style="min-height:150px">'+esc(x.t)+'</textarea><div class="pg-bts" style="padding:14px 0 0"><button class="pg-btn pri tap" data-sv>保存</button></div>',function(sh,close){
+          sh.querySelector('[data-sv]').addEventListener('click',function(){ x.t=sh.querySelector('textarea').value.trim()||x.t; if(live) P.net.post(RQ+'/'+encodeURIComponent(x.id)+'/edit',{text:x.t,kind:'event',search_enabled:true}).then(function(){},function(){ toast('没存上'); loadQ().then(paintQ); }); close(); var n2=repl(x); if(n2) n2.classList.add('flash'); toast('改好了'); buzz(8); }); }); return; }
       /* 乐观更新：立刻滑走、计数 -1、出队；请求失败再整队拉回来 */
       var ok=k==='ok', qi=QUEUE.indexOf(x); c.classList.add(ok?'yes':'no'); buzz(ok?[8,30,8]:10);
       if(qi>=0) QUEUE.splice(qi,1); count();
@@ -2756,38 +3191,25 @@ function memSetup(win){
       });
     });
   }
-  /* [位置:phone-pages.js·memSetup addMem] [手动新增记忆] [需求:11-06：记忆池没有新增入口，要能自己写一条；手写直通入库（不让她再审自己），池里已有很像的先问一句，入库后后台静默补评分] [11-08：加「参与检索」开关（event 默认开 fact/rule 默认关），关键词行跟随开关显隐（三类都能带词）] [注释时间 2026-11-06] */
+  /* [位置:phone-pages.js·memSetup addMem] [极简手动新增记忆：正文 + 关键词，统一落 event] [2026-11-28] [注释时间 2026-11-28] */
   function addMem(){
     if(!live){ toast('还没连上后台'); return; }
-    var kind='fact', nwSe=false, nwTouched=false;   /* nwSe=开关当前值（默认分类 fact=关）；nwTouched=手动动过就不再随分类代管 */
     sheet(win,'写一条记忆',
-      '<textarea class="pg-in mm-ta" id="nwT" placeholder="想让我记住什么"></textarea>'+
-      '<div class="mm-nw" id="nwK">'+seg(['fact','rule','event'],0)+'</div>'+
-      '<div class="mm-kws nw-kw" id="nwW"><span class="tr add" data-addkw>＋</span></div>'+
-      '<div class="pg-g" style="margin-top:8px">'+r({t:'置顶',tg:1,tgname:'nwpin'})+r({t:'参与检索'+hint('开着且有关键词，AI 检索能靠词召回这条；开了还没词的，会插队老数据重跑先补词'),tg:1,tgname:'nwse'})+'</div>'+
+      '<textarea class="pg-in mm-ta" id="nwT" placeholder="YYYY-MM-DD HH:mm 发生的客观事实"></textarea>'+
+      '<div class="mm-kws nw-kw on" id="nwW"><span class="tr add" data-addkw>＋</span></div>'+
       '<div class="pg-bts" style="padding:14px 0 0"><button class="pg-btn pri tap" data-nw>加进去</button></div>',function(sh,close){
-      var ta=sh.querySelector('#nwT'), kbox=sh.querySelector('#nwK'), wbox=sh.querySelector('#nwW'), btn=sh.querySelector('[data-nw]');
-      /* [位置:phone-pages.js·addMem nwSync] [开关与关键词行联动] [需求:11-08：拨「参与检索」开关或切分类后同步关键词行显隐；初始按默认分类 fact=关（行收起）] [注释时间 2026-11-08] */
-      function nwSync(){ var tg=sh.querySelector('[data-tg="nwse"]'); nwSe=!!(tg&&tg.classList.contains('on')); wbox.classList.toggle('on',nwSe); if(nwSe&&!wbox.querySelector('[data-addkw]')) wbox.insertAdjacentHTML('afterbegin','<span class="tr add" data-addkw>＋</span>'); }
-      (function(){ var tg=sh.querySelector('[data-tg="nwse"]'); if(tg){ tg.parentNode.classList.remove('on'); tg.setAttribute('aria-checked','false'); } wbox.classList.remove('on'); })();
+      var ta=sh.querySelector('#nwT'), wbox=sh.querySelector('#nwW'), btn=sh.querySelector('[data-nw]');
       function kwEdit(t){ if(!t||t.isContentEditable) return; t.contentEditable='true'; t.classList.add('ed'); t.focus(); var rg=document.createRange(); rg.selectNodeContents(t); var gsel=getSelection(); gsel.removeAllRanges(); gsel.addRange(rg); buzz([8,30,8]); }
       hold(wbox,function(t){ kwEdit(t); },'[data-kw]');
       wbox.addEventListener('click',function(e){ if(!e.target.closest('[data-addkw]')) return; var d=document.createElement('div'); d.innerHTML='<span class="tr" data-kw></span>'; var n=d.firstChild; wbox.insertBefore(n,wbox.querySelector('[data-addkw]')); kwEdit(n); });
       wbox.addEventListener('focusout',function(e){ var t=e.target.closest('[data-kw]'); if(!t) return; t.contentEditable='false'; t.classList.remove('ed'); t.textContent=t.textContent.replace(/^#+/,'').trim(); if(!t.textContent){ t.classList.add('gone'); setTimeout(function(){ t.remove(); },250); } });
       wbox.addEventListener('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); e.target.blur(); } });
-      /* 关键词行跟随「参与检索」开关（三类都能带词，不再只 event）；开关没被手动动过时，切分类跟随新分类默认值 */
-      /* [位置:phone-pages.js·addMem 分类联动] [切分类联动开关与关键词行] [需求:11-08：切分类时没碰过开关就按新分类默认（event 开 / 其余关）代管；关键词行 max-height 过渡展开收起] [注释时间 2026-11-08] */
-      kbox.addEventListener('click',function(e){ var b=e.target.closest('[data-seg]'); if(!b) return; kind=['fact','rule','event'][+b.dataset.seg]||'fact';
-        if(!nwTouched){ var want=kind==='event'; var tg=sh.querySelector('[data-tg="nwse"]'); if(tg){ tg.classList.toggle('on',want); tg.setAttribute('aria-checked',want?'true':'false'); } }
-        nwSync(); });
-      sh.addEventListener('click',function(e){ if(e.target.closest('[data-tg="nwse"]')){ nwTouched=true; setTimeout(nwSync,0); } });
       function go(force){
         var txt=ta.value.trim();
         if(!txt){ buzz([20,30,20]); ta.focus(); return; }
-        nwSync();
         var tr=[].map.call(wbox.querySelectorAll('[data-kw]:not(.gone)'),function(x){ return x.textContent.trim(); }).filter(Boolean);
-        var body={content:txt,category:kind,pinned:sh.querySelector('[data-tg="nwpin"]').classList.contains('on'),direct:true,search_enabled:nwSe};
-        if(nwSe&&tr.length) body.triggers=tr;
+        var body={content:txt,category:'event',direct:true,search_enabled:true};
+        if(tr.length) body.triggers=tr;
         if(force) body.force=true;
         if(btn.dataset.busy) return;
         btn.dataset.busy='1'; btn.classList.add('busy');
@@ -2823,7 +3245,6 @@ function memSetup(win){
     toast('没连上后台，读不到相似分组');
   }
   $('#mmQ2',win).addEventListener('click',function(){ buzz(6); review(); });
-  $('#mmPin',win).addEventListener('click',function(e){ var t=e.target.closest('.mm4-pt'); if(t){ pinOpen=!pinOpen; t.classList.toggle('open',pinOpen); t.setAttribute('aria-expanded',pinOpen); t.nextElementSibling.classList.toggle('open',pinOpen); buzz(5); return; } var c=e.target.closest('.mm4-pc'); if(c) detail(MEMS[+c.dataset.i]); });
   /* 右上设置 */
   $('#mmSet',win).addEventListener('click',function(){ buzz(6); if(live){ setLive(); return; } toast('没连上后台，读不到设置'); });
   /* 相似的放一起看：/admin/memory-v2/similar-groups?th=，只看 active；点「沉底」= archive */
@@ -2928,19 +3349,18 @@ function memSetup(win){
       function mrow(go,key){ return mdSelHtml({t:'模型',k:'m:'+key}); }
       /* [位置:phone-pages.js·setLive/paintP·paintM] [就地行局部刷新] [11-02：就地改完提示词/模型只刷那一行的标题与副标题，不整页重画（开关/步进状态都在 DOM 上）] [注释时间 2026-11-02] */
       function paintP(go,pi){ var e=B.querySelector('[data-go="'+go+'"]'); if(!e) return; var v=P.pvals[pi], b=e.querySelector('.rt b'), sm=e.querySelector('.rt small'); if(b) b.innerHTML='提示词'+(v&&v.custom_set?' <span class="pg-tag">改过</span>':''); if(sm) sm.textContent=v==null?'读不到':P.plen(pi).toLocaleString()+' 字'; }
+      /* [位置:phone-pages.js·setLive] [记忆池设置精简：移除两块总结、老数据重跑与蒸馏笔记；入库判定新增自动通过开关] [2026-11-28] [注释时间 2026-11-28] */
       B.innerHTML=grp('相关记忆注入',[r({t:'真注入',tg:1,on:rc.ctx_v2_relevant_enabled,tgname:'re'}),r({t:'观察模式',tg:1,on:rl.preview,tgname:'rp'}),slider('w1','词面权重',String(nz(rl.wordWeight,.4)),0,1,.05),slider('w2','语义权重',String(nz(rl.semWeight,.6)),0,1,.05),slider('w3','混合分门槛',String(nz(rl.minHybridScore,.3)),0,1,.01),r({t:'每轮最多条数',st:{v:nz(rl.topK,5),min:1,max:10},cls:'ms-tk'}),r({t:'预览（最近几轮）',v:PV.length+' 次',go:'pv'})],null,0)+
-        grp('入库判定',[prow('p3',3),mrow('m1','memory_admit'),r({t:'攒批进度',v:'',data:' data-jb="1"'}),r({t:'上次评分',s:'还没评过',go:'jblog',data:' data-jblast="1"'}),r({t:'每批评分条数',st:{v:nz(jb&&jb.batch_size,30),min:1,max:1000000},cls:'ms-jb'}),'<div class="pg-bts"><button class="pg-btn tap" type="button" data-jbrun>立刻评一批</button></div>'],null,1)+
-        grp('两块总结',[r({t:'每晚自动检查',tg:1,on:sm.enabled,tgname:'se'}),r({t:'检查时间',v:esc(sm.time||'03:30'),go:'t:summary'}),r({t:'增量生成',tg:1,on:sm.incremental,tgname:'si'}),r({t:'版本存档',go:'ver'}),prow('p5',5),mrow('m3','memory_summary'),'<div class="pg-bts"><button class="pg-btn pri tap" type="button" data-mr="summary">立即生成</button><button class="pg-btn tap" type="button" data-mr="summary!">强制重生成</button></div>'],null,2)+
-        grp('记忆蒸馏',[r({t:'自动蒸馏',tg:1,on:ds.enabled,tgname:'de'}),r({t:'每天运行时间',v:esc(ds.time||'03:00'),go:'t:distill'}),r({t:'每批天数',st:{v:nz(ds.batch_size,5),min:1,max:20},cls:'ms-db'}),prow('p4',4),mrow('m2','distill'),r({t:'运行日志',s:esc(pipeLastTxt(ds)),go:'dlog'}),'<div class="pg-bts"><button class="pg-btn tap" type="button" data-mr="distill">立即跑一次</button><button class="pg-btn tap" type="button" data-dp="1">选日期蒸</button><button class="pg-btn tap" type="button" data-dn="1">蒸馏笔记</button></div>'],null,3)+
-        grp('老数据重跑',[r({t:'每晚自动跑一批',tg:1,on:bf.enabled,tgname:'be'}),r({t:'跑的时间',v:esc(bf.time||'04:00'),go:'t:backfill'}),r({t:'每批条数',st:{v:nz(bf.batch_size,15),min:1,max:1000000},cls:'ms-bb'}),prow('p6',6),mrow('m4','backfill'),r({t:'运行日志',s:esc(bfLastTxt(bf)),go:'blog'}),'<div class="pg-bts"><button class="pg-btn tap" type="button" data-mr="backfill">立即跑一批</button><button class="pg-btn tap" type="button" data-mr="backfill?">试试（不写入）</button></div>'],null,4)+
-        grp('导入导出',['<div class="pg-bts"><button class="pg-btn tap" type="button" data-mx="ex">导出</button><button class="pg-btn tap" type="button" data-mx="ext">导出TXT</button><button class="pg-btn tap" type="button" data-mx="im">导入</button></div>'],null,5);
-      var MKEY={m1:'memory_admit',m2:'distill',m3:'memory_summary',m4:'backfill'};
+        grp('入库判定',[r({t:'自动通过'+hint('门卫评完后，不重复且评分 ≥ 0.6 的候选直接自动入池'),tg:1,on:!!(x[6]&&x[6].auto_approve),tgname:'jaa'}),prow('p3',3),mrow('m1','memory_admit'),r({t:'攒批进度',v:'',data:' data-jb="1"'}),r({t:'上次评分',s:'还没评过',go:'jblog',data:' data-jblast="1"'}),r({t:'每批评分条数',st:{v:nz(jb&&jb.batch_size,30),min:1,max:1000000},cls:'ms-jb'}),'<div class="pg-bts"><button class="pg-btn tap" type="button" data-jbrun>立刻评一批</button></div>'],null,1)+
+        grp('记忆蒸馏',[r({t:'自动蒸馏',tg:1,on:ds.enabled,tgname:'de'}),r({t:'每天运行时间',v:esc(ds.time||'03:00'),go:'t:distill'}),r({t:'每批天数',st:{v:nz(ds.batch_size,5),min:1,max:20},cls:'ms-db'}),prow('p4',4),mrow('m2','distill'),r({t:'运行日志',s:esc(pipeLastTxt(ds)),go:'dlog'}),'<div class="pg-bts"><button class="pg-btn tap" type="button" data-mr="distill">立即跑一次</button><button class="pg-btn tap" type="button" data-dp="1">选日期蒸</button></div>'],null,2)+
+        grp('导入导出',['<div class="pg-bts"><button class="pg-btn tap" type="button" data-mx="ex">导出</button><button class="pg-btn tap" type="button" data-mx="ext">导出TXT</button><button class="pg-btn tap" type="button" data-mx="im">导入</button></div>'],null,3);
+      var MKEY={m1:'memory_admit',m2:'distill'};
       Object.keys(MKEY).forEach(function(gk){ var rk=MKEY[gk], o=MRS[rk]||{}, cur=(o.provider_id&&o.model)?(o.provider_id+'|'+o.model):'';
         var inst=mdBind(B.querySelector('[data-md="m:'+rk+'"]'),cur,function(v,pid,model,prev){
           P.net.req(RB+'model-roles/'+encodeURIComponent(rk),{method:'PUT',body:{provider_id:pid,model:model}}).then(function(){ toast('模型改成 '+(pid?model:'跟随聊天模型')); buzz([8,30,8]); },function(){ toast('没改成'); buzz([20,30,20]); inst.want(prev); });
         });
       });
-      onTg=function(t){ var n=t.dataset.tg; if(n==='re'||n==='rp') relSave(); else cfgSave({s:'summary',d:'distill',b:'backfill'}[n[0]]); };
+      onTg=function(t){ var n=t.dataset.tg; if(n==='re'||n==='rp') relSave(); else if(n==='jaa') P.net.post(RB+'memory-judge/auto-approve',{enabled:on('jaa')}).then(function(){ toast(on('jaa')?'已开启自动通过':'已关闭自动通过'); },function(){ toast('没存上'); }); else cfgSave({s:'summary',d:'distill',b:'backfill'}[n[0]]); };
       onGo=function(k,t){
         if(k.indexOf('t:')===0){ var cur=t.querySelector('.rv').textContent; sheet(win,'选时间','<input class="pg-in" type="time" value="'+esc(cur)+'" style="font-size:22px;height:56px;text-align:center"><div class="pg-bts" style="padding:14px 0 0"><button class="pg-btn pri tap" data-ok>好</button></div>',function(s2,close){ s2.querySelector('[data-ok]').addEventListener('click',function(){ t.querySelector('.rv').textContent=s2.querySelector('input').value; close(); cfgSave(k.slice(2)); buzz(8); }); }); }
         else if(k==='pv') sub(win,'相关注入预览',PV.length?grp('最近几轮',PV.map(function(p2){ var h=p2.hits||[]; return '<div class="mm-pv"><b>'+esc((function(w){ return w?w.d+' '+w.hm:''; })(wallLocal(p2.time)))+' · '+h.length+' 条命中</b>'+esc(String(p2.query||'').slice(0,60))+(h[0]?'<br><small>'+esc(String(h[0].text||h[0].content||'').slice(0,60))+'</small>':'')+'</div>'; }),null,0):'<div class="pg-empty">还没有</div>');
@@ -3218,8 +3638,8 @@ var $=P.$, buzz=P.buzz, toast=P.toast, I=G.I, r=G.r, grp=G.grp, sub=G.sub, subLo
 /* [位置:phone-pages.js·P.chatFontSheet] [聊天字体选择弹层] [设置 → 主题 →「字体与字号」两行（中文字体 / 英文字体）共用（2026-10-31：从聊天外观页挪进主题页）；每个选项用它自己的字体显示名字和一句示例；点选立刻存本机并生效（P.chatFont.set 会重写 --cfont），已经打开着的聊天页马上变] [注释时间 2026-10-22] */
 P.chatFontSheet=function(win,kind){ var cf=P.chatFont; if(!cf) return; var cur=cf.get(kind), L=kind==='cn'?cf.CN:cf.EN; cf.preload(kind);
   var samp=kind==='cn'?'还没睡呀。今天 23:40 了，我一直在等你。':'Okay, I’m here — 23:40, still awake?';
-  sheet(win,kind==='cn'?'中文字体':'英文字体','<div class="pg-g">'+L.map(function(x){ var fa=cf.famAttr(kind,x.id);
-    return '<button class="pg-r tap" type="button" data-cf="'+x.id+'"><span class="rt"><b style="font-family:'+fa+'">'+esc(x.name)+'</b><small>'+esc(x.desc)+'</small>'+(x.id==='none'?'':'<small style="font-family:'+fa+';font-size:14px;opacity:.8;margin-top:3px">'+esc(samp)+'</small>')+'</span><span class="rv">'+(x.id===cur?'使用中':'')+'</span></button>'; }).join('')+'</div><div class="pg-foot" style="padding:8px 4px;font-size:12px;opacity:.55">只改聊天页的字体，选完马上生效</div>',function(box,close){
+  sheet(win,kind==='cn'?'中文字体':'英文字体','<div class="pg-g">'+L.map(function(x){ var fa=cf.famAttr(kind,x.id), fw=x.w?';font-weight:'+x.w:'';
+    return '<button class="pg-r tap" type="button" data-cf="'+x.id+'"><span class="rt"><b style="font-family:'+fa+fw+'">'+esc(x.name)+'</b><small>'+esc(x.desc)+'</small>'+(x.id==='none'?'':'<small style="font-family:'+fa+fw+';font-size:14px;opacity:.8;margin-top:3px">'+esc(samp)+'</small>')+'</span><span class="rv">'+(x.id===cur?'使用中':'')+'</span></button>'; }).join('')+'</div><div class="pg-foot" style="padding:8px 4px;font-size:12px;opacity:.55">只改聊天页的字体，选完马上生效</div>',function(box,close){
     box.addEventListener('click',function(e){ var b=e.target.closest('[data-cf]'); if(!b) return; cf.set(kind,b.getAttribute('data-cf')); buzz(8);
       [].forEach.call(win.querySelectorAll('[data-go="'+(kind==='cn'?'cfcn':'cfen')+'"] .rv'),function(v){ v.textContent=cf.nameOf(kind); });
       [].forEach.call(box.querySelectorAll('[data-cf] .rv'),function(v){ v.textContent=''; }); b.querySelector('.rv').textContent='使用中'; setTimeout(close,260); }); }); };
@@ -3356,21 +3776,139 @@ P.pushData=function(){ return PUSH; };
 /* ---------- 永久上下文：/admin/logs/pinned（list / 增 / 改 / 删 / reorder，一段 = {id,title,content}），每次请求都固定带上。
    照旧小手机：一段一张卡，默认全展开；顶上一条连着的导航（滑到哪段亮哪段，点一下跳过去）；长按卡片直接拖着排；
    右上「调整顺序」= 全部收起好拖；卡片右上「编辑」→ 改完点 ✓ 存回去。示例文字是编的（真实内容私密，不放进预览页）。 */
-/* [位置:phone-pages.js·permMount/P.openPermSub] [永久上下文页按作用域复用] [11-25：桌面/抽屉入口管理全局默认；预设编辑页点进子页复用同一套 UI 与逻辑，通过 preset_id 读写独立文件、绝不串数据] [注释时间 2026-11-25] */
-var PINS=[];   /* 演示数据已删（2026-10-22） */
+/* [位置:phone-pages.js·permMount/P.openPermSub] [永久上下文页按预设隔离复用与下拉切换] [11-28：取消「全局默认」，主页面顶栏下拉仅列各自定义预设并默认选中上次/首个预设，子页锁定当前预设] [注释时间 2026-11-28] */
+var PERM_SCOPE_KEY='ph_perm_scope';
 function permHeadRight(){ return '<span class="pv-hd"><button class="pg-cb tap" id="pmS" data-pms aria-label="调整顺序">'+X.drag+'</button><button class="pg-cb tap" id="pmA" data-pma aria-label="新增一段">'+I.plus+'</button></span>'; }
-function permHTML(){ return G.shell('永久上下文',permHeadRight(),'<div class="pm2-l" id="pmL"></div><div class="pm2-pad" id="pmP"></div>','<nav class="pm2-nav" id="pmN"></nav>'); }
+function permHeadTitle(){ return '<button type="button" class="pm2-sw tap" data-pmsw aria-expanded="false" aria-label="切换永久上下文"><span class="pm2-sw-t" data-pmswt>选择预设</span><span class="pm2-sw-a">'+svg('<path d="m7 10 5 5 5-5"/>')+'</span></button>'; }
+function permHTML(){ return G.shell(permHeadTitle(),permHeadRight(),'<div class="pm2-l" id="pmL"></div><div class="pm2-pad" id="pmP"></div>','<nav class="pm2-nav" id="pmN"></nav>').replace('<div class="pg">','<div class="pg pm2-pg">'); }
 function permMount(root,win,opts){
   opts=opts||{};
-  var pid=opts.presetId?String(opts.presetId):'';
-  var qs=pid?('?preset_id='+encodeURIComponent(pid)):'';
-  var items=pid?[]:PINS;
+  var locked=!!opts.presetId;
+  var presets=(!locked&&P.sessPref&&Array.isArray(P.sessPref.cache))?P.sessPref.cache.slice():[];
+  var curPid=locked?String(opts.presetId):'';
+  if(!locked){
+    try{ var svScope=localStorage.getItem(PERM_SCOPE_KEY); if(svScope) curPid=String(svScope); }catch(e){}
+    if(!curPid&&presets.length&&presets[0]&&presets[0].id) curPid=String(presets[0].id);
+  }
+  function qsOf(pid){ var id=(pid==null?curPid:pid); return id?('?preset_id='+encodeURIComponent(id)):''; }
+  var items=[];
   var L=root.querySelector('.pm2-l'), N=root.querySelector('.pm2-nav'), sc=root.querySelector('.pg-sc'), pad=root.querySelector('.pm2-pad');
   var btnS=root.querySelector('[data-pms]'), btnA=root.querySelector('[data-pma]');
-  var fold=false, lock=0, live=false, pst='load', LD=subLoad(root.classList&&root.classList.contains('pg')?root:L.closest('.pg'),L);
+  var swBtn=locked?null:root.querySelector('[data-pmsw]'), swTxt=locked?null:root.querySelector('[data-pmswt]');
+  var fold=false, lock=0, live=false, pst='load', loadSeq=0, LD=subLoad(root.classList&&root.classList.contains('pg')?root:L.closest('.pg'),L);
   var PB='/heartbeat/admin/logs/pinned';
-  function notify(touched){ if(opts.onChange) opts.onChange(items.length,!!touched); }
-  function load(){ return P.net.get(PB+qs).then(function(r){ var a=(r&&r.list)||[]; items.length=0; a.forEach(function(x){ items.push([String(x.title||''),String(x.content||''),x.id]); }); live=true; pst='ok'; paint(); LD.off(); notify(false); setTimeout(function(){ fit(); spy(true); },60); },function(){ if(P.net.offline) P.net.offline(); pst='fail'; items.length=0; paint(); LD.off(); }); }
+  var scopeCounts={}, ddClose=null;
+  function presetNameOf(id){
+    if(!id) return '选择预设';
+    for(var k=0;k<presets.length;k++){ if(presets[k]&&presets[k].id===id) return presets[k].name||'未命名预设'; }
+    return '选择预设';
+  }
+  function paintScopeTitle(){ if(swTxt) swTxt.textContent=presetNameOf(curPid); }
+  function syncCount(pid,n){
+    if(pid) scopeCounts[pid]=n;
+  }
+  function notify(touched){ syncCount(curPid,items.length); if(opts.onChange) opts.onChange(items.length,!!touched); }
+  function load(){
+    var seq=++loadSeq, targetPid=curPid, qs=qsOf(targetPid);
+    if(!targetPid){
+      items.length=0; live=false; pst='ok'; paint(); LD.off();
+      return Promise.resolve();
+    }
+    return P.net.get(PB+qs).then(function(r){
+      if(seq!==loadSeq) return;
+      var a=(r&&r.list)||[]; items.length=0; a.forEach(function(x){ items.push([String(x.title||''),String(x.content||''),x.id]); });
+      live=true; pst='ok'; paint(); LD.off(); notify(false); setTimeout(function(){ fit(); spy(true); },60);
+    },function(){
+      if(seq!==loadSeq) return;
+      if(P.net.offline) P.net.offline(); pst='fail'; items.length=0; paint(); LD.off();
+    });
+  }
+  function switchScope(newPid){
+    var nid=newPid?String(newPid):'';
+    if(!nid||(nid===curPid&&pst==='ok')) return;
+    var ing=L.querySelector('.pm2-c.ing [data-cx]'); if(ing) ing.click();
+    if(fold){ fold=false; btnS.innerHTML=X.drag; L.classList.remove('fold'); }
+    curPid=nid;
+    try{ localStorage.setItem(PERM_SCOPE_KEY,curPid); }catch(e){}
+    paintScopeTitle();
+    items.length=0; pst='load'; live=false; sc.scrollTop=0; paint(); LD.on();
+    load();
+  }
+  /* [位置:phone-pages.js·permMount·openScopeDrop] [永久上下文就地下拉框] [11-28：去掉全局默认，仅列全部自定义预设及段数，点击切换当前管理作用域] [注释时间 2026-11-28] */
+  function fetchMeta(cb){
+    var jobs=[];
+    if(P.sessPref&&P.sessPref.load){
+      jobs.push(P.sessPref.load(true).then(function(list){
+        presets=Array.isArray(list)?list.slice():[];
+        var valid=curPid&&presets.some(function(x){ return x&&x.id===curPid; });
+        if(!valid){
+          curPid=(presets[0]&&presets[0].id)?String(presets[0].id):'';
+          try{ localStorage.setItem(PERM_SCOPE_KEY,curPid); }catch(e){}
+          paintScopeTitle(); load();
+        } else {
+          paintScopeTitle();
+        }
+      },function(){}));
+    }
+    if(P.net){
+      jobs.push(P.net.get(PB+'/counts',{noLogin:true}).then(function(r){
+        if(r&&r.counts&&typeof r.counts==='object') scopeCounts=r.counts;
+      },function(){}));
+    }
+    Promise.all(jobs).then(function(){ if(cb) cb(); });
+  }
+  function openScopeDrop(){
+    if(ddClose){ ddClose(); return; }
+    var host=win.querySelector('.content')||win, hr=host.getBoundingClientRect();
+    var ar=swBtn.getBoundingClientRect();
+    var scr=document.createElement('div'); scr.className='pm2-dd-sc';
+    var pop=document.createElement('div'); pop.className='pm2-dd';
+    function cntLabel(n){ return n<0?'':(n?(n+' 段'):'空'); }
+    function itemRow(id,name,cnt,subTag){
+      var on=id===curPid;
+      return '<div class="pm2-dd-it tap'+(on?' on':'')+'" data-scpid="'+esc(id)+'">'+
+        '<span class="pm2-dd-nm">'+esc(name)+(subTag?'<small class="pm2-dd-grp">'+esc(subTag)+'</small>':'')+'</span>'+
+        '<span class="pm2-dd-cnt">'+esc(cntLabel(cnt))+'</span>'+
+        (on?'<span class="pm2-dd-ck">'+I.ok+'</span>':'')+
+        '</div>';
+    }
+    function inner(){
+      if(!presets.length) return '<div class="pm2-dd-list"><div class="pm2-dd-it"><span class="pm2-dd-nm">还没有预设</span></div></div>';
+      return '<div class="pm2-dd-list">'+presets.map(function(p){
+        var pid=p&&p.id?String(p.id):''; if(!pid) return '';
+        var c=Object.prototype.hasOwnProperty.call(scopeCounts,pid)?Number(scopeCounts[pid]||0):0;
+        return itemRow(pid,p.name||'未命名预设',c,p.grp||'');
+      }).join('')+'</div>';
+    }
+    pop.innerHTML=inner();
+    host.appendChild(scr); host.appendChild(pop);
+    var tp=Math.max(8,ar.bottom-hr.top+6);
+    var popW=Math.min(230,Math.max(196,hr.width-48));
+    var lf=Math.max(12,Math.min(ar.left-hr.left+(ar.width-popW)/2,hr.width-popW-12));
+    pop.style.top=Math.round(tp)+'px'; pop.style.left=Math.round(lf)+'px'; pop.style.width=Math.round(popW)+'px';
+    swBtn.classList.add('open'); swBtn.setAttribute('aria-expanded','true');
+    requestAnimationFrame(function(){ pop.classList.add('show'); });
+    function close(){
+      if(!ddClose) return;
+      ddClose=null;
+      swBtn.classList.remove('open'); swBtn.setAttribute('aria-expanded','false');
+      pop.classList.remove('show'); scr.remove();
+      setTimeout(function(){ pop.remove(); },200);
+    }
+    ddClose=close;
+    scr.addEventListener('click',close);
+    fetchMeta(function(){ if(pop.isConnected) pop.innerHTML=inner(); });
+    pop.addEventListener('click',function(e){
+      var row=e.target.closest('[data-scpid]'); if(!row) return;
+      var to=row.getAttribute('data-scpid')||'';
+      buzz(6); close(); switchScope(to);
+    });
+  }
+  if(swBtn){
+    paintScopeTitle();
+    swBtn.addEventListener('click',function(e){ e.stopPropagation(); buzz(6); openScopeDrop(); });
+    fetchMeta();
+  }
   root.addEventListener('click',function(e){ if(e.target.closest('[data-retry]')){ pst='load'; LD.on(); load(); } });
   function fail(m){ toast(m||'没存上，刷新一下'); buzz([20,30,20]); load(); }
   function card(p,i){ return '<section class="pm2-c" data-i="'+i+'"><div class="pm2-h"><span class="no">'+(i+1)+'</span><b>'+esc(p[0])+'</b><em>'+p[1].length.toLocaleString()+' 字</em><span class="pm2-gp" data-gp aria-label="拖动排序">'+X.drag+'</span><button class="pm2-ed tap" type="button" data-ed aria-label="编辑">'+X.edit+'</button></div><div class="pm2-b"><div><p>'+esc(p[1]).replace(/\n/g,'<br>')+'</p></div></div></section>'; }
@@ -3381,15 +3919,17 @@ function permMount(root,win,opts){
   function spy(now){ if(now!==true&&Date.now()-lock<650) return; var cur=0; [].forEach.call(L.children,function(c,i){ if(top(c)-sc.scrollTop<=24) cur=i; }); if(sc.scrollTop+sc.clientHeight>=sc.scrollHeight-2&&!pad.offsetHeight) cur=L.children.length-1; mark(cur,now===true); }
   var spyT=0; sc.addEventListener('scroll',function(){ if(spyT) return; spyT=requestAnimationFrame(function(){ spyT=0; spy(); }); },{passive:true});
   N.addEventListener('click',function(e){ var b=e.target.closest('[data-n]'); if(!b) return; var c=L.children[+b.dataset.n]; lock=Date.now(); sc.scrollTo({top:top(c)-8,behavior:'smooth'}); mark(+b.dataset.n); buzz(5); });
-  paint(); if(!pid) wire($('.pg',win),{}); setTimeout(function(){ fit(); spy(true); },700); load();
+  paint(); if(!locked) wire($('.pg',win),{}); setTimeout(function(){ fit(); spy(true); },700); load();
   btnS.addEventListener('click',function(){ var ing=L.querySelector('.ing [data-ed]'); if(ing) ing.click(); fold=!fold; this.innerHTML=fold?I.ok:X.drag; L.classList.toggle('fold',fold); buzz(6); setTimeout(function(){ fit(); lock=0; spy(true); },440); if(!fold) toast('顺序存好了'); });
   function fd2(l,inner){ return '<div class="pv-fd"><label>'+l+'</label>'+inner+'</div>'; }
   btnA.addEventListener('click',function(){ buzz(6);
+    var addPid=curPid, addQs=qsOf(addPid);
+    if(!addPid){ toast('请先新建一个预设'); return; }
     var pg=sub(win,'新增一段','<div class="pg-g pv-form pm2-new">'+fd2('标题','<span class="pm2-tw"><input class="pg-in" id="pnT" placeholder="这一段叫什么"><button class="pm2-clr tap" type="button" aria-label="清空">'+X.x+'</button></span>')+fd2('内容','<textarea class="pg-in" id="pnX" placeholder="写给他的，每次请求都会带上"></textarea>')+'</div>'+btns([['加上','','pri']]));
     setTimeout(function(){ pg.querySelector('#pnT').focus(); },380);
     pg.querySelector('.pm2-clr').addEventListener('click',function(){ var t=pg.querySelector('#pnT'); t.value=''; t.focus(); buzz(5); });
     pg.querySelector('.pg-btn.pri').addEventListener('click',function(){ var t=pg.querySelector('#pnT').value.trim(), v=pg.querySelector('#pnX').value.trim(); if(!t){ pg.querySelector('#pnT').focus(); buzz([20,30,20]); return; } if(!v){ pg.querySelector('#pnX').focus(); buzz([20,30,20]); return; }
-      if(live){ var bt=this; bt.classList.add('busy'); P.net.post(PB+qs,{title:t,content:v}).then(function(r){ bt.classList.remove('busy'); if(!r||!r.memory){ toast('这段内容已经有了'); buzz([20,30,20]); return; } items.push([r.memory.title||t,r.memory.content||v,r.memory.id]); notify(true); after(); },function(){ bt.classList.remove('busy'); toast('没加上，稍后再试'); buzz([20,30,20]); }); return; }
+      if(live){ var bt=this; bt.classList.add('busy'); P.net.post(PB+addQs,{title:t,content:v}).then(function(r){ bt.classList.remove('busy'); if(!r||!r.memory){ toast('这段内容已经有了'); buzz([20,30,20]); return; } if(addPid===curPid){ items.push([r.memory.title||t,r.memory.content||v,r.memory.id]); notify(true); after(); } else { pg.querySelector('[data-x="back"]').click(); } },function(){ bt.classList.remove('busy'); toast('没加上，稍后再试'); buzz([20,30,20]); }); return; }
       toast('没连上后台，没加上'); return;
       function after(){ pg.querySelector('[data-x="back"]').click(); if(fold) btnS.click(); paint(); setTimeout(function(){ var c=L.lastElementChild; lock=Date.now(); sc.scrollTo({top:top(c)-8,behavior:'smooth'}); mark(items.length-1); c.classList.add('flash'); toast('加在最后了'); buzz(8); },420); } });
   });
@@ -3422,8 +3962,9 @@ function permMount(root,win,opts){
       edit(c); return; }
     var t=c.querySelector('.pm2-ti').value.trim(), v=c.querySelector('.pm2-ta').value.trim();
     if(!t){ c.querySelector('.pm2-ti').focus(); buzz([20,30,20]); return; }
-    function finish(){ items[i]=[t,v,p0(i)]; var tmp=document.createElement('div'); tmp.innerHTML=card(items[i],i); c.replaceWith(tmp.firstChild); L.children[i].classList.add('flash'); N.querySelector('[data-n="'+i+'"]').textContent=t; spy(true); fit(); notify(true); toast('存好了'); buzz(8); }
-    if(live){ if(!bgo(ed)) return; P.net.req(PB+'/'+encodeURIComponent(p0(i))+qs,{method:'PUT',body:{title:t,content:v}}).then(function(){ bend(ed,true); later(finish); },function(){ bend(ed,false); fail(); }); }
+    var opPid=curPid, opQs=qsOf(opPid);
+    function finish(){ if(opPid!==curPid) return; items[i]=[t,v,p0(i)]; var tmp=document.createElement('div'); tmp.innerHTML=card(items[i],i); c.replaceWith(tmp.firstChild); L.children[i].classList.add('flash'); N.querySelector('[data-n="'+i+'"]').textContent=t; spy(true); fit(); notify(true); toast('存好了'); buzz(8); }
+    if(live){ if(!bgo(ed)) return; P.net.req(PB+'/'+encodeURIComponent(p0(i))+opQs,{method:'PUT',body:{title:t,content:v}}).then(function(){ bend(ed,true); later(finish); },function(){ bend(ed,false); fail(); }); }
     else G.noLive(ed);
   });
   function p0(i){ return items[i]&&items[i][2]; }
@@ -3438,7 +3979,8 @@ function permMount(root,win,opts){
     m.addEventListener('click',function(e){ var x=e.target.closest('[data-m]'); if(!x) return; close();
       if(x.dataset.m==='copy'){ var tx=items[i][1]||'', okc=function(){ toast('复制好了'); buzz(8); }, bad=function(){ var ta=document.createElement('textarea'); ta.value=tx; ta.style.cssText='position:fixed;left:-999px;top:0;opacity:0'; document.body.appendChild(ta); ta.select(); var g=false; try{ g=document.execCommand('copy'); }catch(_e){} ta.remove(); if(g) okc(); else toast('复制没成功，换个方式试试'); };
         try{ navigator.clipboard.writeText(tx).then(okc,bad); }catch(_er){ bad(); } return; }
-      confirmBox(win,'删掉「'+esc(items[i][0])+'」？','他之后就不会再读到这段了。','删除',true,function(){ if(live) P.net.req(PB+'/'+encodeURIComponent(p0(i))+qs,{method:'DELETE'}).then(function(r){ if(r&&r.ok===false) fail('那段已经不在了'); },function(){ fail('没删掉，刷新一下'); }); c.classList.add('gone'); setTimeout(function(){ items.splice(i,1); paint(); notify(true); },320); toast('删掉了'); }); });
+      var delPid=curPid, delQs=qsOf(delPid), delId=p0(i);
+      confirmBox(win,'删掉「'+esc(items[i][0])+'」？','他之后就不会再读到这段了。','删除',true,function(){ if(live) P.net.req(PB+'/'+encodeURIComponent(delId)+delQs,{method:'DELETE'}).then(function(r){ if(r&&r.ok===false&&delPid===curPid) fail('那段已经不在了'); },function(){ if(delPid===curPid) fail('没删掉，刷新一下'); }); if(delPid!==curPid) return; c.classList.add('gone'); setTimeout(function(){ if(delPid!==curPid) return; items.splice(i,1); paint(); notify(true); },320); toast('删掉了'); }); });
   },'.pm2-c');
   var dg=null;
   function pt(e){ var t=e.touches?e.touches[0]:e; return {x:t.clientX,y:t.clientY}; }
@@ -3451,12 +3993,12 @@ function permMount(root,win,opts){
     var h=r.height+d.gap; d.cs.forEach(function(x,k){ if(x===d.c) return; var m=(d.i<to&&k>d.i&&k<=to)?-h:(d.i>to&&k<d.i&&k>=to)?h:0; x.style.transform=m?'translateY('+m+'px)':''; }); }
   function tick(){ if(!dg) return; var b=dg.b; if(dg.py<b.top+70) sc.scrollTop-=8; else if(dg.py>b.bottom-70) sc.scrollTop+=8; upd(); requestAnimationFrame(tick); }
   function move(e){ if(!dg) return; if(e.cancelable) e.preventDefault(); dg.py=pt(e).y; upd(); }
-  function up(){ if(!dg) return; var d=dg; dg=null; L.classList.remove('dragging'); var it=items.splice(d.i,1)[0]; items.splice(d.to,0,it); paint(); if(live&&d.to!==d.i){ P.net.post(PB+'/reorder'+qs,{ids:items.map(function(x){ return x[2]; })}).catch(function(){ fail('顺序没存上'); }); notify(true); } var n=L.children[d.to]; if(n) n.classList.add('flash'); if(d.to!==d.i) toast('排到第 '+(d.to+1)+' 段了'); buzz(8); }
+  function up(){ if(!dg) return; var d=dg; dg=null; L.classList.remove('dragging'); var it=items.splice(d.i,1)[0]; items.splice(d.to,0,it); paint(); if(live&&d.to!==d.i){ var reQs=qsOf(curPid); P.net.post(PB+'/reorder'+reQs,{ids:items.map(function(x){ return x[2]; })}).catch(function(){ fail('顺序没存上'); }); notify(true); } var n=L.children[d.to]; if(n) n.classList.add('flash'); if(d.to!==d.i) toast('排到第 '+(d.to+1)+' 段了'); buzz(8); }
   L.addEventListener('touchstart',down,{passive:false}); L.addEventListener('touchmove',move,{passive:false}); L.addEventListener('touchend',up); L.addEventListener('touchcancel',up);
   function winMove(e){ if(!root.isConnected){ window.removeEventListener('mousemove',winMove); window.removeEventListener('mouseup',winUp); return; } move(e); }
   function winUp(e){ if(!root.isConnected){ window.removeEventListener('mousemove',winMove); window.removeEventListener('mouseup',winUp); return; } up(e); }
   L.addEventListener('mousedown',down); window.addEventListener('mousemove',winMove); window.addEventListener('mouseup',winUp);
-  if(!pid) P.perm2={edit:function(i){ L.children[i||0].querySelector('[data-ed]').click(); },fold:function(){ btnS.click(); },jump:function(i){ N.querySelector('[data-n="'+i+'"]').click(); },add:function(){ btnA.click(); },drag:function(i,to){ var c=L.children[i], r=c.getBoundingClientRect(); begin(c,r.top+20); dg.py=r.top+20+(to||0); upd(); },drop:up};
+  if(!locked) P.perm2={edit:function(i){ L.children[i||0].querySelector('[data-ed]').click(); },fold:function(){ btnS.click(); },jump:function(i){ N.querySelector('[data-n="'+i+'"]').click(); },add:function(){ btnA.click(); },switchScope:switchScope,drag:function(i,to){ var c=L.children[i], r=c.getBoundingClientRect(); begin(c,r.top+20); dg.py=r.top+20+(to||0); upd(); },drop:up};
 }
 function permSetup(win){ permMount(win,win,{}); }
 P.openPermSub=function(win,opts){
@@ -3467,153 +4009,43 @@ P.openPermSub=function(win,opts){
 };
 P.register('perm',{html:permHTML,setup:permSetup});
 
-/* ---------- 工具集：本机自建的全部 MCP 服务器（8771「工具集合」仍走 /admin/tools，其余走 /admin/mcp/tool-overrides）
-   [位置:phone-pages.js·toolsHTML/toolsSetup] [工具集：多服务器 + 每个工具可改可还原] [10-27：工具集原来只放 8771 一家，现在服务器自建的都要进来（工具集合/云服务器/DeepSeek搜索/网易云/邮箱/zzf/大富翁），每台每个工具的说明和参数都能改，也能还原到最初没改的样子。8771 之外的服务器没有覆盖机制，统一在网关注入侧改（lib/mcp-tool-overrides.js），保存即生效、不用重启]
-   [注释时间 2026-10-27] ---------- */
-var TLSRV=[], TLHIST=[], TLFLAT=[], TLOPEN={};   /* TLOPEN：服务器分组的展开状态（键=服务器 id/名字），默认空=全部收起；重画（保存/重读）后保持 */
-var TLB='/heartbeat/admin/mcp/tool-overrides';
-function tlKey(s){ return String(s.id||s.name||''); }
-/* 键序无关的深度相等（照管理台 jsonEq）：判断参数 JSON 是否真被改过，避免无谓覆盖 */
-function tlJsonEq(a,b){ function sk(o){ if(Array.isArray(o)) return o.map(sk); if(o&&typeof o==='object'){ var x={}; Object.keys(o).sort().forEach(function(k){ x[k]=sk(o[k]); }); return x; } return o; } return JSON.stringify(sk(a))===JSON.stringify(sk(b)); }
-function tlErr(er){ var m=String((er&&er.message)||er||''); return m.replace(/^HTTP \d+ ?/,'').replace(/^\{"ok":false,"error":"?/,'').replace(/"?\}$/,'').slice(0,44)||'没存上'; }
-/* 排序：能连上的、启用中的在前；停用的居中；连不上的垫底（同档内保持配置文件里的顺序） */
-function tlRank(s){ return !s.connected?2:(s.enabled?0:1); }
+/* ---------- 工具集：MCP 服务卡片（点卡开编辑底板，工具页签长按卡片弹「编辑」气泡进入工具说明/参数编辑页）
+   [位置:phone-pages.js·toolsHTML/toolsSetup] [工具集：仅保留 MCP 服务卡片区] [11-28：去掉下方重复的「服务器」折叠分组列表，单工具说明与参数编辑收敛至「编辑 MCP → 工具」卡片长按气泡；顶部统计条随 MCP 服务列表更新，后台照常预热 tool-overrides 供编辑页秒开] [注释时间 2026-11-28] ---------- */
 function tlBody(){
-  var n=0; TLSRV.forEach(function(s){ n+=s.tools.length; });
-  TLFLAT=[]; var seq=0;
-  return '<div><div class="tl-sum pg-rise"><span class="pg-dot"></span>共 <b>'+TLSRV.length+'</b> 台服务器 · <b>'+n+'</b> 个工具</div>'+
+  return '<div><div class="tl-sum pg-rise" id="tlSum"><span class="pg-dot"></span>共 <b>0</b> 台服务器 · <b>0</b> 个工具</div>'+
     /* [位置:phone-pages.js·tlBody 内联 MCP 服务] [MCP 服务直接全部展开在工具集第一屏] [11-21：不再点一行跳去配置 App 的 MCP 子页，直接在工具集页内展开全部服务器卡片（开关可拨、点卡片开编辑弹层、右上小按钮探测/添加）] [注释时间 2026-11-21] */
     '<div class="pg-gt" style="display:flex;align-items:center;justify-content:space-between;padding-right:4px"><span>MCP 服务</span><span class="pv-hd" style="gap:4px"><button class="pg-cb tap" type="button" data-mcact="probe" aria-label="重新探测" style="width:28px;height:28px">'+I.refresh+'</button><button class="pg-cb tap" type="button" data-mcact="add" aria-label="添加 MCP" style="width:28px;height:28px">'+I.plus+'</button></span></div>'+
-    '<div id="tlMc"></div>'+
-    /* [位置:phone-pages.js·tlBody 分组折叠] [服务器分组默认收起] [11-17：7 台服务器的几十个工具平铺在一页，太乱；每台服务器改成一张卡，标题行点一下展开/收起（默认全收起），标题行副文字给「几个工具 · 几个改过 · 几个停用」，不展开也看得到概况。展开状态记在 TLOPEN，保存/重读重画后不丢] [注释时间 2026-11-17] */
-    '<div class="pg-gt">服务器</div>'+
-    TLSRV.map(function(s,gi){
-      var hd=esc(s.name)+(s.connected?'':' <span class="pg-tag gray">连不上</span>')+(!s.enabled?' <span class="pg-tag gray">未启用</span>':'');
-      var rows, chg=0, dis=0;
-      if(!s.tools.length){
-        rows=[r({t:'取不到工具',s:esc(s.connected?'服务器没给出清单':String(s.error||'连不上').slice(0,22))})];
-      } else {
-        rows=s.tools.map(function(t){ var i=seq++; TLFLAT[i]={s:s,t:t};
-          var ov=t.overridden||{}; if(ov.description||ov.inputSchema) chg++; if(t.disabled) dis++;
-          return r({t:'<code class="tl-n">'+esc(t.name)+'</code>'+((ov.description||ov.inputSchema)?' <span class="pg-tag">改过</span>':''),s:t.disabled?'停用中':'',go:'t'+i}); });
-      }
-      var open=!!TLOPEN[tlKey(s)];
-      var sum=s.tools.length?(s.tools.length+' 个工具'+(chg?' · '+chg+' 个改过':'')+(dis?' · '+dis+' 个停用':'')):'没有工具';
-      return '<div class="tlf-sec pg-rise'+(open?' open':'')+'" style="--i:'+(gi+1)+'"><div class="pg-g">'+
-        r({t:hd,s:sum,act:'fold',cls:'tlf-hd',data:' data-sec="'+gi+'" aria-expanded="'+(open?'true':'false')+'"',right:'<span class="tlf-chv">'+I.ch+'</span>'})+
-        '<div class="tlf-body"><div class="tlf-in">'+rows.join('')+'</div></div></div></div>';
-    }).join('')+'</div>';
+    '<div id="tlMc"></div></div>';
 }
 function toolsHTML(){ return G.shell('工具集','<button class="pg-cb tap" id="tlR" aria-label="重新读取工具清单">'+I.refresh+'</button>','<div id="tlB"></div>'); }   /* [2026-11-16 批4 I1] 读取中的占位不再塞行内 loadBox，改由 toolsSetup 的 subLoad 铺整页动画 */
 function toolsSetup(win){
-  var LD=subLoad($('#tlB',win).closest('.pg'),$('#tlB',win));   /* 进页即整页动画；load() 成功/失败都 off()，手动重读先 on() */
+  var LD=subLoad($('#tlB',win).closest('.pg'),$('#tlB',win));   /* 进页即整页动画；有缓存或拉回后 off()，手动重读先 on() */
   var MC=G.mcp;
   function paintMc(flash){
     var box=$('#tlMc',win); if(!box||!MC) return;
     if(!MC.data.length&&!MC.ok()&&P.net&&P.net.peek){ var c=P.net.peek('mcpsrv'); if(c&&c.length) MC.seed(c); }
     var list=MC.data;
+    var sumEl=$('#tlSum',win);
+    if(sumEl){
+      var tn=0; list.forEach(function(m){ tn+=(m.tools?m.tools.length:0); });
+      sumEl.innerHTML='<span class="pg-dot"></span>共 <b>'+list.length+'</b> 台服务器 · <b>'+tn+'</b> 个工具';
+    }
     if(!list.length&&!MC.ok()){
       box.innerHTML=MC.done()?'<div class="pg-empty">'+(MC.err()?'没读到 MCP 服务':'还没有 MCP 服务')+'</div>':'<div class="pg-empty">读取 MCP 服务中…</div>';
+      if(MC.done()) LD.off();
       return;
     }
     box.innerHTML=list.map(MC.card).join('')||'<div class="pg-empty">还没有 MCP 服务</div>';
+    LD.off();
     if(flash!=null){ var n=box.querySelector('[data-m="'+flash+'"]'); if(n){ n.classList.add('flash'); n.scrollIntoView({block:'center',behavior:'smooth'}); } }
   }
   function paint(){ var L=$('#tlB',win); if(L){ L.innerHTML=tlBody(); paintMc(); } }
   function loadMc(force){
     if(!MC) return Promise.resolve();
-    return MC.load(!!force).then(function(){ paintMc(); },function(){ paintMc(); });
+    return MC.load(!!force).then(function(){ paintMc(); },function(){ paintMc(); LD.off(); });
   }
-  function load(force){
-    /* [位置:phone-pages.js·toolsSetup load 缓存秒开] [工具集进页先吃上次清单] [11-19 加载提速批 A：129KB 的清单每次进页都白等网络；有缓存（ph_c_tools）先把服务器分组画出来（折叠状态在 TLOPEN、不受重画影响），后台照常拉新，拉到才重画；拉失败且已画出缓存就不清屏（同小世界页做法）。手动重读（force）不吃缓存] [注释时间 2026-11-19] */
-    var shown=false, c0=!force&&P.net.peek('tools');
-    if(c0&&c0.servers){
-      TLHIST=c0.history||[];
-      TLSRV=(c0.servers||[]).slice().sort(function(a,b){ return tlRank(a)-tlRank(b); });
-      paint(); LD.off(); shown=true;
-    }
-    return P.net.get(TLB+(force?'?refresh=1':'')).then(function(j){
-      if(!j||!j.ok) throw new Error((j&&j.error)||'读不到工具清单');
-      TLHIST=j.history||[];
-      TLSRV=(j.servers||[]).slice().sort(function(a,b){ return tlRank(a)-tlRank(b); });
-      P.net.keep('tools',{servers:j.servers||[],history:j.history||[]});
-      paint(); LD.off();
-    },function(er){ var L=$('#tlB',win); if(L&&!shown) L.innerHTML=P.net.failBox();
-      if(shown) toast('没连上，先显示上次的清单');
-      LD.off(); throw er; });
-  }
-  /* 保存：8771 走原来的 /admin/tools（写 ai-toolbox/tools_config.json，和管理台同一份）；其余走覆盖层 */
-  function saveReq(s,name,v){
-    if(s.managed){
-      var body={descriptions:{},schemas:{}};
-      body.descriptions[name]=(v.description==null?null:v.description);
-      body.schemas[name]=(v.inputSchema==null?null:v.inputSchema);
-      return P.net.req('/heartbeat/admin/tools',{method:'PUT',body:body});
-    }
-    return P.net.req(TLB,{method:'PUT',body:{serverId:s.id,tool:name,description:(v.description==null?null:v.description),inputSchema:(v.inputSchema==null?null:v.inputSchema)}});
-  }
-  /* 保存/还原后把服务器的回执写回本地那条工具，列表标签（改过）当场更新 */
-  function applySaved(s,t,j){
-    if(j&&j.history) TLHIST=j.history;
-    if(s.managed){
-      var c=(j&&j.config)||{}, d=(c.descriptions||{})[t.name], sc=(c.schemas||{})[t.name];
-      t.overridden={description:d!=null,inputSchema:sc!=null};
-      t.description=(d!=null?d:t.defaultDescription||'');
-      t.inputSchema=(sc!=null?sc:(t.defaultInputSchema||{type:'object',properties:{}}));
-    } else {
-      t.overridden={description:!!(j&&j.description!=null),inputSchema:!!(j&&j.inputSchema!=null)};
-      t.description=(j&&j.description!=null?j.description:(t.defaultDescription||''));
-      t.inputSchema=(j&&j.inputSchema!=null?j.inputSchema:(t.defaultInputSchema||{type:'object',properties:{}}));
-    }
-    paint();
-  }
-  function histRows(s,t){
-    return TLHIST.filter(function(h){ return h.tool===t.name&&(!h.server_id||h.server_id===s.id); }).slice(0,5).map(function(h){
-      var F={enabled:'开关',description:'说明',inputSchema:'参数'};
-      return r({t:esc((F[h.field]||h.field)+(h.field==='enabled'?(h['new']?' · 开':' · 关'):'')),s:esc((function(w){ return w?(w.ym+' '+w.hm):String(h.time||'').replace('T',' ').slice(0,16); })(wallLocal(h.time))+(h.source?' · '+h.source:''))});
-    });
-  }
-  /* 编辑页（子页，照「用途提示词」页形态）：工具说明 + 参数定义 + 底部「还原 / 保存」 */
-  function openTool(s,t){
-    var hs=histRows(s,t);
-    var pg=sub(win,esc(t.name),
-      '<div class="tl-note">改的是他调用工具时看到的说明和参数，不改工具本身</div>'+
-      '<div class="pg-gt">工具说明</div><textarea class="pg-in tl-ta" data-f="d">'+esc(t.description||'')+'</textarea>'+
-      '<div class="pg-gt">参数定义（JSON）</div><textarea class="pg-in mono tl-ta tl-js" data-f="s" spellcheck="false">'+esc(JSON.stringify(t.inputSchema||{type:'object',properties:{}},null,1))+'</textarea>'+
-      '<div class="pg-bts"><button class="pg-btn tap" type="button" data-tl="rs">还原</button><button class="pg-btn pri tap" type="button" data-tl="sv">保存</button></div>'+
-      (hs.length?grp('改动记录',hs,null,2):''));
-    var dta=pg.querySelector('[data-f="d"]'), sta=pg.querySelector('[data-f="s"]');
-    pg.addEventListener('click',function(e){
-      var b=e.target.closest('[data-tl]'); if(!b) return;
-      if(b.dataset.tl==='sv'){
-        var dv=dta.value.trim();
-        if(!dv){ dta.focus(); buzz([20,30,20]); toast('说明不能是空的'); return; }
-        var sv=sta.value.trim(), obj=null;
-        if(sv){
-          try{ obj=JSON.parse(sv); }catch(er){ sta.focus(); buzz([20,30,20]); toast('参数 JSON 格式不对：'+String(er.message).replace(/\s+/g,' ').slice(0,50)); return; }
-          if(!obj||typeof obj!=='object'||Array.isArray(obj)){ sta.focus(); buzz([20,30,20]); toast('参数定义要是一个 JSON 对象'); return; }
-        }
-        var defD=String(t.defaultDescription||''), defS=t.defaultInputSchema||{type:'object',properties:{}};
-        var dVal=(dv!==defD.trim())?dv:null;
-        var sVal=(obj&&!tlJsonEq(obj,defS))?obj:null;
-        if(dVal===null&&sVal===null){ toast('和最初的一样，没东西要存'); buzz(6); return; }
-        if(!bgo(b)) return;
-        saveReq(s,t.name,{description:dVal,inputSchema:sVal}).then(function(j){ bend(b,true); applySaved(s,t,j);
-          buzz([8,30,8]); toast('存好了 · 他下次调工具就看到'); },function(er){ bend(b,false); toast(tlErr(er)); buzz([20,30,20]); });
-      } else {
-        confirmBox(win,'还原成最初的样子？','你改过的说明和参数都会被丢掉，回到工具自带的那份。','还原',true,function(){
-          if(!bgo(b)) return;
-          saveReq(s,t.name,{description:null,inputSchema:null}).then(function(j){ bend(b,true); applySaved(s,t,j);
-            dta.value=t.defaultDescription||''; sta.value=JSON.stringify(t.defaultInputSchema||{type:'object',properties:{}},null,1);
-            buzz(6); toast('回到最初的样子了'); },function(er){ bend(b,false); toast(tlErr(er)); buzz([20,30,20]); });
-        });
-      }
-    });
-  }
-  wire($('.pg',win),{go:function(k,t){
-    if(k.charAt(0)!=='t') return; var it=TLFLAT[+k.slice(1)]; if(it) openTool(it.s,it.t); },
-    act:function(k,t){ if(k!=='fold') return; var sec=t.closest('.tlf-sec'), s=TLSRV[+t.dataset.sec]; if(!sec||!s) return;
-      var open=!sec.classList.contains('open'); sec.classList.toggle('open',open); t.setAttribute('aria-expanded',open?'true':'false'); TLOPEN[tlKey(s)]=open; buzz(5); }});
+  wire($('.pg',win),{});
+  paint();
   /* [位置:phone-pages.js·toolsSetup 内联 MCP 交互] [卡片开关 / 点卡编辑 / 探测 / 添加] [11-21：工具集页内直接操作 MCP 服务器，不再跳配置页] [注释时间 2026-11-21] */
   $('#tlB',win).addEventListener('click',function(e){
     if(!MC) return;
@@ -3642,17 +4074,19 @@ function toolsSetup(win){
   /* 右上「重新读取」：强制现连各服务器刷新清单（平时有 60 秒缓存；工具服务刚重启过就用这个） */
   $('#tlR',win).addEventListener('click',function(){ var b=this; if(b.classList.contains('busy')) return;
     b.classList.add('busy'); b.innerHTML='<i class="pg-spin" style="width:16px;height:16px"></i>';
-    LD.on();   /* 手动重读：先铺整页动画（同时清掉旧清单），拉回来由 load() 里的 LD.off() 散去 */
-    Promise.all([load(true),loadMc(true)]).then(function(){ b.classList.remove('busy'); b.innerHTML=I.refresh; buzz(8); },function(){ b.classList.remove('busy'); b.innerHTML=I.refresh; }); });
-  load(false).catch(function(){});
+    LD.on();
+    var jobs=[loadMc(true)];
+    if(MC&&MC.tlLoad) jobs.push(MC.tlLoad(true).catch(function(){}));
+    Promise.all(jobs).then(function(){ paint(); b.classList.remove('busy'); b.innerHTML=I.refresh; buzz(8); },function(){ paint(); b.classList.remove('busy'); b.innerHTML=I.refresh; }); });
   loadMc(false).catch(function(){});
+  if(MC&&MC.tlLoad) MC.tlLoad(false).catch(function(){});
 }
 P.register('tools',{html:toolsHTML,setup:toolsSetup});
 
 /* ---------- 用途提示词：目录页已删（11-20）。九条数据和 P.pedit 留下——设置页三行、记忆池四组、语音模型页还在用。会话状态机提示词和容量提醒提示词按用户的选择先不放入口。 ---------- */
 var PROMPTS=[['唤醒提示词','醒来以后做什么',640,'唤醒'],['会话状态机提示词','System + User 模板',1260,'状态机'],['容量提醒提示词','上下文快满时提醒他',410,'工具'],['记忆流水线 · 判定','门卫判断要不要入库',780,'记忆'],['记忆蒸馏 · 抽取','从日记里抽记忆候选',1100,'记忆'],['两块总结 · 合并','Core Identity / 长期理解',1420,'记忆'],['老数据重跑 · 整理','逐批整理已有记忆',990,'记忆'],['语音转写提示词','发出去的语音 / 输入框转文字，两栏',900,'语音'],['图片转写提示词','发给不能看图的模型的图片描述',760,'图片'],['笔记摘要与关键词提示词','笔记正文变动后后台自动整理摘要与关键词',600,'笔记']];
 var PRD=[{u:'logs/wake-prompt',f:[['text','']],rs:''},{u:'conversation-state/prompt',f:[['system','System'],['user_template','User 模板']],rs:'act'},{u:'context-compaction/ctx-limit-prompt',f:[['template','']],rs:'del'},
-  {u:'memory-judge/prompt',f:[['template','']],rs:'del'},{u:'memory-distill/prompt',f:[['distill_system_prompt','System'],['distill_user_prompt','User'],['distill_notes_user_prompt','笔记附加说明（蒸馏笔记用）']],rs:'del'},{u:'memory-summary/prompt',f:[['system_prompt','System'],['user_prompt','User']],rs:'del'},{u:'memory-backfill/prompt',f:[['system_prompt','System'],['user_prompt','User']],rs:'del'},
+  {u:'memory-judge/prompt',f:[['template','']],rs:'del'},{u:'memory-distill/prompt',f:[['distill_system_prompt','System'],['distill_user_prompt','User']],rs:'del'},{u:'memory-summary/prompt',f:[['system_prompt','System'],['user_prompt','User']],rs:'del'},{u:'memory-backfill/prompt',f:[['system_prompt','System'],['user_prompt','User']],rs:'del'},
   {u:'voice-desc/prompt',f:[['template','发出去的语音（转写 + 说话方式标注）'],['asr_template','输入框麦克风（只转文字）']],rs:'del'},
   {u:'image-desc/prompt',f:[['template','图片转写正文']],rs:'del'},
   {u:'notebook-meta/prompt',f:[['template','摘要与关键词提示词']],rs:'del'}];
@@ -3782,29 +4216,27 @@ function gwMark(){ try{ localStorage.setItem('gwRestartAt',String(Date.now())); 
 function gwUnmark(){ try{ localStorage.removeItem('gwRestartAt'); }catch(e){} }
 function puAgo(iso){ var d=P.net&&P.net.parse(iso); if(!d) return ''; var m=Math.round((Date.now()-d)/60000); return m<1?'刚刚':m<60?m+' 分钟前':m<1440?Math.round(m/60)+' 小时前':Math.round(m/1440)+' 天前'; }
 function pulseBody(D){
-  /* [位置:phone-pages.js·pulseBody] [后台页没读到数据] [演示服务 / 备份 / 哨兵 / 后台模型已删（2026-10-22）：null＝读取中，'fail'＝没连上，带重试] [注释时间 2026-10-22] */
+  /* [位置:phone-pages.js·pulseBody] [后台页：服务展示用途、新增终端控制台、移除后台模型组] [2026-11-28] [注释时间 2026-11-28] */
   if(!D) return P.net.loadBox(); if(D==='fail') return P.net.failBox();
   var sv=D.svc||[]; sv.forEach(function(s){ s.unk=s.type==='port'&&!PST[s.status]; if(s.name==='gateway'&&gwCooling()&&!PST[s.status]) s.cooling=1; }); var bad=sv.filter(function(s){ return !PST[s.status]&&!s.unk&&!s.cooling; }), al=D.alerts||[], bk=D.bk, ne=D.ne;
   return '<div class="bk-hero bk-hero2 pg-rise"><span class="radar"><i></i><b></b></span><div><b>'+(bad.length||al.length?(bad.length?bad.length+' 个服务没在跑':'')+(bad.length&&al.length?' · ':'')+(al.length?al.length+' 条提醒':''):'一切正常')+'</b><small>'+sv.length+' 个服务 · '+(al.length?al.length+' 条提醒':'没有提醒')+'</small></div></div>'+
-  (sv.length?grp('服务',sv.map(function(s,i){ return r({t:esc(s.label||s.name),s:esc(s.name+' · '+(s.cooling?'重启中 · 排空中':s.unk?'状态读不到':s.status)),go:'s'+i,right:'<span class="pg-dot'+(s.cooling?' warn':PST[s.status]?'':s.unk?' warn':' off')+'"></span>'+I.ch}); }),null,0):'')+
-  grp('备份',[bk&&bk.ok!==false?r({t:bk.latest?(bk.is_today?'今天备份过了':(bk.stale_days||'?')+' 天没备份'):'还没有备份',s:bk.latest?'共 '+bk.count+' 份 · 最新 '+(bk.latest.size/1048576).toFixed(0)+' MB · '+esc(String(bk.latest.ymd||'').replace(/^(\d{4})(\d\d)(\d\d)$/,'$2-$3')):'',right:'<span class="pg-tag '+(bk.is_today?'ok':'warn')+'">'+(bk.is_today?'正常':'留意')+'</span>'}):r({t:'备份状态',s:esc((bk&&bk.error)||'读不到')})],null,1)+
-  grp('提醒',al.length?al.map(function(a,i){ return r({t:esc(a.title||a.type),s:esc(a.desc||''),go:'a'+i,right:'<span class="pg-tag warn">留意</span>'}); }):[r({t:'没有提醒',s:'余额 / 容量 / 哨兵都正常'})],null,2)+
-  grp('网易云',[r({t:'登录状态',s:ne?(ne.sessionUpdatedAt?'cookie 更新于 '+esc(String(ne.sessionUpdatedAt).slice(5,16)):''):'读不到',right:'<span class="pg-tag '+(ne&&ne.account?'ok':'warn')+'">'+(ne&&ne.account?'有效':ne&&ne.sessionSet?'可能过期':'没登录')+'</span>'}),r({t:'更新 cookie',go:'ck'}),r({t:'扫码登录',go:'qr'})],null,3)+
-  grp('后台模型',(D.roles||[]).map(function(x,i){ return r({t:esc(x.label),s:esc(x.model_display||'跟随聊天模型')+(x.last?' · 上次 '+x.last:''),go:'l'+i,right:'<span class="pg-dot'+(x.bad?' warn':'')+'"></span>'+I.ch}); }),null,5); }
+  (sv.length?grp('服务',sv.map(function(s,i){ var stTxt=s.cooling?'重启中 · 排空中':s.unk?'未运行':s.status; var subTxt=(s.desc?(s.desc+' · '):'')+stTxt; return r({t:esc(s.label||s.name),s:esc(subTxt),go:'s'+i,right:'<span class="pg-dot'+(s.cooling?' warn':PST[s.status]?'':s.unk?' off':' off')+'"></span>'+I.ch}); }),null,0):'')+
+  grp('终端',[r({t:'终端控制台',s:'在服务器执行命令（启动、关闭、查日志）',go:'term'})],null,1)+
+  grp('备份',[bk&&bk.ok!==false?r({t:bk.latest?(bk.is_today?'今天备份过了':(bk.stale_days||'?')+' 天没备份'):'还没有备份',s:bk.latest?'共 '+bk.count+' 份 · 最新 '+(bk.latest.size/1048576).toFixed(0)+' MB · '+esc(String(bk.latest.ymd||'').replace(/^(\d{4})(\d\d)(\d\d)$/,'$2-$3')):'',right:'<span class="pg-tag '+(bk.is_today?'ok':'warn')+'">'+(bk.is_today?'正常':'留意')+'</span>'}):r({t:'备份状态',s:esc((bk&&bk.error)||'读不到')})],null,2)+
+  grp('提醒',al.length?al.map(function(a,i){ return r({t:esc(a.title||a.type),s:esc(a.desc||''),go:'a'+i,right:'<span class="pg-tag warn">留意</span>'}); }):[r({t:'没有提醒',s:'余额 / 容量 / 哨兵都正常'})],null,3)+
+  grp('网易云',[r({t:'登录状态',s:ne?(ne.sessionUpdatedAt?'cookie 更新于 '+esc(String(ne.sessionUpdatedAt).slice(5,16)):''):'读不到',right:'<span class="pg-tag '+(ne&&ne.account?'ok':'warn')+'">'+(ne&&ne.account?'有效':ne&&ne.sessionSet?'可能过期':'没登录')+'</span>'}),r({t:'更新 cookie',go:'ck'}),r({t:'扫码登录',go:'qr'})],null,4); }
 function pulseHTML(){ return G.shell('后台','<button class="pg-cb tap" id="bkR" aria-label="刷新">'+I.refresh+'</button>','<div id="puB">'+pulseBody(null)+'</div>'); }
 function pulseSetup(win){
-  var D=null, rt=0, rtT=0;   /* rt=启动窗口自动重试计数，rtT=重试计时器 [10-25：每回 gateway 重启，后台页这波并发正好撞进启动窗口，一次失败就停死要手点；现在失败自动 2s/4s/8s 退避重试，三次不成才停成手点] [注释时间 2026-10-25] */
+  var D=null, rt=0, rtT=0;
   function rtStop(){ clearTimeout(rtT); rtT=0; }
   function load(fresh){ if(fresh) rt=0; rtStop(); var d={};
     var soft=function(u){ return P.net.get(PB+u).catch(function(){ return null; }); };
-    return Promise.all([soft('services'),soft('backup/status'),soft('alerts'),soft('netease'),soft('model-roles'),soft('memory-summary/status'),soft('memory-distill/status'),soft('memory-backfill/status')]).then(function(x){
-      if(!x[0]&&!x[1]&&!x[4]){ if(P.net.offline) P.net.offline();
+    return Promise.all([soft('services'),soft('backup/status'),soft('alerts'),soft('netease')]).then(function(x){
+      if(!x[0]&&!x[1]){ if(P.net.offline) P.net.offline();
         var cw=gwCooling();
         if(cw||rt<3){ if(!cw) rt++; $('#puB',win).innerHTML=P.net.failBox('网关可能正在重启 · 自动重试中…'); rtT=setTimeout(function(){ if(!win.isConnected) return; load(); },cw?5000:Math.pow(2,rt)*1000); return; }
         $('#puB',win).innerHTML=pulseBody('fail'); return; }
       d.svc=(x[0]&&x[0].services)||[]; d.bk=x[1]; d.alerts=(x[2]&&x[2].alerts)||[]; d.ne=x[3]&&x[3].netease;
-      var rs=(x[4]&&x[4].roles)||{}, st={memory_summary:x[5]&&{at:x[5].last_run_at,ok:x[5].last_run_result&&x[5].last_run_result.ok},distill:x[6]&&{at:x[6].config&&x[6].config.last_run_at||x[6].startedAt,ok:!x[6].lastError},backfill:x[7]&&{at:x[7].last_run_at,ok:x[7].last_run_result&&x[7].last_run_result.ok}};
-      d.roles=Object.keys(rs).map(function(k){ var o=Object.assign({key:k},rs[k]), s2=st[k]; if(s2&&s2.at){ o.last=puAgo(s2.at); o.bad=s2.ok===false; } return o; });
       rt=0; rtStop(); D=d; var gws=(d.svc||[]).filter(function(s){ return s.name==='gateway'; })[0]; if(gws&&PST[gws.status]) gwUnmark(); $('#puB',win).innerHTML=pulseBody(D); if(gwCooling()) rtT=setTimeout(function(){ if(!win.isConnected) return; load(); },5000); }); }
   win.addEventListener('click',function(e){ if(e.target.closest('[data-retry]')){ $('#puB',win).innerHTML=pulseBody(null); load(1); } });
   /* [位置:phone-pages.js·act] [网关冷却打标/清标] [2026-11-01 审查修复：请求前打标保留（重启中立刻防误点），但服务端明确返回 ok:false（根本没重启成功）时清掉冷却，避免白锁 60 秒“启动”；网络错误分支不清——重启时连接被掐很常见，留着保护] [注释时间 2026-11-01] */
@@ -3831,11 +4263,48 @@ function pulseSetup(win){
   }
   wire($('.pg',win),{go:function(k,t){
     var i=+k.slice(1);
-    if(D&&k[0]==='s'){ var s=D.svc[i], ok=!!PST[s.status], cooling=s.name==='gateway'&&gwCooling()&&!ok; sheet(win,esc(s.label||s.name),'<div class="pg-g">'+r({t:'状态',right:'<span class="pg-tag '+(ok&&!cooling?'ok':'warn')+'">'+esc(cooling?'重启中 · 排空中':s.status)+'</span>'})+r({t:'进程名',v:esc(s.name)})+r({t:'类型',v:esc(s.type||'')})+'</div><div class="pg-bts" style="padding:14px 0 0">'+(cooling?'<button class="pg-btn tap" type="button" disabled>重启中 · 排空中</button>':ok?'<button class="pg-btn tap red" data-stop>停止</button><button class="pg-btn pri tap" data-rs>重启</button>':'<button class="pg-btn pri tap" data-go2>启动</button>')+'</div>',function(sh,close){
+    if(D&&k[0]==='s'){ var s=D.svc[i], ok=!!PST[s.status], cooling=s.name==='gateway'&&gwCooling()&&!ok; sheet(win,esc(s.label||s.name),'<div class="pg-g">'+(s.desc?r({t:'用途',s:esc(s.desc)}):'')+r({t:'状态',right:'<span class="pg-tag '+(ok&&!cooling?'ok':'warn')+'">'+esc(cooling?'重启中 · 排空中':s.status)+'</span>'})+r({t:'进程名',v:esc(s.name)})+r({t:'类型',v:esc(s.type||'')})+'</div><div class="pg-bts" style="padding:14px 0 0">'+(cooling?'<button class="pg-btn tap" type="button" disabled>重启中 · 排空中</button>':ok?'<button class="pg-btn tap red" data-stop>停止</button><button class="pg-btn pri tap" data-rs>重启</button>':'<button class="pg-btn pri tap" data-go2>启动</button>')+'</div>',function(sh,close){
         var rs=sh.querySelector('[data-rs]'), sp=sh.querySelector('[data-stop]'), go2=sh.querySelector('[data-go2]');
         if(rs) rs.addEventListener('click',function(){ confirmBox(win,'重启'+esc(s.label||s.name)+'？',s.name==='gateway'?'重启网关期间聊天会断几秒，进行中的回复会中断。':'大约几秒，期间这个功能用不了。','重启',false,function(){ rs.innerHTML='<i class="pg-spin"></i>重启中…'; act(s.name,'restart','重启').then(close,close); }); });
         if(sp) sp.addEventListener('click',function(){ confirmBox(win,'停止'+esc(s.label||s.name)+'？',s.name==='gateway'||s.name==='nginx'?'停了这个，小手机就连不上后台了，要去服务器上手动启动。':'停了以后要手动启动。','停止',true,function(){ close(); act(s.name,'stop','停止'); }); });
         if(go2) go2.addEventListener('click',function(){ go2.innerHTML='<i class="pg-spin"></i>启动中…'; act(s.name,'start','启动').then(close,close); }); }); return; }
+    /* [位置:phone-pages.js·pulseSetup term] [终端控制台子页] [2026-11-28：后台页服务列表下方增加终端控制台，执行服务器命令并实时展示输出与退出码] [注释时间 2026-11-28] */
+    if(k==='term'){
+      var tp=sub(win,'终端控制台',
+        '<div class="bk-term">'+
+          '<div class="bk-tchips">'+['pm2 status','git status -s','free -h','df -h /'].map(function(c){ return '<button type="button" class="tap" data-tc="'+esc(c)+'">'+esc(c)+'</button>'; }).join('')+'</div>'+
+          '<textarea class="pg-in mono bk-tin" id="bkCmd" rows="2" placeholder="输入命令（默认项目根目录）"></textarea>'+
+          '<div class="pg-bts" style="padding:10px 0 12px"><button class="pg-btn tap" type="button" id="bkClr">清空</button><button class="pg-btn pri tap" type="button" id="bkRun">执行</button></div>'+
+          '<pre class="bk-tout" id="bkOut">准备就绪。</pre>'+
+        '</div>',{right:'<span class="pg-cb ghost"></span>'});
+      var cmdEl=tp.querySelector('#bkCmd'), outEl=tp.querySelector('#bkOut'), runBtn=tp.querySelector('#bkRun'), clrBtn=tp.querySelector('#bkClr'), busy=false;
+      function execCmd(c){
+        var cmd=String(c||'').trim();
+        if(!cmd){ buzz([20,30,20]); cmdEl.focus(); return; }
+        if(busy) return;
+        busy=true; runBtn.classList.add('busy'); runBtn.innerHTML='<i class="pg-spin"></i>执行中…';
+        outEl.textContent='$ '+cmd+'\n执行中…';
+        P.net.post(PB+'terminal/exec',{command:cmd}).then(function(r2){
+          busy=false; runBtn.classList.remove('busy'); runBtn.textContent='执行';
+          var parts=['$ '+cmd];
+          if(r2&&r2.stdout) parts.push(r2.stdout.replace(/\n$/,''));
+          if(r2&&r2.stderr) parts.push('[stderr]\n'+r2.stderr.replace(/\n$/,''));
+          var ms=r2&&r2.duration_ms!=null?((r2.duration_ms/1000).toFixed(2)+'s'):'';
+          parts.push('[退出码 '+(r2&&r2.exit_code!=null?r2.exit_code:'?')+(ms?' · '+ms:'')+']');
+          outEl.textContent=parts.join('\n\n');
+          buzz(r2&&r2.ok?[8,30,8]:[20,30,20]);
+        },function(e){
+          busy=false; runBtn.classList.remove('busy'); runBtn.textContent='执行';
+          outEl.textContent='$ '+cmd+'\n\n执行失败：'+String((e&&e.message)||'网络错误');
+          buzz([20,30,20]);
+        });
+      }
+      runBtn.addEventListener('click',function(){ execCmd(cmdEl.value); });
+      clrBtn.addEventListener('click',function(){ cmdEl.value=''; outEl.textContent='准备就绪。'; buzz(5); });
+      cmdEl.addEventListener('keydown',function(e){ if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){ e.preventDefault(); execCmd(cmdEl.value); } });
+      tp.addEventListener('click',function(e){ var c=e.target.closest('[data-tc]'); if(!c) return; cmdEl.value=c.dataset.tc; buzz(5); execCmd(c.dataset.tc); });
+      return;
+    }
     if(D&&k[0]==='a'){ var a=D.alerts[i];
       if(a.type==='capacity'){ openLimit(a); return; }
       sheet(win,esc(a.title||a.type),'<div class="pg-g">'+r({t:'类型',v:esc(a.type)})+(a.session_name?r({t:'会话',v:esc(a.session_name)}):'')+(a.token_used?r({t:'上下文',v:Math.round(a.token_used/1000)+'k / '+Math.round((a.token_limit||0)/1000)+'k'}):'')+r({t:'详情',s:esc(a.desc||'')})+'</div>'); return; }
@@ -3903,22 +4372,34 @@ var LDEF=P.chatTheme.SCHEMA.look;
 var AIC=['#f6f9ff','#fdf1f4','#fff7ea','#2f3447'];   /* [位置:phone-pages.js·AIC] [他的气泡推荐色] [10-31 四轮：推荐色减到 4 个，加最近用 2 + ＋ 刚好一行（去掉跟默认淡蓝白几乎一样的纯白、薄荷绿）] [注释时间 2026-10-31 四轮] */
 /* [位置:phone-pages.js·migLook/bgType] [形状档与背景类型分到两边] [2026-11-06：公共也要分两边，只是各自的公共——形状档、背景类型都要每边一套。老数据只有全局 bs，迁移时两边都取它；背景类型没存过就按「有没有图案」推断：有图案的边=图案，没有=实色] [注释时间 2026-11-06] */
 function migLook(o){
-  var bs=(o.bs==='sms'||o.bs==='hsq'||o.bs==='tailsvg')?o.bs:'def';
+  if(o.bs==='hsq') o.bs='sms';
+  var bs=(o.bs==='sms'||o.bs==='tailsvg')?o.bs:'def';
   ['ai','me'].forEach(function(s){
-    if(o[s+'Bs']!=='def'&&o[s+'Bs']!=='sms'&&o[s+'Bs']!=='hsq'&&o[s+'Bs']!=='tailsvg') o[s+'Bs']=bs;   /* [2026-11-17 批5 修] 白名单补 hsq：批2 E4 加档时这里漏了，存了 hsq 的配置每次 lookLoadSaved 都被打回旧档（形状档「存不住」） */
+    if(o[s+'Bs']==='hsq') o[s+'Bs']='sms';
+    if(o[s+'Bs']!=='def'&&o[s+'Bs']!=='sms'&&o[s+'Bs']!=='tailsvg') o[s+'Bs']=bs;
+    if(o[s+'SmsR']==null) o[s+'SmsR']=5;
+    if(o[s+'Av']==null) o[s+'Av']=(o.av==null?1:(o.av?1:0));
     if(o[s+'BgType']!=='pat'&&o[s+'BgType']!=='solid') o[s+'BgType']=((o[s+'Pat']&&o[s+'Pat']!=='none')?'pat':'solid');
     /* [位置:phone-pages.js·migLook] [气泡间距分到两边] [2026-11-10：内边距/外边距原来是他的和我的共用一份（bpad/bgap），现在每边一套（aiPad/mePad/aiGap/meGap）。老数据没有新键时两边都取老的共用值，升级后观感零变化] [注释时间 2026-11-10] */
     if(o[s+'Pad']==null) o[s+'Pad']=o.bpad||8;
     if(o[s+'Gap']==null) o[s+'Gap']=(o.bgap==null?4:o.bgap);
     if(o[s+'MaxW']==null) o[s+'MaxW']=(s==='ai'?90:80);
   });
-  if(o.avPos!=='top'&&o.avPos!=='side') o.avPos='top';
+  /* [位置:phone-pages.js·migLook 老输入框皮肤迁移] [2026-11-26：旧皮肤 glass/moon 自动无损转换为新 DIY 参数] */
+  if(o.ib&&o.ibCustom==null){
+    if(o.ib==='glass'){ Object.assign(o,{ibCustom:1,ibBm:'full',ibLs:'solid',ibLw:0.5,ibLo:65,ibLc:'#ffffff',ibBgType:'solid',ibBg:'#ffffff',ibA:32,ibBl:20,ibSh:12}); }
+    else if(o.ib==='moon'){ Object.assign(o,{ibCustom:1,ibBm:'line',ibLs:'solid',ibLw:1,ibLo:30,ibLc:'',ibBgType:'solid',ibBg:'',ibA:0,ibBl:0,ibSh:0}); }
+    else { o.ibCustom=0; }
+    delete o.ib;
+  }
+  if(o.ibCustom==null) o.ibCustom=0;
   return o;
 }
 function bgType(o,s){ o=o||P.lookV; var t=o[s+'BgType']; return (t==='pat'||t==='solid')?t:((o[s+'Pat']&&o[s+'Pat']!=='none')?'pat':'solid'); }
+function ibPhDef(V){ var fs=(V&&V.fs)||15; return Math.round(Math.min(26,Math.max(20,fs*1.48))); }
 P.lookV=migLook(P.lookV||(function(){ var o=Object.assign({},LDEF); try{ var o1=P.chatTheme.read(); if(o1&&o1.look) Object.assign(o,o1.look); }catch(e){} return o; })());   /* [2026-11-14 收拢] 本机读取改走 P.chatTheme（ph.chattheme.v1·look 段，旧键读时迁移） */
 P.lookApply=function(){ var V=P.lookV, rs=document.documentElement.style;
-  rs.setProperty('--hsq-ai',(V.aiHsqR==null?11:V.aiHsqR)+'px'); rs.setProperty('--hsq-me',(V.meHsqR==null?11:V.meHsqR)+'px');   /* [2026-11-17] 两方两圆方角变量：look 载入/恢复自定义主题（lookLoadSaved 只走这里、不走 bubble.applyVars）也要刷；与 phone-bubble.js·applyVars 同源双写 */
+  rs.setProperty('--sms-ai',(V.aiSmsR==null?5:V.aiSmsR)+'px'); rs.setProperty('--sms-me',(V.meSmsR==null?5:V.meSmsR)+'px');   /* [2026-11-26] 经典收角方角变量：与 phone-bubble.js·applyVars 同源双写 */
   rs.setProperty('--tk-ai-a',String(V.aiA/100)); rs.setProperty('--tk-me-a',String(V.meA/100));
   /* [位置:phone-pages.js·lookApply 背景模糊] [模糊两种背景都生效] [2026-11-10：图案透明度调低后，图案下面那层会透出聊天背景；模糊挪成两种背景共用，图案模式也能把图案下面那层糊掉（原 11-06 图案模式模糊归零的限制取消）] [注释时间 2026-11-10] */
   rs.setProperty('--tk-ai-bl',V.aiBl+'px'); rs.setProperty('--tk-me-bl',V.meBl+'px');
@@ -3931,9 +4412,16 @@ P.lookApply=function(){ var V=P.lookV, rs=document.documentElement.style;
   rs.setProperty('--bpad-ai',(V.aiPad||8)+'px'); rs.setProperty('--bpad-me',(V.mePad||8)+'px'); rs.setProperty('--bgap-ai',(V.aiGap==null?4:V.aiGap)+'px'); rs.setProperty('--bgap-me',(V.meGap==null?4:V.meGap)+'px');   /* [2026-11-10] 内/外边距每边一套 */
   rs.setProperty('--bmaxw-ai',(V.aiMaxW==null?90:V.aiMaxW)+'%'); rs.setProperty('--bmaxw-me',(V.meMaxW==null?80:V.meMaxW)+'%');
   rs.setProperty('--ibr',(V.ibr==null?21:V.ibr)+'px'); rs.setProperty('--ibh',(V.ibh==null?44:V.ibh)+'px');
+  if(V.ibPhFs&&V.ibPhFs>0) rs.setProperty('--ib-phfs',V.ibPhFs+'px'); else rs.removeProperty('--ib-phfs');
   var D=P.D||document.getElementById('device'); if(D){ D.classList.toggle('tkbl-ai',V.aiBl>0); D.classList.toggle('tkbl-me',V.meBl>0);
     D.classList.toggle('bgp-ai',bgType(V,'ai')==='pat'); D.classList.toggle('bgp-me',bgType(V,'me')==='pat');   /* [2026-11-06 图案背景] 图案模式：该边气泡不铺实色底（phone-bubble.css） */
-    D.setAttribute('data-ib',V.ib||'def'); D.setAttribute('data-av',(V.av==null||V.av)?'1':'0'); D.setAttribute('data-avpos',V.avPos==='side'?'side':'top'); }   /* 形状档不再挂 #device（11-06 起挂到每个气泡自己身上，两边各一套） */
+    var _aiBs=(V.aiBs==='sms'||V.aiBs==='tailsvg')?V.aiBs:'def', _meBs=(V.meBs==='sms'||V.meBs==='tailsvg')?V.meBs:'def';
+    var _aiAv=(V.aiAv==null?(V.av==null||V.av):!!V.aiAv)?'1':'0', _meAv=(V.meAv==null?(V.av==null||V.av):!!V.meAv)?'1':'0';
+    D.setAttribute('data-bs-ai',_aiBs); D.setAttribute('data-bs-me',_meBs);
+    D.setAttribute('data-av-ai',_aiAv); D.setAttribute('data-av-me',_meAv);
+    D.setAttribute('data-av',(_aiAv==='1'||_meAv==='1')?'1':'0'); D.setAttribute('data-ib-rows',V.ibTwoRow?'2':'1'); D.removeAttribute('data-avpos'); D.removeAttribute('data-ib'); }
+  if(P.bubble&&P.bubble.ibRefresh) P.bubble.ibRefresh();
+  try{ window.dispatchEvent(new CustomEvent('ph-ibtworow')); }catch(e){}
   if(P.lookDraftEl&&P.lookDraftEl._chk) P.lookDraftEl._chk(); };   /* [2026-11-05 所有改动路径（滑杆/选卡/颜色/背景）最后都经 lookApply，在这里通知设置子页重算「有没有未保存修改」] */
 /* [位置:phone-pages.js·lookPut/lookLoadSaved/lookFlush] [look 配置的存取：草稿 / 已保存分开] [2026-11-05：月夜玻璃设置子页改成「点保存才落盘」。子页开着（P.lookDraftEl 还在 DOM 里）时 lookPut 只改内存+样式，不写 localStorage、不上云；主题页（字体字号）和其它没草稿的场合照旧改完即存并 1 秒后上云。lookFlush=点保存时整份写本机（写不进会抛错）；lookLoadSaved=丢掉草稿、从本机已保存的重读（原地改 P.lookV，别处拿着引用也跟着变）] [注释时间 2026-11-05] */
 function lookDrafting(){ return !!(P.lookDraftEl&&P.lookDraftEl.isConnected); }
@@ -3945,7 +4433,7 @@ function bubG(){ return P.bubble?P.bubble.get():{me:'#7298d6',ai:'#f6f9ff',r:15,
 function bubS(o){ if(P.bubble) P.bubble.set(o); P.lookApply(); }
 function bgName(){ var g=bubG(); if(!g.bg) return '跟随桌面'; if(g.bg==='img') return '自己的照片'; return (P.bubble&&P.bubble.BG[g.bg])?P.bubble.BG[g.bg][0]:'跟随桌面'; }
 function swRow(side,title){ return '<div class="pg-r col lk-c" data-side="'+side+'"><span class="rt"><b>'+title+'</b></span><div class="th-sw"></div></div>'; }
-function inkRow(side){ return '<div class="pg-r lk-i" data-side="'+side+'"><span class="rt"><b>文字颜色</b></span><span class="lk-ink"><button type="button" class="tap lk-auto">自动</button><button type="button" class="tap lk-pick" aria-label="自己调文字颜色"><i></i></button></span></div>'; }
+function inkRow(side){ return '<div class="pg-r col lk-i" data-side="'+side+'"><span class="rt"><b>文字颜色</b></span><div class="lk-inkrow"><div class="th-sw lk-inksw"></div><span class="lk-ink"><button type="button" class="tap lk-auto">自动</button><button type="button" class="tap lk-pick" aria-label="自己调文字颜色"><i></i></button></span></div></div>'; }
 /* [位置:phone-pages.js·frRow] [线框颜色行] [照 inkRow 同构（.lk-i.lf）：跟随=空值走气泡色；pick 弹 colorSheet。class 带 lf 区分文字色行（paint/click 分支都按 .lf 先截）] [注释时间 2026-11-02] */
 function frRow(side){ return '<div class="pg-r lk-i lf" data-side="'+side+'"><span class="rt"><b>线框颜色</b></span><span class="lk-ink"><button type="button" class="tap lk-auto">跟随气泡色</button><button type="button" class="tap lk-pick" aria-label="自己调线框颜色"><i></i></button></span></div>'; }
 function pfRow(side){ return '<div class="pg-r lk-i pf" data-side="'+side+'"><span class="rt"><b>图案颜色</b></span><span class="lk-ink"><button type="button" class="tap lk-auto">跟随气泡色</button><button type="button" class="tap lk-pick" aria-label="自己调图案颜色"><i></i></button></span></div>'; }   /* [2026-11-02 图案颜色行：结构同 frRow，class=pf 区分（click 分支在 lf 前拦）] */
@@ -3962,22 +4450,27 @@ function bgtHTML(p){ var bt=bgType(P.lookV,p);
 /* [位置:phone-pages.js·lookTopHTML] [顶部固定区：按页签分三段预览 + AI的/我的 + 两边同步] [2026-11-06：气泡页只预览这一边的气泡、输入框页只预览输入框、聊天背景页给整张；「AI 的 / 我的」和「两边同步」都固定，同步单独占一行] [注释时间 2026-11-06] */
 function lookTopHTML(){ var CAT='<path d="M12 5c.67 0 1.35.09 2 .26 1.78-2 5.03-2.84 6.42-2.26 1.4.58-.42 7-.42 7 .57 1.07 1 2.24 1 3.44C21 17.9 16.97 21 12 21s-9-3-9-7.56c0-1.25.5-2.4 1-3.44 0 0-1.89-6.42-.5-7 1.39-.58 4.72.23 6.5 2.23A9.04 9.04 0 0 1 12 5Z"/><path d="M8 14v.5"/><path d="M16 14v.5"/><path d="M11.25 16.25h1.5L12 17l-.75-.75Z"/>',
   PLANE='<path d="M22 2 11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/>', V=P.lookV;
+  var aLt=(P.names&&P.names.letter)?P.names.letter('ai'):'助', uLt=(P.names&&P.names.letter)?P.names.letter('me'):'用';
   /* [位置:phone-pages.js·lookTopHTML 图标] [预览发送键独立类名] [2026-11-02截图：预览发送键蓝球没飞机——按钮借用真机 .tk-send 类名，被真机发送键的规则群（反色/字号/!important 一族）波及，环境一变图标就丢；换独立 .lk-send/.lk-plus 与真机规则彻底脱钩，svg 加显式 width/height 属性兜底（不依赖任何 CSS）；组尾 .tail 直接在预览 HTML 里标，与真机渲染链标尾同口径] [注释时间 2026-11-02] */
-  var aNm=(P.names&&P.names.ai)?P.names.ai():'助手', uNm=(P.names&&P.names.me)?P.names.me():'用户', aLt=(P.names&&P.names.letter)?P.names.letter('ai'):'助', uLt=(P.names&&P.names.letter)?P.names.letter('me'):'用';
-  var HD_AI='<div class="lk-hd"><i>'+esc(aLt)+'</i><span class="lk-nt"><span class="lk-nm">'+esc(aNm)+' · </span><span class="lk-tm">11.02  10:00</span></span></div>', HD_ME='<div class="lk-hd me"><i>'+esc(uLt)+'</i><span class="lk-nt"><span class="lk-nm">'+esc(uNm)+' · </span><span class="lk-tm">11.02  10:01</span></span></div>';
-  var B_AI='<div class="b ai first">今天也要好好吃饭。</div><div class="b ai tail">晚饭想吃什么呀？</div>', B_ME='<div class="b me first tail">知道啦</div>';
+  var CHK='<svg class="tk-chk" viewBox="0 0 18 12" aria-hidden="true"><path d="M1.5 6.5 4.8 9.8 11.2 2.4"/><path d="M6.2 6.5 9.5 9.8 15.9 2.4"/></svg>';
+  var HD_AI='<div class="lk-hd"><i>'+esc(aLt)+'</i></div>', HD_ME='<div class="lk-hd me"><i>'+esc(uLt)+'</i></div>';
+  var B_AI='<div class="tk-brow ai"><i class="tk-bav">'+esc(aLt)+'</i><div class="b ai first">今天也要好好吃饭。</div></div>'+
+           '<div class="tk-brow ai"><i class="tk-bav">'+esc(aLt)+'</i><div class="b ai tail">晚饭想吃什么呀？</div></div>';
+  var B_ME='<div class="tk-brow me"><i class="tk-bav me">'+esc(uLt)+'</i><div class="b me first">知道啦<span class="tk-bt">1min ago'+CHK+'</span></div></div>'+
+           '<div class="tk-brow me"><i class="tk-bav me">'+esc(uLt)+'</i><div class="b me tail">晚上想吃番茄牛腩<span class="tk-bt">just now'+CHK+'</span></div></div>';
+  var ST_AI='<div class="lk-stamp ai">今天 10:00</div>', ST_ME='<div class="lk-stamp me">今天 10:01</div>', ST_BG='<div class="lk-stamp both">今天 10:00</div>';
   var G_AI='<div class="lk-grp ai">'+HD_AI+'<div class="lk-col">'+B_AI+'</div></div>', G_ME='<div class="lk-grp me">'+HD_ME+'<div class="lk-col">'+B_ME+'</div></div>';
-  var IB='<div class="lk-ibw"><button class="lk-plus" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22">'+CAT+'</svg></button><div class="field"><span>随便聊聊…</span><button class="lk-send" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20">'+PLANE+'</svg></button></div></div>';
+  var IB='<div class="lk-ibw"><button class="lk-plus" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20">'+CAT+'</svg></button><div class="field"><span>Say something...</span><button class="lk-send" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 24 24" width="19" height="19">'+PLANE+'</svg></button></div></div>';
   return '<div class="lk-top">'+
     /* 页签 0 · 气泡：只显当前这一边的气泡（切边时整块换） */
     '<div class="lk-pvw on" data-pvw="0"><div class="th-pv lk-pv bb-pv lk-pvbub" id="thPv">'+
-      '<div class="lk-ms lk-sd-ai">'+G_AI+'</div>'+
-      '<div class="lk-ms lk-sd-me">'+G_ME+'</div>'+
+      '<div class="lk-ms lk-sd-ai">'+ST_AI+G_AI+'</div>'+
+      '<div class="lk-ms lk-sd-me">'+ST_ME+G_ME+'</div>'+
     '</div></div>'+
     /* 页签 1 · 输入框：只显输入栏 */
     '<div class="lk-pvw" data-pvw="1"><div class="th-pv lk-pv bb-pv lk-pvib">'+IB+'</div></div>'+
     /* 页签 2 · 聊天背景：整张（两边气泡 + 输入栏） */
-    '<div class="lk-pvw" data-pvw="2"><div class="th-pv lk-pv bb-pv"><div class="lk-ms">'+G_AI+G_ME+'</div>'+IB+'</div></div>'+
+    '<div class="lk-pvw" data-pvw="2"><div class="th-pv lk-pv bb-pv"><div class="lk-ms">'+ST_BG+G_AI+G_ME+'</div>'+IB+'</div></div>'+
   '</div>'+
   '<div class="lk-sidebar">'+
     '<div class="lk-sidewrap">'+seg(['AI 的','我的'],0).replace('class="pg-seg"','class="pg-seg lk-side"')+'</div>'+
@@ -3985,8 +4478,9 @@ function lookTopHTML(){ var CAT='<path d="M12 5c.67 0 1.35.09 2 .26 1.78-2 5.03-
   /* [2026-11-06] 两边同步单独一行，放在切边行下面 */
   '<div class="lk-syncbar"><span class="lk-synclab">两边同步</span><span class="lk-syncd">开着时改一边，另一边跟着变</span><button type="button" class="pg-sw'+(V.sync?' on':'')+'" data-tg="lksync" role="switch" aria-checked="'+(V.sync?'true':'false')+'" aria-label="两边同步"></button></div>'; }   /* [2026-11-16 批2 E8] 描述改新语义：只同步开启之后的改动 */
 /* [位置:phone-pages.js·lkOpts] [选择卡（迷你示意+名字，横排）] [2026-11-02：气泡样式 / 输入框选择器用；attr=写进按钮的 data 属性名；ico=示意块 class（形状在 phone-pages.css·lk-opts）] [注释时间 2026-11-02] */
-var BS_LIST=[['def','默认圆角','lk-sh-d'],['sms','经典收角','lk-sh-s'],['hsq','两方两圆','lk-sh-h'],['tailsvg','小尾巴','lk-sh-v']];   /* [2026-11-02对比后定留 SVG 版（fc24b78 iMessage 弯尾），CSS 版已删；2026-11-16 批2 E4 加两方两圆 hsq（AI 左角方/我右角方，示意图标 lk-sh-h 见 phone-pages.css）] */
-var IB_LIST=[['def','胶囊','lk-ibo'],['glass','玻璃','lk-ibo lk-ibo-g'],['moon','月光河','lk-ibo lk-ibo-m']];
+var BS_LIST=[['def','默认圆角','lk-sh-d'],['sms','经典收角','lk-sh-s'],['tailsvg','小尾巴','lk-sh-v']];   /* [2026-11-26：删「两方两圆」，保留默认圆角 / 经典收角 / 小尾巴三档] */
+var IB_BM=[['none','无','lk-bm-n'],['full','全包边','lk-bm-f'],['line','下划线','lk-bm-l'],['tb','上下线','lk-bm-tb']];
+var IB_LS=[['solid','单线','lk-fr-s'],['dash','虚线','lk-fr-d'],['wave','波浪','lk-fr-w'],['double','双线','lk-fr-db']];
 /* [位置:phone-pages.js·LW_LIST] [线框样式四选] [图标 lk-fr-* 在 phone-pages.css（小方块示意：无=斜杠框/单线=实线框/虚线=dashed/波浪=内嵌波形）；data 属性名带角色（data-lsai/data-lsme）——lkOpts 的 attr 直接拼值，两个角色的组不能同名] [注释时间 2026-11-02] */
 var LW_LIST=[['none','无','lk-fr-n'],['solid','单线','lk-fr-s'],['dash','虚线','lk-fr-d'],['wave','波浪','lk-fr-w']];
 /* [位置:phone-pages.js·PAT_LIST] [图案底纹十选] [图标 lk-pt-* 在 phone-pages.css（dataURI 小 SVG，色调统一灰蓝）；「无」复用线框斜杠框 lk-fr-n；缺省=不铺图案] [注释时间 2026-11-02] */
@@ -4033,14 +4527,16 @@ function lkOpts(list,cur,attr){ return '<div class="pg-r col"><div class="lk-opt
 /* [位置:phone-pages.js·sideSec] [一边气泡的完整设置] [2026-11-06 定的层级：外形（这一边的气泡共用：形状档·圆角·阴影·描边）→ 背景（实色 or 图案，二选一）→ 文字颜色。原来「颜色」和「图案」是两组并列、能同时存在且互相盖，形状档又被排到整页末尾，所以看着矛盾] [注释时间 2026-11-06] */
 function sideSec(s){ var V=P.lookV, p=s, up=s==='ai'?'Ai':'Me', g=bubG(), bt=bgType(V,p);
   var R=(p==='ai'?g.aiR:g.meR)||15;
+  var avOn=(V[p+'Av']==null?(V.av==null?true:!!V.av):!!V[p+'Av']);
   return grp('外形',[
       lkOpts(BS_LIST,V[p+'Bs']||'def','data-bs'+p),
-      /* [位置:phone-pages.js·sideSec hsq 方角滑杆] [两方两圆专用「方角」固定值] [11-17：「加一个方角固定值…选两方两圆的时候才有」——行显隐 paint 按 data-hsq 切（值保留，切档不丢）；存 look 段 aiHsqR/meHsqR 缺省 11，滑杆接线在 lookSetup input/change 分支] [注释时间 2026-11-17] */
-      '<div class="pg-r col lk-hsqrow" data-hsq="'+p+'"'+((V[p+'Bs']||'def')!=='hsq'?' hidden':'')+'>'+slider('lk'+p+'HsqR','方角',V[p+'HsqR']==null?11:V[p+'HsqR'],0,16,0.5,'px')+'</div>',
+      /* [位置:phone-pages.js·sideSec sms 方角滑杆] [经典收角专用「方角」半径] [2026-11-26：只在经典收角（sms）时显示，控制连发贴合内角半径，存 look 段 aiSmsR/meSmsR 缺省 5] */
+      '<div class="pg-r col lk-hsqrow" data-hsq="'+p+'"'+((V[p+'Bs']||'def')!=='sms'?' hidden':'')+'>'+slider('lk'+p+'SmsR','方角',V[p+'SmsR']==null?5:V[p+'SmsR'],0,16,0.5,'px')+'</div>',
       slider('lk'+p+'R','圆角',R,4,24,1,'px'),
       slider('lk'+p+'Sh','阴影',V[p+'Sh'],0,60,1,'pc'),
       lkOpts(LW_LIST,V[p+'Ls']||'none','data-ls'+p),
-      '<div class="pg-r col lk-lfrows" data-lfs="'+p+'"'+((V[p+'Ls']||'none')==='none'?' hidden':'')+'>'+slider('lk'+up+'Lw','线框粗细',V[p+'Lw']==null?2:V[p+'Lw'],1,4,1,'px')+'<div class="lk-ldw" data-ldw="'+p+'"'+(/^(dash|wave)$/.test(V[p+'Ls']||'')?'':' hidden')+'>'+slider('lk'+up+'Ld','线条疏密（右边更密）',V[p+'Ld']==null?50:V[p+'Ld'],10,100,1,'')+'</div>'+slider('lk'+up+'Lo','线框透明度',V[p+'Lo']==null?100:V[p+'Lo'],0,100,1,'pc')+frRow(p)+'</div>'   /* [2026-11-16 批2 E7] 线框透明度：存 aiLo/meLo（0-100 缺省 100），实色/虚线/波浪三档都吃（drawFrame/svgShape 的 stroke-opacity） */
+      '<div class="pg-r col lk-lfrows" data-lfs="'+p+'"'+((V[p+'Ls']||'none')==='none'?' hidden':'')+'>'+slider('lk'+up+'Lw','线框粗细',V[p+'Lw']==null?2:V[p+'Lw'],1,4,1,'px')+'<div class="lk-ldw" data-ldw="'+p+'"'+(/^(dash|wave)$/.test(V[p+'Ls']||'')?'':' hidden')+'>'+slider('lk'+up+'Ld','线条疏密（右边更密）',V[p+'Ld']==null?50:V[p+'Ld'],10,100,1,'')+'</div>'+slider('lk'+up+'Lo','线框透明度',V[p+'Lo']==null?100:V[p+'Lo'],0,100,1,'pc')+frRow(p)+'</div>',   /* [2026-11-16 批2 E7] 线框透明度：存 aiLo/meLo（0-100 缺省 100），实色/虚线/波浪三档都吃（drawFrame/svgShape 的 stroke-opacity） */
+      r({t:'显示头像',tg:1,tgname:'lkav'+p,on:avOn})
     ],null,0)+
   grp('气泡间距',[slider('lk'+up+'Pad','内边距',V[p+'Pad']==null?8:V[p+'Pad'],4,18,1,'px'),slider('lk'+up+'Gap','外边距',V[p+'Gap']==null?4:V[p+'Gap'],0,20,1,'px'),slider('lk'+up+'MaxW','气泡最大宽度',V[p+'MaxW']==null?(p==='ai'?90:80):V[p+'MaxW'],50,100,1,'pc')],null,1)+
   grp('背景',[
@@ -4049,97 +4545,388 @@ function sideSec(s){ var V=P.lookV, p=s, up=s==='ai'?'Ai':'Me', g=bubG(), bt=bgT
       '<div class="lk-patbox" data-patw="'+p+'"'+(bt==='pat'?'':' hidden')+'>'+patGridHTML(p)+'<div class="pg-r col lk-pfrows" data-pfs="'+p+'">'+patBodyHTML(p)+'</div></div>',
       inkRow(s)
     ],null,2); }
+/* [位置:phone-pages.js·ibSec] [输入框完整 DIY 面板] [2026-11-26：删旧三选预设，默认跟随 AI 气泡，开放外形/边框（无·全包边·短下划线·上下线 × 单线·虚线·波浪·双线）/背景（实色·图案·透明度·模糊）/文字与图标色，以及一键跟随与恢复默认] */
+function ibPatGridHTML(){
+  var V=P.lookV, B=P.bubble, cur=V.ibPat||'none', g=(cur==='gen'&&B&&B.genParse)?B.genParse(V.ibPatG):null, st=g?g.style:'';
+  var h='<div class="pg-r col"><div class="lk-pats lk-ibpats">';
+  h+='<button type="button" class="tap'+(cur==='none'?' on':'')+'" data-ibpg="none"><i class="lk-pnone"></i><span>无</span></button>';
+  (B?B.GEN:[]).forEach(function(o){
+    h+='<button type="button" class="tap'+((cur==='gen'&&st===o[0])?' on':'')+'" data-ibpg="'+o[0]+'"><i style="background-image:'+B.patURI(o[3],18)+';background-size:18px 18px"></i><span>'+o[1]+'</span></button>';
+  });
+  h+='</div></div>';
+  return h;
+}
+function ibSec(){
+  var V=P.lookV, bm=V.ibBm||'full', ls=V.ibLs||'solid', bt=V.ibBgType==='pat'?'pat':'solid';
+  var bgt='<div class="pg-r col lk-bgt lk-ibbgt"><div class="lk-opts">'+
+    '<button type="button" class="tap'+(bt==='solid'?' on':'')+'" data-ibbgt="solid"><i class="lk-bgs"></i><span>实色</span></button>'+
+    '<button type="button" class="tap'+(bt==='pat'?' on':'')+'" data-ibbgt="pat"><i class="lk-bgp"></i><span>图案</span></button></div></div>';
+  return '<div class="lk-ibbar">'+
+      '<button type="button" class="tap lk-ibact'+(!V.ibCustom?' on':'')+'" data-ibfollow="1">跟随 AI 气泡</button>'+
+      '<button type="button" class="tap lk-ibact" data-ibreset="1">恢复默认</button>'+
+    '</div>'+
+    grp('外形',[
+      r({t:'默认两行输入',s:'初始展开为上下两行，猫猫与发送键收在框内底部',tg:1,tgname:'lkib2r',on:!!V.ibTwoRow}),
+      slider('lkIBr','圆角',V.ibr==null?21:V.ibr,0,32,1,'px'),
+      slider('lkIBh','高度',V.ibh==null?44:V.ibh,38,64,1,'px'),
+      slider('lkIBsh','阴影',V.ibSh==null?8:V.ibSh,0,60,1,'pc')
+    ],null,0)+
+    grp('边框',[
+      lkOpts(IB_BM,bm,'data-ibbm'),
+      '<div class="pg-r col lk-ibfr"'+(bm==='none'?' hidden':'')+'>'+
+        lkOpts(IB_LS,ls,'data-ibls')+
+        slider('lkIBlw','边框粗细',V.ibLw==null?0.5:V.ibLw,0.5,4,0.5,'px')+
+        '<div class="lk-ibldw"'+(ls==='dash'||ls==='wave'?'':' hidden')+'>'+slider('lkIBld','线条疏密（右边更密）',V.ibLd==null?50:V.ibLd,10,100,1,'')+'</div>'+
+        slider('lkIBlo','边框透明度',V.ibLo==null?14:V.ibLo,0,100,1,'pc')+
+        '<div class="pg-r lk-i iblc"><span class="rt"><b>边框颜色</b></span><span class="lk-ink"><button type="button" class="tap lk-auto">自动</button><button type="button" class="tap lk-pick" aria-label="自己调边框颜色"><i></i></button></span></div>'+
+      '</div>'
+    ],null,1)+
+    grp('背景',[
+      bgt,
+      '<div class="lk-ibsol"'+(bt==='pat'?' hidden':'')+'>'+
+        '<div class="pg-r col lk-ibc"><span class="rt"><b>背景颜色</b></span><div class="th-sw"></div></div>'+
+        slider('lkIBa','透明度',V.ibA==null?62:V.ibA,0,100,1,'pc')+
+        slider('lkIBbl','背景模糊',V.ibBl==null?0:V.ibBl,0,28,1,'px')+
+      '</div>',
+      '<div class="lk-ibpat"'+(bt==='pat'?'':' hidden')+'>'+
+        ibPatGridHTML()+
+        slider('lkIBps','图案大小',V.ibPatS==null?22:V.ibPatS,10,44,1,'px')+
+        slider('lkIBpo','图案透明度',V.ibPatO==null?100:V.ibPatO,0,100,1,'pc')+
+        slider('lkIBblP','背景模糊',V.ibBl==null?0:V.ibBl,0,28,1,'px')+
+      '</div>'
+    ],null,2)+
+    grp('文字与图标',[
+      slider('lkIBphfs','引导字大小',V.ibPhFs>0?V.ibPhFs:ibPhDef(V),12,32,1,'px'),
+      '<div class="pg-r col lk-i ibink"><span class="rt"><b>文字颜色</b></span><div class="lk-inkrow"><div class="th-sw lk-ibinksw"></div><span class="lk-ink"><button type="button" class="tap lk-auto">自动</button><button type="button" class="tap lk-pick" aria-label="自己调输入框文字颜色"><i></i></button></span></div></div>',
+      '<div class="pg-r lk-i ibbtn"><span class="rt"><b>按钮图标色</b></span><span class="lk-ink"><button type="button" class="tap lk-auto">跟随 AI</button><button type="button" class="tap lk-pick" aria-label="自己调按钮图标颜色"><i></i></button></span></div>'
+    ],null,3);
+}
 /* [位置:phone-pages.js·lookTopHTML/lookBottomHTML] [固定区拆两处：顶部=预览+切边行，底部=页签导航] [2026-11-06：页签放到底部做导航栏；「AI 的 / 我的」留顶部固定；「两边同步」单独一行放在切边行下面] [注释时间 2026-11-06] */
 /* [位置:phone-pages.js·lookBottomHTML] [底部页签导航] [2026-11-06：气泡 / 输入框 / 聊天背景放到底部做导航栏] [注释时间 2026-11-06] */
 function lookBottomHTML(){ return '<div class="lk-tabbar">'+seg(['气泡','输入框','聊天背景'],0).replace('class="pg-seg"','class="pg-seg lk-tabs"')+'</div>'; }
-function lookBubbleHTML(){ var g=bubG(), veil=g.veil||0, cur=g.bg||'', V=P.lookV, avOn=(V.av==null?true:!!V.av);
+function lookBubbleHTML(){ var g=bubG(), veil=g.veil||0, cur=g.bg||'', V=P.lookV;
   return '<div class="pg-pane on">'+
-      /* [2026-11-06] 切边条与同步开关都在顶部槽（lookTopHTML），这里只剩两边的面板；面板用 .lk-pane 跟页签的 .pg-pane 区分 */
+      /* [2026-11-06] 切边条与同步开关都在顶部槽（lookTopHTML），这里只剩两边的面板；[2026-11-26] 头像开关已收拢进各自角色面板，删除底部多余「其它」分组 */
       '<div class="lk-pane on">'+sideSec('ai')+'</div><div class="lk-pane">'+sideSec('me')+'</div>'+
-      /* [位置:phone-pages.js·头像开关] [显示消息头像 + 头像位置] [2026-11-02：气泡主题里加开关；2026-11-23：紧跟加「头像位置」二选一（消息上方 / 气泡左侧），关闭显示头像时置灰不可点] [注释时间 2026-11-02；2026-11-23 加头像位置] */
-      grp('其它',[
-        r({t:'显示消息头像',tg:1,tgname:'lkav',on:avOn}),
-        '<div class="pg-r lk-avpos'+(avOn?'':' off')+'"><span class="rt"><b>头像位置</b></span>'+seg(['消息上方','气泡左侧'],V.avPos==='side'?1:0).replace('class="pg-seg"','class="pg-seg th-seg lk-avp"')+'</div>'
-      ],null,4)+
     '</div>'+
-    '<div class="pg-pane">'+grp('输入框',[lkOpts(IB_LIST,V.ib||'def','data-ib'),slider('lkIBr','输入框圆角',V.ibr==null?21:V.ibr,8,24,1,'px'),slider('lkIBh','输入框高度',V.ibh==null?44:V.ibh,44,64,1,'px')],null,0)+'</div>'+
+    '<div class="pg-pane">'+ibSec()+'</div>'+
     '<div class="pg-pane">'+grp('聊天背景',['<div class="pg-r col"><div class="th-bgs">'+bgList().map(function(o){ return '<button class="tap'+(o[0]===cur?' on':'')+'" data-bg="'+o[0]+'" style="--bg:'+o[2]+'"><span>'+o[1]+'</span></button>'; }).join('')+'</div></div>',
       slider('lkVeil','背景透明度',100-veil,0,100,1,'pc'),
       '<div class="pg-r lk-bgre" data-bgre hidden><button type="button" class="tap lk-bgbak" data-bgsnap="1">恢复上一套搭配</button></div>'],null,0)+'</div>'; }   /* [2026-11-17 批5 E3] 恢复行：切换内置背景确认后出现，点了整套回到切换前（bgRestore），平时藏着 */
 /* [位置:phone-pages.js·bgList] [聊天背景候选] [跟随桌面 / 预设渐变（P.bubble.BG）/ 自己的照片；主题设置子页把网格直接铺出来（原「背景」行弹底板那套作废）] [注释时间 2026-10-31 三轮] */
 function bgList(){ var B=(P.bubble&&P.bubble.BG)||{};
   return [['','跟随桌面','linear-gradient(180deg,#eef4fb,#c9d8ea)']].concat(Object.keys(B).map(function(k){ return [k,B[k][0],B[k][1]]; })).concat([['img','自己的照片','repeating-linear-gradient(45deg,#eef2f8 0 8px,#e2e8f2 8px 16px)']]); }
-/* [位置:phone-pages.js·lookCommonHTML] [字体与字号（全局，放聊天主题上方）] [2026-10-31 二轮：中文字体 / 英文字体 + 字号是所有主题共用的（--tk-fs 极简正文也跟着走），按用户的意思放在「聊天主题」卡片上方——全局项排在主题选择前面，视觉语义就对了] [注释时间 2026-10-31 二轮] */
-function lookCommonHTML(){ return grp('字体与字号',[r({t:'中文字体',v:(P.chatFont?P.chatFont.nameOf('cn'):''),go:'cfcn'}),r({t:'英文字体',v:(P.chatFont?P.chatFont.nameOf('en'):''),go:'cfen'}),r({t:'字号',st:{v:P.lookV.fs,min:12,max:20},cls:'th-fs'})],null,3); }
+/* [位置:phone-pages.js·lookCommonHTML] [全局字体入口 + 聊天页字体直选] [2026-11-28：将字体明确拆分为「全局字体」（点进二级页按大标题/正文/副标题提示字/英数分项配置）和「聊天页字体」（不进二级页，直接在主题页调中文字体/英文字体/字号）] [注释时间 2026-11-28] */
+function lookCommonHTML(){
+  return grp('全局字体',[
+    r({t:'全局字体设置',s:'大标题 · 正文 · 副标题与提示字 · 英文与数字',v:(P.globalFont?P.globalFont.summary():'默认'),go:'gfont'})
+  ],null,3)+
+  grp('聊天页字体',[
+    r({t:'中文字体',v:(P.chatFont?P.chatFont.nameOf('cn'):''),go:'cfcn'}),
+    r({t:'英文字体',v:(P.chatFont?P.chatFont.nameOf('en'):''),go:'cfen'}),
+    r({t:'字号',st:{v:P.lookV.fs,min:12,max:20},cls:'th-fs'})
+  ],null,3);
+}
+/* [位置:phone-pages.js·globalFontPageOpen] [全局字体二级页：实时预览 + 四档分项选字 + 恢复默认] [2026-11-28：复用 P.globalFont 四档（大标题 / 正文与列表项 / 副标题与提示字 / 英文与数字），每项弹出字样预览底板即选即生效，不覆盖聊天页正文与 Pocket 手写体] [注释时间 2026-11-28] */
+function globalFontPageOpen(hostWin){
+  var gf=P.globalFont; if(!gf) return;
+  var prevHTML='<div class="gf-prev pg-rise"><div class="gf-p-title">主题与外观</div><div class="gf-p-body">随手记录今天的想法与清单</div><div class="gf-p-sub">副标题与提示字 · 修改后立即在全局界面生效</div><div class="gf-p-en">together since 2026.07.02 · 177</div></div>';
+  var rowsHTML=gf.SLOTS.map(function(sl){
+    return r({t:sl.name,s:sl.desc,v:gf.nameOf(sl.key),go:'gf:'+sl.key});
+  });
+  var body=prevHTML+grp('按层级选择字体',rowsHTML,null,1)+
+    '<p class="gf-note">聊天页字体与 Pocket 手写体保持独立</p>';
+  sub(hostWin,'全局字体',body,{right:'<button class="gf-top-reset tap" type="button" id="gfReset">重置</button>',setup:function(sp){
+    function syncUI(){
+      gf.SLOTS.forEach(function(sl){
+        var rv=sp.querySelector('[data-go="gf:'+sl.key+'"] .rv');
+        if(rv) rv.textContent=gf.nameOf(sl.key);
+      });
+      var hostRv=hostWin.querySelector('[data-go="gfont"] .rv');
+      if(hostRv) hostRv.textContent=gf.summary();
+    }
+    wire(sp,{go:function(k){
+      if(k.indexOf('gf:')!==0) return;
+      var slotKey=k.slice(3);
+      var sl=gf.SLOTS.filter(function(x){ return x.key===slotKey; })[0];
+      if(!sl) return;
+      var cur=gf.get(slotKey), curW=gf.getWeight(slotKey), L=sl.kind==='en'?gf.EN:gf.CN, W=gf.WEIGHTS||[];
+      var allow=gf.allowedWeights?gf.allowedWeights(slotKey,cur):['','400'];
+      gf.preload(sl.kind);
+      var wBar='<div class="gf-wbar"><span class="gf-wl">字重</span><div class="gf-ws">'+W.map(function(w){
+        var ok=allow.indexOf(w.id)>=0;
+        return '<button class="gf-wb tap'+(w.id===curW&&ok?' on':'')+(ok?'':' dis')+'" type="button" data-gfw="'+w.id+'"'+(ok?'':' disabled')+'>'+esc(w.name)+'</button>';
+      }).join('')+'</div></div>';
+      sheet(sp,sl.name,wBar+'<div class="pg-g">'+L.map(function(x){
+        var fa=gf.famAttr(sl.kind,x.id), xAllow=gf.allowedWeights?gf.allowedWeights(slotKey,x.id):['','400'];
+        var ew=(curW&&xAllow.indexOf(curW)>=0)?curW:(x.w?String(x.w):'');
+        var fw=ew?(';font-weight:'+ew):'';
+        return '<button class="pg-r tap" type="button" data-gfid="'+x.id+'"><span class="rt"><b style="font-family:'+fa+fw+'">'+esc(x.name)+'</b><small>'+esc(x.desc)+'</small>'+(x.id==='default'?'':'<small class="gf-smp" style="font-family:'+fa+fw+';font-size:14px;opacity:.82;margin-top:3px">'+esc(sl.samp)+'</small>')+'</span><span class="rv">'+(x.id===cur?'使用中':'')+'</span></button>';
+      }).join('')+'</div><div class="pg-foot" style="padding:8px 4px;font-size:12px;opacity:.55">仅作用于全局「'+esc(sl.name)+'」，灰置表示该字体不含此字重</div>',function(box,close){
+        function refreshWeightBar(fid){
+          var al=gf.allowedWeights?gf.allowedWeights(slotKey,fid):['','400'];
+          var cw=gf.getWeight(slotKey);
+          [].forEach.call(box.querySelectorAll('[data-gfw]'),function(btn){
+            var wid=btn.getAttribute('data-gfw'), ok=al.indexOf(wid)>=0;
+            btn.disabled=!ok;
+            btn.classList.toggle('dis',!ok);
+            btn.classList.toggle('on',ok&&wid===cw);
+          });
+        }
+        box.addEventListener('click',function(e){
+          var wb=e.target.closest('[data-gfw]');
+          if(wb){
+            if(wb.disabled||wb.classList.contains('dis')) return;
+            var nw=wb.getAttribute('data-gfw');
+            gf.setWeight(slotKey,nw); buzz(6);
+            refreshWeightBar(gf.get(slotKey));
+            [].forEach.call(box.querySelectorAll('[data-gfid]'),function(row){
+              var fid=row.getAttribute('data-gfid'), it=gf.item(sl.kind,fid);
+              var al=gf.allowedWeights?gf.allowedWeights(slotKey,fid):['','400'];
+              var ew=(nw&&al.indexOf(nw)>=0)?nw:(it&&it.w?String(it.w):'');
+              var b0=row.querySelector('.rt b'), sm=row.querySelector('.gf-smp');
+              if(b0) b0.style.fontWeight=ew;
+              if(sm) sm.style.fontWeight=ew;
+            });
+            syncUI();
+            return;
+          }
+          var b=e.target.closest('[data-gfid]'); if(!b) return;
+          var nfid=b.getAttribute('data-gfid');
+          gf.set(slotKey,nfid); buzz(8);
+          [].forEach.call(box.querySelectorAll('[data-gfid] .rv'),function(v){ v.textContent=''; });
+          b.querySelector('.rv').textContent='使用中';
+          refreshWeightBar(nfid);
+          syncUI();
+          setTimeout(close,240);
+        });
+      });
+    }});
+    var rb=$('#gfReset',sp);
+    if(rb) rb.addEventListener('click',function(){
+      gf.reset(); buzz(8); syncUI(); toast('全局字体已恢复默认');
+    });
+  }});
+}
 /* [位置:phone-pages.js·bgPick] [选聊天背景] [主题设置子页网格直接点：内置背景（跟随桌面+预设渐变）点先弹确认——确认前把当前整套 look+bubble 存快照（bgSnap），网格下方出现「恢复上一套搭配」，点了整套回去；切换时气泡颜色跟着背景配套换（palOf）、文字色回自动；BG 表某款显式配了形状档（[2].bs）才连形状一起换（bsOf 返回 null=不碰用户形状）。自己的照片走 裁剪（2026-11-16 批2 E2，sticker-cropper 参数化矩形框）+上传（传不上去存本机）+照片主色取气泡色，有自己的取消余地不弹确认。切换/恢复都在子页草稿态内进行（点「保存」才落盘，与子页既有语义一致）；原 lookGo 弹底板版作废] [注释时间 2026-10-31 三轮；2026-11-16 批2 E2；2026-11-17 批5 E3] */
 var bgSnap=null;   /* [位置:phone-pages.js·bgSnap] [切背景前的整套搭配快照] [批5 E3：{look,bubble} 两段深拷贝，恢复入口在聊天背景网格下方；会话内存态，恢复或再次切换后更新] */
+/* [位置:phone-pages.js·bgResetLook] [切背景时将气泡重置回干净默认] [2026-11-26：无论切内置背景还是换自己的照片，形状/圆角/阴影/透明度/模糊/线框/图案/字色/边距全部回归默认，仅套用该背景配套的气泡底色，并保留 bgSnap 随时可一键「恢复上一套搭配」] */
+function bgResetLook(bs){
+  var dbs=(bs==='def'||bs==='sms'||bs==='tailsvg')?bs:'def';
+  return {
+    aiBs:dbs,meBs:dbs,aiSmsR:5,meSmsR:5,
+    meInk:'',aiInk:'',
+    aiLs:'none',meLs:'none',aiLc:'',meLc:'',aiLw:2,meLw:2,aiLd:50,meLd:50,aiLo:100,meLo:100,
+    aiPat:'none',mePat:'none',aiPatC:'',mePatC:'',aiPatG:'',mePatG:'',aiPatS:16,mePatS:16,aiPatO:100,mePatO:100,
+    aiBgType:'solid',meBgType:'solid',
+    aiA:100,meA:100,aiBl:0,meBl:0,aiSh:16,meSh:30,
+    aiPad:8,mePad:8,aiGap:4,meGap:4,aiMaxW:90,meMaxW:80
+  };
+}
 function bgPick(host,b){ var v=b.getAttribute('data-bg'); buzz(6);
   function done(){ Array.prototype.forEach.call(b.parentNode.children,function(x){ x.classList.toggle('on',x===b); }); }
-  /* [位置:phone-pages.js·bgPick 自动配气泡色] [换内置背景时颜色跟着换] [10-30：已有背景里搭好气泡颜色，换过去自动配；自定义的文字颜色一并回自动（不然白字配浅色气泡看不清）；色板那排通过 lookrepaint 刷新选中态] [注释时间 2026-10-30；2026-11-17 批5 E3] */
   if(v!=='img'){
     var cur=(P.bubble&&P.bubble.get?String(P.bubble.get().bg||''):'');
-    if(cur===v){ done(); return; }   /* 点的就是当前背景：只补选中态 */
+    if(cur===v){ done(); return; }
     var bs=(P.bubble&&P.bubble.bsOf)?P.bubble.bsOf(v):null;
-    try{ bgSnap={look:JSON.parse(JSON.stringify(P.lookV)),bubble:JSON.parse(JSON.stringify(P.bubble.get()))}; }catch(e){ bgSnap=null; }
+    try{ bgSnap={look:JSON.parse(JSON.stringify(P.lookV)),bubble:JSON.parse(JSON.stringify(P.bubble.get())),bgimg:P.bubble?String(P.bubble.bgImage()||''):''}; }catch(e){ bgSnap=null; }
     var pl=P.bubble&&P.bubble.palOf?P.bubble.palOf(v):null;
-    bubS(Object.assign({bg:v},pl?{me:pl.me,ai:pl.ai}:{}));
-    /* [2026-11-23] 切内置背景时把气泡装饰（线框/图案/透明度/字色）切回配置默认，只保留跟随背景的配套气泡颜色；不弹确认框打断 */
-    var lk={meInk:'',aiInk:'',aiLs:'none',meLs:'none',aiLc:'',meLc:'',aiPat:'none',mePat:'none',aiBgType:'solid',meBgType:'solid',aiA:100,meA:100,aiBl:0,meBl:0,aiSh:0,meSh:0};
-    if(bs!=null){ lk.aiBs=bs; lk.meBs=bs; }
-    P.lookPut(lk);
-    if(P.bubble&&P.bubble.lookChanged) P.bubble.lookChanged();
+    var bp=Object.assign({bg:v,aiR:15,meR:15,veil:0},pl?{me:pl.me,ai:pl.ai}:{});
+    bubS(bp);
+    P.lookPut(bgResetLook(bs));
+    if(P.bubble){ if(P.bubble.refresh) P.bubble.refresh(); if(P.bubble.lookChanged) P.bubble.lookChanged(); }
     done(); host.dispatchEvent(new CustomEvent('lookrepaint'));
     var re=$('.lk-bgre',host); if(re) re.hidden=false;
-    toast('已切换背景'); buzz([8,30,8]);
+    toast('已切换背景，气泡已恢复默认'); buzz([8,30,8]);
     return; }
   var f=document.createElement('input'); f.type='file'; f.accept='image/*';
   f.onchange=function(){ var fl=f.files&&f.files[0]; if(!fl) return; if(fl.size>8*1024*1024){ toast('照片太大了（8MB 以内）'); return; }
     var palP=null, rd=new FileReader();
     rd.onerror=function(){ toast('这张读不出来'); };
     rd.onload=function(){ if(!window.openStickerCropper){ toast('裁剪组件没加载上，刷新一下页面'); return; }
-      /* [2026-11-16 批2 E2 先裁剪再上传] ：聊天背景上传加裁剪。取景框按手机屏幕比例（竖构图），微信式框不动图动；输出长边 1280 与原 shrink 同规格（shrink 已于批5 删除），所以裁完直接用；取消裁剪=什么都不动 */
       openStickerCropper(rd.result,{title:'裁剪聊天背景',aspect:((P.D&&P.D.clientWidth)?P.D.clientWidth/Math.max(1,P.D.clientHeight):(390/844)),outLong:1280}).then(function(crop){
         if(!crop) return;
+        try{ bgSnap={look:JSON.parse(JSON.stringify(P.lookV)),bubble:JSON.parse(JSON.stringify(P.bubble.get())),bgimg:P.bubble?String(P.bubble.bgImage()||''):''}; }catch(e){ bgSnap=null; }
         palP=imgPalette(crop); toast('上传中…');
         var up=P.net?P.net.post('/v1/upload-image',{data:crop}).then(function(j){ if(!j||!j.url) throw new Error(''); return j.url; }):Promise.reject();
-        return up.catch(function(){ return crop; }); }).then(function(u){ if(u==null) return; try{ P.bubble.setBgImage(u); }catch(er){ toast(er.message||'存不下'); return; } P.lookApply(); done(); buzz([8,30,8]);
-        /* [位置:phone-pages.js·bgPick 照片自动取色] [换自己的照片时气泡颜色按照片主色配] [10-30：取色用缩好的 dataURL（不会污染画布），算完设我方/对方气泡色、文字色回自动，取不到就只换背景] [注释时间 2026-10-30；2026-11-16 数据源换成裁剪输出] */
-        Promise.resolve(palP).then(function(pl){ if(pl){ bubS({me:pl.me,ai:pl.ai,bgDark:!!pl.dark,bgTintTop:pl.tintTop,bgTintBot:pl.tintBot}); P.lookPut({meInk:'',aiInk:''}); host.dispatchEvent(new CustomEvent('lookrepaint')); } toast(pl?'背景换好了，气泡颜色跟着照片配好了':'背景换好了'); }); },function(){ toast('这张读不出来'); }); };
+        return up.catch(function(){ return crop; }); }).then(function(u){ if(u==null) return; try{ P.bubble.setBgImage(u); }catch(er){ toast(er.message||'存不下'); return; }
+        P.lookPut(bgResetLook(null));
+        if(P.bubble){ if(P.bubble.refresh) P.bubble.refresh(); if(P.bubble.lookChanged) P.bubble.lookChanged(); }
+        done(); buzz([8,30,8]);
+        Promise.resolve(palP).then(function(pl){
+          if(pl){
+            PAL_CACHE[palImgKey(u)]=pl;
+            bubS({me:pl.me,ai:pl.ai,aiR:15,meR:15,veil:0,bgDark:!!pl.dark,bgTintTop:pl.tintTop,bgTintBot:pl.tintBot});
+            P.lookPut({meInk:'',aiInk:''});
+          } else {
+            bubS({aiR:15,meR:15,veil:0});
+          }
+          if(P.bubble){ if(P.bubble.refresh) P.bubble.refresh(); if(P.bubble.lookChanged) P.bubble.lookChanged(); }
+          var re2=$('.lk-bgre',host); if(re2&&bgSnap) re2.hidden=false;
+          host.dispatchEvent(new CustomEvent('lookrepaint'));
+          toast(pl?'背景换好了，气泡已重置并智能配色':'背景换好了，气泡已恢复默认');
+        }); },function(){ toast('这张读不出来'); }); };
     rd.readAsDataURL(fl); };
   f.click(); }
-/* [位置:phone-pages.js·imgPalette/hsl2hex] [从照片取主色，配一套气泡色] [10-30：缩成 32x32 逐像素算 HSL；色相取「饱和度x不偏灰」加权的圆周平均（灰/黑白照片退回默认蓝 215），整体明度 L 判深浅：我方 = 同色相、饱和 .35~.6、明度 .56 的中等色（白字好读）；对方 = 浅照片配近白淡色(.96)，深照片配深色(.24)，都带一点同色相] [注释时间 2026-10-30] */
-function hsl2hex(h,s,l){ var a=s*Math.min(l,1-l); function f(n){ var k=(n+h/30)%12; return l-a*Math.max(-1,Math.min(k-3,9-k,1)); }
+/* [位置:phone-pages.js·imgPalette/bgSmartPalette/bgAutoPair] [按当前背景智能提取推荐色板与自动配色] [2026-11-26：
+   1) 同源图片归一化（/uploads/）+ crossOrigin='anonymous'，彻底避免 canvas CORS 污染导致取色失败；
+   2) 48x48 可见取景框 36 桶色相直方图提取前 3 个主色与平均饱和度：低饱和/黑白照片（如黑白花朵）识别为无彩色，推荐炭黑/石青灰/暖灰/珍珠白等高级单色，不再强塞亮蓝；
+   3) 预设渐变（粉雾/薄荷/奶油/暮色）与跟随桌面（日/夜）各有专属 4 色推荐板与多套和谐配色；
+   4) 推荐色板（paint .lk-c）与「自动」按钮（bgAutoPair）共用同一套智能色盘，点击「自动」顺次轮换和谐配色并重置字色为自动。] */
+function hsl2hex(h,s,l){ h=((h%360)+360)%360; s=Math.max(0,Math.min(1,s)); l=Math.max(0,Math.min(1,l));
+  var a=s*Math.min(l,1-l); function f(n){ var k=(n+h/30)%12; return l-a*Math.max(-1,Math.min(k-3,9-k,1)); }
   function hx(x){ var t=Math.round(Math.max(0,Math.min(1,x))*255).toString(16); return t.length<2?'0'+t:t; } return '#'+hx(f(0))+hx(f(8))+hx(f(4)); }
-function imgPalette(src){ return new Promise(function(ok){ var im=new Image(); im.onerror=function(){ ok(null); };
-  im.onload=function(){ try{ var N=32, c=document.createElement('canvas'); c.width=c.height=N; var cx=c.getContext('2d'); cx.drawImage(im,0,0,N,N);
-      /* [2026-11-01：背景照片的顶部/底部渐隐层要取照片可见上/下缘的颜色，不是全图平均色。按 center/cover 的裁切比例算可见取景框，再取上/下 15% 的平均 RGB] */
+function sameOriginImg(u){ u=String(u||''); if(/^https?:\/\/[^/]+(\/uploads\/.+)$/.test(u)) return u.replace(/^https?:\/\/[^/]+/,''); return u; }
+var PAL_CACHE={}, PAL_PENDING={}, AUTO_IDX={};
+function palImgKey(u){ u=String(u||''); return u.length>120?('d:'+u.length+':'+u.slice(-48)):sameOriginImg(u); }
+/* [位置:phone-pages.js·buildPaletteFromSignals] [纯规则智能推荐色引擎] [2026-11-26：不写死任何预设色表，统一由背景提取出的色相/饱和度/明度/冷暖偏置按和谐色彩学规则动态计算 4 颗 AI 推荐色、4 颗我的推荐色与 4 套自动配色] */
+function hex2hsl0(hex){
+  var m=/^#?([0-9a-f]{6})$/i.exec(String(hex||'')); if(!m) return null;
+  var n=parseInt(m[1],16), r=(n>>16&255)/255, g=(n>>8&255)/255, b=(n&255)/255;
+  var mx=Math.max(r,g,b), mn=Math.min(r,g,b), l=(mx+mn)/2, d=mx-mn, s=d?d/(1-Math.abs(2*l-1)):0, h=0;
+  if(d){ if(mx===r) h=((g-b)/d+6)%6; else if(mx===g) h=(b-r)/d+2; else h=(r-g)/d+4; h*=60; }
+  return {h:h,s:s,l:l,r:r,g:g,b:b};
+}
+function buildPaletteFromSignals(hues,avgS,L,tintTop,tintBot,warmBias){
+  var dark=L<=0.48, mono=(!hues.length||avgS<0.085), wb=warmBias||0;
+  var swAi, swMe, pairs, domHue=null;
+  if(mono){
+    var hu=wb>0.015?34:(wb<-0.015?218:220), su=Math.min(0.09,Math.abs(wb)*1.6+0.035);
+    domHue=hu;
+    if(dark){
+      swAi=[hsl2hex(hu,su,0.14),hsl2hex(hu,su*1.1,0.21),hsl2hex(36,0.07,0.23),hsl2hex(hu,0.05,0.94)];
+      swMe=[hsl2hex(hu,su*1.25,0.29),hsl2hex(hu,su*1.05,0.40),hsl2hex(36,0.09,0.46),hsl2hex(hu,0.06,0.89)];
+      pairs=[[swAi[0],swMe[0]],[swAi[2],swMe[2]],[swAi[3],swMe[0]],[swAi[1],swMe[1]]];
+    } else {
+      swAi=[hsl2hex(hu,su*0.8,0.98),hsl2hex(36,0.09,0.94),hsl2hex(215,0.09,0.93),hsl2hex(hu,su*1.2,0.20)];
+      swMe=[hsl2hex(hu,su*1.3,0.34),hsl2hex(36,0.10,0.42),hsl2hex(hu,su*0.9,0.52),hsl2hex(hu,su*1.4,0.21)];
+      pairs=[[swAi[0],swMe[0]],[swAi[1],swMe[1]],[swAi[2],swMe[2]],[swAi[0],swMe[3]]];
+    }
+  } else {
+    var h1=hues[0].h, s1=Math.max(0.18,Math.min(0.68,hues[0].s));
+    domHue=h1;
+    var h2=hues[1]?hues[1].h:(h1+28)%360, s2=hues[1]?Math.max(0.18,Math.min(0.66,hues[1].s)):Math.max(0.2,s1*0.9);
+    var h3=hues[2]?hues[2].h:(h1+332)%360, s3=hues[2]?Math.max(0.16,Math.min(0.62,hues[2].s)):Math.max(0.18,s1*0.85);
+    var ms1=Math.max(0.24,Math.min(0.58,0.18+s1*0.62));
+    var ms2=Math.max(0.22,Math.min(0.56,0.18+s2*0.60));
+    var ms3=Math.max(0.20,Math.min(0.52,0.16+s3*0.56));
+    if(dark){
+      swAi=[hsl2hex(h1,Math.min(0.32,ms1*0.62),0.22),hsl2hex(h2,Math.min(0.30,ms2*0.58),0.24),hsl2hex(h1,Math.min(0.18,ms1*0.35),0.16),hsl2hex(h1,Math.min(0.26,ms1*0.5),0.93)];
+      swMe=[hsl2hex(h1,ms1,0.52),hsl2hex(h2,ms2,0.50),hsl2hex(h3,ms3,0.46),hsl2hex(h1,Math.max(0.18,ms1*0.72),0.36)];
+      pairs=[[swAi[0],swMe[0]],[swAi[1],swMe[1]],[swAi[2],swMe[2]],[swAi[3],swMe[3]]];
+    } else {
+      swAi=[hsl2hex(h1,Math.min(0.38,ms1*0.78),0.96),hsl2hex(h2,Math.min(0.34,ms2*0.72),0.95),hsl2hex(h3,Math.min(0.28,ms3*0.65),0.96),hsl2hex(h1,Math.min(0.28,ms1*0.55),0.24)];
+      swMe=[hsl2hex(h1,ms1,0.56),hsl2hex(h2,ms2,0.54),hsl2hex(h1,Math.max(0.2,ms1*0.75),0.68),hsl2hex(h3,ms3,0.44)];
+      pairs=[[swAi[0],swMe[0]],[swAi[1],swMe[1]],[swAi[0],swMe[2]],[swAi[2],swMe[3]]];
+    }
+  }
+  return {me:pairs[0][1],ai:pairs[0][0],dark:dark,domHue:domHue,tintTop:tintTop,tintBot:tintBot,swAi:swAi,swMe:swMe,pairs:pairs};
+}
+function imgPalette(src){ return new Promise(function(ok){
+  var k=palImgKey(src); if(PAL_CACHE[k]){ ok(PAL_CACHE[k]); return; }
+  var im=new Image();
+  if(!/^data:/i.test(String(src||''))) im.crossOrigin='anonymous';
+  im.onerror=function(){ ok(null); };
+  im.onload=function(){ try{ var N=48, c=document.createElement('canvas'); c.width=c.height=N; var cx=c.getContext('2d'); cx.drawImage(im,0,0,N,N);
       var iw=im.naturalWidth||im.width, ih=im.naturalHeight||im.height;
       var tw=(window.PH&&PH.D)?PH.D.clientWidth:390, th=(window.PH&&PH.D)?PH.D.clientHeight:844;
       var sc=Math.max(tw/iw, th/ih), wf=Math.min(1, tw/(iw*sc)), hf=Math.min(1, th/(ih*sc));
       var x0=(1-wf)/2*N, x1=x0+wf*N, y0=(1-hf)/2*N, y1=y0+hf*N, slot=Math.max(1, Math.round(hf*N*0.15));
-      var d=cx.getImageData(0,0,N,N).data, n=N*N, sx=0, sy=0, wsum=0, L=0, S=0, ar=0, ag=0, ab=0, tr=0, tg=0, tb=0, tn=0, br=0, bg2=0, bb=0, bn=0;
-      for(var i=0;i<d.length;i+=4){ ar+=d[i]; ag+=d[i+1]; ab+=d[i+2];
+      var d=cx.getImageData(0,0,N,N).data, vn=0, L=0, S=0, ar=0, ag=0, ab=0, tr=0, tg=0, tb=0, tn=0, br=0, bg2=0, bb=0, bn=0;
+      var bins=[], bi; for(bi=0;bi<36;bi++) bins.push({w:0,s:0,h:bi*10+5});
+      for(var i=0;i<d.length;i+=4){
         var px=(i>>2)%N, py=((i>>2)/N)|0;
-        if(px>=x0&&px<x1&&py>=y0&&py<y1){
-          if(py>=y0&&py<y0+slot){ tr+=d[i]; tg+=d[i+1]; tb+=d[i+2]; tn++; }
-          if(py>=y1-slot&&py<y1){ br+=d[i]; bg2+=d[i+1]; bb+=d[i+2]; bn++; }
-        }
+        if(px<x0||px>=x1||py<y0||py>=y1) continue;
+        vn++; ar+=d[i]; ag+=d[i+1]; ab+=d[i+2];
+        if(py>=y0&&py<y0+slot){ tr+=d[i]; tg+=d[i+1]; tb+=d[i+2]; tn++; }
+        if(py>=y1-slot&&py<y1){ br+=d[i]; bg2+=d[i+1]; bb+=d[i+2]; bn++; }
         var r=d[i]/255, g=d[i+1]/255, b=d[i+2]/255, mx=Math.max(r,g,b), mn=Math.min(r,g,b), l=(mx+mn)/2, dl=mx-mn, s=dl?dl/(1-Math.abs(2*l-1)):0, h=0;
         if(dl){ if(mx===r) h=((g-b)/dl+6)%6; else if(mx===g) h=(b-r)/dl+2; else h=(r-g)/dl+4; h*=60; }
-        L+=l; S+=s; var w=s*(1-Math.abs(2*l-1)); sx+=Math.cos(h*Math.PI/180)*w; sy+=Math.sin(h*Math.PI/180)*w; wsum+=w; }
-      L/=n; S/=n;
-      var hue=wsum>n*0.02?((Math.atan2(sy,sx)*180/Math.PI)+360)%360:215, sat=Math.max(.35,Math.min(.6,.28+S*.5));
-      var avgR=Math.round(ar/n), avgG=Math.round(ag/n), avgB=Math.round(ab/n);
+        L+=l; S+=s;
+        if(s>0.12&&l>0.08&&l<0.94){
+          var idx=Math.floor(((h%360)+360)%360/10)%36, w=s*s*(1-Math.abs(2*l-1)*0.85);
+          bins[idx].w+=w; bins[idx].s+=s*w;
+        }
+      }
+      if(!vn){ ok(null); return; }
+      L/=vn; S/=vn;
+      bins.sort(function(a,b2){ return b2.w-a.w; });
+      var picked=[], minW=vn*0.004;
+      for(bi=0;bi<bins.length&&picked.length<3;bi++){
+        if(bins[bi].w<minW) break;
+        var okDist=picked.every(function(p0){ var df=Math.abs(p0.h-bins[bi].h); return Math.min(df,360-df)>=35; });
+        if(okDist) picked.push({h:bins[bi].h,s:bins[bi].w?(bins[bi].s/bins[bi].w):S,w:bins[bi].w});
+      }
+      var avgR=Math.round(ar/vn), avgG=Math.round(ag/vn), avgB=Math.round(ab/vn);
       var tintTop=tn?(Math.round(tr/tn)+','+Math.round(tg/tn)+','+Math.round(tb/tn)):(avgR+','+avgG+','+avgB);
       var tintBot=bn?(Math.round(br/bn)+','+Math.round(bg2/bn)+','+Math.round(bb/bn)):(avgR+','+avgG+','+avgB);
-      ok({me:hsl2hex(hue,sat,.56),ai:L>.5?hsl2hex(hue,.35,.96):hsl2hex(hue,.28,.24),dark:L<=.5,tintTop:tintTop,tintBot:tintBot}); }catch(e){ ok(null); } };
-  im.src=src; }); }
-/* [位置:phone-pages.js·bgRestore] [恢复上一套搭配] [批5 E3：把 bgPick 确认前存的整套搭配（bgSnap={look,bubble}）原样写回内存并重画；恢复与切换一样在子页草稿态内（P.bubble.set 不落盘，点「保存」才生效），恢复按钮行用完即藏] [注释时间 2026-11-17] */
+      var warmB=(avgR-avgB)/255;
+      var res=buildPaletteFromSignals(picked,S,L,tintTop,tintBot,warmB);
+      PAL_CACHE[k]=res; ok(res);
+    }catch(e){ ok(null); } };
+  im.src=sameOriginImg(src); }); }
+function extractBgRulePalette(bg,dk){
+  var hexes=[], dark=!!dk;
+  if(bg&&P.bubble&&P.bubble.BG&&P.bubble.BG[bg]){
+    var ent=P.bubble.BG[bg];
+    dark=!!(ent[2]&&ent[2].dark);
+    var m=String(ent[1]||'').match(/#[0-9a-f]{6}/gi)||[];
+    hexes=m.slice();
+    if(ent[3]){ var t1=rgbStr2hex(ent[3].top), t2=rgbStr2hex(ent[3].bot); if(t1) hexes.push(t1); if(t2) hexes.push(t2); }
+  } else {
+    var cs=getComputedStyle(P.D||document.documentElement);
+    var acc=cs.getPropertyValue('--acc').trim()||'#7298d6';
+    var sh=rgbStr2hex(cs.getPropertyValue('--sh').trim())||(dk?'#141721':'#eef4fb');
+    hexes=[acc,sh];
+  }
+  var parsed=hexes.map(hex2hsl0).filter(Boolean);
+  if(!parsed.length) return buildPaletteFromSignals([{h:217,s:0.48}],0.4,dark?0.24:0.86,'','',0);
+  var sumL=0, sumS=0, sumW=0, hues=[];
+  parsed.forEach(function(p){
+    sumL+=p.l; sumS+=p.s; sumW+=(p.r-p.b);
+    if(p.s>0.10){
+      var dup=hues.some(function(x){ var df=Math.abs(x.h-p.h); return Math.min(df,360-df)<28; });
+      if(!dup) hues.push({h:p.h,s:p.s});
+    }
+  });
+  var L=dark?Math.min(0.40,sumL/parsed.length):Math.max(0.60,sumL/parsed.length);
+  var res=buildPaletteFromSignals(hues,Math.max(0.18,sumS/parsed.length),L,'','',sumW/parsed.length);
+  if(bg&&P.bubble&&P.bubble.palOf){
+    var sig=P.bubble.palOf(bg);
+    if(sig){
+      if(res.swAi.every(function(x){ return x.toLowerCase()!==sig.ai.toLowerCase(); })) res.swAi[0]=sig.ai;
+      if(res.swMe.every(function(x){ return x.toLowerCase()!==sig.me.toLowerCase(); })) res.swMe[0]=sig.me;
+      res.pairs[0]=[sig.ai,sig.me]; res.ai=sig.ai; res.me=sig.me;
+    }
+  }
+  return res;
+}
+function bgSmartSwatches(win){
+  var st=P.bubble?P.bubble.get():null, bg=(st&&st.bg)||'', dk=!!(P.D&&P.D.getAttribute('data-theme')==='dark');
+  if(bg==='img'){
+    var u=P.bubble?P.bubble.bgImage():'';
+    if(u){
+      var k=palImgKey(u);
+      if(PAL_CACHE[k]) return PAL_CACHE[k];
+      if(!PAL_PENDING[k]){
+        PAL_PENDING[k]=1;
+        imgPalette(u).then(function(pl){ delete PAL_PENDING[k]; if(pl&&win&&win.isConnected) win.dispatchEvent(new CustomEvent('lookrepaint')); });
+      }
+    }
+    var darkImg=!!(st&&st.bgDark);
+    return buildPaletteFromSignals([],0.02,darkImg?0.25:0.75,'','',0);
+  }
+  var ck='rule:'+bg+':'+(dk?'d':'l');
+  if(!PAL_CACHE[ck]) PAL_CACHE[ck]=extractBgRulePalette(bg,dk);
+  return PAL_CACHE[ck];
+}
+/* [位置:phone-pages.js·bgRestore] [恢复上一套搭配] [批5 E3：把 bgPick 确认前存的整套搭配（bgSnap={look,bubble,bgimg}）原样写回内存并重画；恢复与切换一样在子页草稿态内（P.bubble.set 不落盘，点「保存」才生效），恢复按钮行用完即藏] [注释时间 2026-11-17；2026-11-26 补恢复 bgimg] */
 function bgRestore(win){
-  if(!bgSnap){ var e0=$('.lk-bgre',win); if(e0) e0.hidden=true; return; }   /* 没快照却按到（理论上按钮藏着的）：顺手把行收好 */
+  if(!bgSnap){ var e0=$('.lk-bgre',win); if(e0) e0.hidden=true; return; }
   var s=bgSnap; bgSnap=null;
   Object.keys(P.lookV).forEach(function(k){ if(!(k in s.look)) delete P.lookV[k]; });
   Object.assign(P.lookV,s.look);
+  if(s.bgimg&&s.bubble&&s.bubble.bg==='img'&&P.bubble&&P.bubble.setBgImage){ try{ P.bubble.setBgImage(s.bgimg); }catch(er){} }
   P.bubble.set(s.bubble);
   P.lookApply();
   if(P.bubble&&P.bubble.lookChanged) P.bubble.lookChanged();
@@ -4148,22 +4935,28 @@ function bgRestore(win){
   win.dispatchEvent(new CustomEvent('lookrepaint'));
   toast('已恢复上一套搭配 · 点「保存」生效'); buzz(8);
 }
-   /* [2026-11-17 批5 清理] shrink() 整函数删除：原聊天背景上传的压缩步骤，批2 E2 起被 sticker-cropper 裁剪器取代（裁剪输出已 ≤1280，全仓调用面复核零引用、git log -S 无误删史），原文见 工作流/备份/批5_20261117/phone-pages.js */
-/* [位置:phone-pages.js·rgbStr2hex] ['r,g,b' 串转 #rrggbb] [预设背景（P.bubble.BG 第 4 项）的上下缘色是 '253,228,236' 这种串，自动配色的色相要从它起算] [注释时间 2026-11-16] */
 function rgbStr2hex(s){ var a=String(s||'').split(','); if(a.length<3) return '';
   function h(x){ x=Math.max(0,Math.min(255,Math.round(+x||0))).toString(16); return x.length<2?'0'+x:x; } return '#'+h(a[0])+h(a[1])+h(a[2]); }
-/* [位置:phone-pages.js·bgAutoPair] [气泡颜色「自动」：按当前聊天背景吸色+随机抖动生成一套] [11-16 批2 E5：色板行的「自动」按钮。自己的照片=复用 imgPalette 的整图加权主色与深浅判定（读不出退 bgTintTop 均色+bgDark）；预设渐变=BG 表上/下缘色、深浅看 [2].dark（暮色）；跟随桌面=默认蓝 215。生成口径照 imgPalette：我方=同色相 s .32~.62 l .5~.64 的中等色（白字可读），浅底对方=近白淡色 l .93~.97、深底对方=深色 l .2~.3；「比较随机」=每次色相 ±14°（对方 ±10°）再各分量小抖，点一次一套、再点再换。只动气泡色不动文字色（文字色自动反白在 phone-bubble·applyVars/lookApply）] [注释时间 2026-11-16] */
+/* [位置:phone-pages.js·bgAutoPair] [气泡颜色「自动」：按当前背景智能轮换和谐配色] [2026-11-26：复用 bgSmartSwatches / imgPalette 的真实提取结果，依次切换 4 套与当前背景协调的配色并重置文字色为自动，黑白/素色图不再强塞蓝泡] */
 function bgAutoPair(win){
   var st=P.bubble?P.bubble.get():null; if(!st||!win) return;
-  function apply(hue,light){ hue=((hue%360)+360)%360;
-    var me=hsl2hex(hue+(Math.random()*28-14),Math.max(.32,Math.min(.62,.3+Math.random()*.3)),.5+Math.random()*.14);
-    var ai=light?hsl2hex(hue+(Math.random()*20-10),.18+Math.random()*.16,.93+Math.random()*.04):hsl2hex(hue+(Math.random()*20-10),.22+Math.random()*.1,.2+Math.random()*.1);
-    bubS({me:me,ai:ai}); win.dispatchEvent(new CustomEvent('lookrepaint')); toast('气泡颜色按背景自动配好了'); }
-  if(st.bg==='img'){ var u=P.bubble.bgImage(); if(!u){ apply(215,true); return; }
-    imgPalette(u).then(function(p){ if(p) apply(hex2hsv(p.me).h,!p.dark); else apply(hex2hsv(rgbStr2hex(st.bgTintTop)||'#7298d6').h,String(st.bgDark)!=='true'); }); return; }
-  if(st.bg){ var B=P.bubble.BG, ent=B&&B[st.bg], hex=rgbStr2hex(ent&&ent[3]&&ent[3].top)||rgbStr2hex(ent&&ent[3]&&ent[3].bot)||'#7298d6', dark=!!(ent&&ent[2]&&ent[2].dark);
-    apply(hex2hsv(hex).h,!dark); return; }
-  apply(215,true); }
+  var bgKey=st.bg==='img'?('img:'+palImgKey(P.bubble.bgImage())):('bg:'+(st.bg||'')+':'+(P.D&&P.D.getAttribute('data-theme')==='dark'?'d':'l'));
+  function pick(pal){
+    var list=(pal&&pal.pairs&&pal.pairs.length)?pal.pairs:[['#f6f9ff','#7298d6']];
+    var idx=AUTO_IDX[bgKey]||0;
+    var pair=list[idx%list.length];
+    /* 如果第一套正好等于当前色，顺跳到下一套，保证点一下有变化 */
+    if(String(st.ai||'').toLowerCase()===String(pair[0]).toLowerCase()&&String(st.me||'').toLowerCase()===String(pair[1]).toLowerCase()&&list.length>1){
+      idx++; pair=list[idx%list.length];
+    }
+    AUTO_IDX[bgKey]=(idx+1)%list.length;
+    bubS({ai:pair[0],me:pair[1]});
+    P.lookPut({aiInk:'',meInk:''});
+    win.dispatchEvent(new CustomEvent('lookrepaint'));
+    toast('已按当前背景智能配色');
+  }
+  if(st.bg==='img'){ var u=P.bubble.bgImage(); if(u){ imgPalette(u).then(function(p){ pick(p||bgSmartSwatches(win)); }); return; } }
+  pick(bgSmartSwatches(win)); }
 /* ---------- 自建调色面板（10-30）：iOS 原生取色器点一下就关、没法细调；点任何颜色（色板 / 最近用 / ＋ / 文字色轮）都弹这个面板：深浅方块 + 色相条 + 十六进制，拖到满意点「好了」才真正应用 ---------- */
 /* [位置:phone-pages.js·hex2hsv/hsv2hex] [颜色进制换算] [面板内部用 HSV（色相/饱和/明度）好拖，落盘统一 #rrggbb] [注释时间 2026-10-30] */
 function hex2hsv(hex){ var m=/^#?([0-9a-f]{6})$/i.exec(hex||''); if(!m) return {h:215,s:.43,v:.84};
@@ -4202,15 +4995,16 @@ function lookSetup(win){
   var RK='ph.bubble.recent';
   /* [位置:phone-pages.js·lookSetup·mirrorAll/mirrorKey] [两边同步] [2026-11-03：开着时，一边的 透明度/模糊/阴影/圆角/线框(样式·粗细·颜色)/图案(样式·密度·颜色) 改了，另一边同步成一样；气泡颜色与文字颜色不同步（我方蓝/对方白本来就该不同）。滑杆拖动走 mirrorKey（只拷那一项，不每帧重画别的）；点选类走 mirrorAll（整套拷一遍并重画）；MIR 标志防止程序回写滑杆触发 input 又镜像回来] [注释时间 2026-11-03] */
   /* [2026-11-06] 同步范围加上形状档（Bs）与背景类型（BgType）：开着同步时整套外形+背景一起拷到另一边；颜色和文字色照旧各管各 */
-  var SYNCK=['Bs','A','Bl','Sh','HsqR','Pad','Gap','MaxW','Ls','Lw','Ld','Lc','Lo','Pat','PatS','PatC','PatG','PatO','BgType'], MIR=0;   /* [2026-11-16 批2 E7] 同步范围加 Lo（线框透明度）；[2026-11-17] 加 HsqR（两方两圆方角）；[2026-11-23] 加 MaxW（气泡最大宽度） */
+  var SYNCK=['Bs','Av','A','Bl','Sh','SmsR','Pad','Gap','MaxW','Ls','Lw','Ld','Lc','Lo','Pat','PatS','PatC','PatG','PatO','BgType'], MIR=0;   /* [2026-11-26] SmsR 替换 HsqR；加 Av 同步头像开关 */
   function otherOf(s0){ return s0==='ai'?'me':'ai'; }
   function setSlider(id,v){ var x=win.querySelector('#'+id); if(!x||v==null) return; MIR=1; try{ x.value=v; x.dispatchEvent(new Event('input',{bubbles:true})); }finally{ MIR=0; } }
-  function sliderIds(o){ var up=o==='ai'?'Ai':'Me'; return {A:'lk'+o+'A',Bl:'lk'+o+'Bl',Sh:'lk'+o+'Sh',R:'lk'+o+'R',HsqR:'lk'+o+'HsqR',Lw:'lk'+up+'Lw',Ld:'lk'+up+'Ld',Lo:'lk'+up+'Lo',PatS:'lk'+up+'PatS',PatO:'lk'+up+'PatOX',Pad:'lk'+up+'Pad',Gap:'lk'+up+'Gap',MaxW:'lk'+up+'MaxW'}; }
+  function syncSl(id,v){ var x=win.querySelector('#'+id); if(!x||v==null) return; if(String(x.value)!==String(v)) x.value=v; var em=x.closest('.pg-sl'); em=em&&em.querySelector('em'); if(em){ var f=em.getAttribute('data-fmt')||''; em.textContent=v+(f==='pc'?'%':f==='px'?'px':''); } }
+  function sliderIds(o){ var up=o==='ai'?'Ai':'Me'; return {A:'lk'+o+'A',Bl:'lk'+o+'Bl',Sh:'lk'+o+'Sh',R:'lk'+o+'R',SmsR:'lk'+o+'SmsR',Lw:'lk'+up+'Lw',Ld:'lk'+up+'Ld',Lo:'lk'+up+'Lo',PatS:'lk'+up+'PatS',PatO:'lk'+up+'PatOX',Pad:'lk'+up+'Pad',Gap:'lk'+up+'Gap',MaxW:'lk'+up+'MaxW'}; }
   function twinBl(p){ var v=P.lookV[p+'Bl'], x=win.querySelector('#lk'+p+'BlP'), y=win.querySelector('#lk'+p+'Bl'); [x,y].forEach(function(e){ if(!e) return; e.value=v; var em=e.closest('.pg-sl'); em=em&&em.querySelector('em'); if(em) em.textContent=v+'px'; }); }   /* 图案/实色两处模糊滑杆互相对齐 */
   function mirrorKey(s0,k){ if(!P.lookV.sync) return; var o=otherOf(s0); P.lookV[o+k]=P.lookV[s0+k]; setSlider(sliderIds(o)[k],P.lookV[o+k]); if(k==='Bl') twinBl(o); }
   /* [位置:phone-pages.js·lookSetup·mirrorKeys] [两边同步·按改动镜像] [2026-11-16 拍板新语义（批2 E8）：开关只管「开着期间发生的改动」——调用方传这次改动涉及的键组，只把这些键拷到另一边并回位对应滑杆；关掉之后再改不镜像，两边各自保留。旧 mirrorAll「任一改动就整套 SYNCK 快照镜像」废弃，只保留给「恢复默认」（整边重置本来就是一个事件）用；打开开关也不再整套拷贝（见 lksync 分支）。拷完按键组补重画：线框组→lookFrameChanged，图案/背景类型→lookPatChanged，形状档→lookChanged，最后 paint 刷新选中态与显隐] [注释时间 2026-11-16 批2 E8；前身 mirrorAll 2026-11-03] */
   var FRKEYS={Ls:1,Lw:1,Ld:1,Lc:1,Lo:1}, PTKEYS={Pat:1,PatS:1,PatC:1,PatG:1,PatO:1,BgType:1};
-  function mirrorKeys(s0,ks){ if(!P.lookV.sync) return; var o=otherOf(s0), ids=sliderIds(o), SB={Lw:2,Ld:50,Lo:100,HsqR:11,PatS:16,PatO:100,Pad:8,Gap:4,MaxW:o==='ai'?90:80}, fr=0, pt=0, bs=0, i, k;
+  function mirrorKeys(s0,ks){ if(!P.lookV.sync) return; var o=otherOf(s0), ids=sliderIds(o), SB={Lw:2,Ld:50,Lo:100,SmsR:5,PatS:16,PatO:100,Pad:8,Gap:4,MaxW:o==='ai'?90:80}, fr=0, pt=0, bs=0, i, k;
     for(i=0;i<ks.length;i++){ k=ks[i]; P.lookV[o+k]=P.lookV[s0+k];
       if(ids[k]) setSlider(ids[k],P.lookV[o+k]==null?SB[k]:P.lookV[o+k]);
       if(k==='Bl') twinBl(o);
@@ -4238,26 +5032,37 @@ function lookSetup(win){
   function pvSide(k){ var box=win.querySelector('.lk-pvbub'); if(!box) return; box.classList.toggle('sd-me',k===1);
     requestAnimationFrame(function(){ if(P.bubble&&P.bubble.pvShape) P.bubble.pvShape(win); }); }
   function recent(){ try{ return JSON.parse(localStorage.getItem(RK)||'[]'); }catch(e){ return []; } }
-  /* [位置:phone-pages.js·lookSetup·hsqIcons] [两方两圆示意图标同形] [11-17 方角可调：lk-sh-h 图标按该边 aiHsqR/meHsqR×0.6 写 inline 圆角（30×18 图标圆角 9 基准、真气泡 15，同比缩放），paint 与拖「方角」滑杆都调] [注释时间 2026-11-17] */
-  function hsqIcons(){ var b;
-    var rAi=((P.lookV.aiHsqR==null?11:P.lookV.aiHsqR)*0.6)+'px', rMe=((P.lookV.meHsqR==null?11:P.lookV.meHsqR)*0.6)+'px';
-    b=win.querySelector('.lk-opts button[data-bsai] i.lk-sh-h'); if(b) b.style.borderRadius=rAi+' 9px 9px '+rAi;
-    b=win.querySelector('.lk-opts button[data-bsme] i.lk-sh-h'); if(b) b.style.borderRadius=rMe+' 9px 9px '+rMe; }
+  /* [位置:phone-pages.js·lookSetup·smsIcons] [经典收角示意图标随方角滑杆变化] [2026-11-26] */
+  function smsIcons(){ var b;
+    var rAi=Math.max(1,(P.lookV.aiSmsR==null?5:P.lookV.aiSmsR)*0.55)+'px', rMe=Math.max(1,(P.lookV.meSmsR==null?5:P.lookV.meSmsR)*0.55)+'px';
+    b=win.querySelector('.lk-opts button[data-bsai] i.lk-sh-s'); if(b) b.style.borderRadius='9px 9px 9px '+rAi;
+    b=win.querySelector('.lk-opts button[data-bsme] i.lk-sh-s'); if(b) b.style.borderRadius='9px 9px '+rMe+' 9px'; }
   function paint(){ var g=bubG();
     /* [2026-11-06 背景二选一] 实色行 / 图案区按背景类型显隐；两张小卡回选中态 */
     Array.prototype.forEach.call(win.querySelectorAll('.lk-solidrows'),function(row){ row.hidden=bgType(P.lookV,row.getAttribute('data-sol'))!=='solid'; });
     Array.prototype.forEach.call(win.querySelectorAll('.lk-patbox'),function(row){ row.hidden=bgType(P.lookV,row.getAttribute('data-patw'))!=='pat'; });
     Array.prototype.forEach.call(win.querySelectorAll('.lk-bgt'),function(row){ var bp=row.getAttribute('data-bgt'), bt=bgType(P.lookV,bp);
       Array.prototype.forEach.call(row.querySelectorAll('button[data-bgtv]'),function(x){ x.classList.toggle('on',x.getAttribute('data-bgtv')===bt); }); });
-    Array.prototype.forEach.call(win.querySelectorAll('.lk-c'),function(row){ var side=row.dataset.side, base=side==='me'?BUB:AIC, cur=g[side], rc=recent().filter(function(c){ return base.indexOf(c)<0; }).slice(0,2);   /* [10-31 四轮：最近用最多 2 个，色板一整行放得下] */
-      row.querySelector('.th-sw').innerHTML=base.map(function(c){ return '<button class="'+(c===cur?'on':'')+'" style="--c:'+c+'" data-c="'+c+'" aria-label="'+c+'"></button>'; }).join('')+(rc.length?'<i class="sep"></i>':'')+rc.map(function(c){ return '<button class="rc'+(c===cur?' on':'')+'" style="--c:'+c+'" data-c="'+c+'" aria-label="'+c+'"></button>'; }).join('')+'<button class="aut tap" type="button" aria-label="按当前背景自动配色">自动</button><button class="cus tap" type="button" aria-label="自己调颜色">＋</button>'; });   /* [2026-11-16 批2 E5] 加「自动」：按当前聊天背景吸色生成一套（bgAutoPair），点一次一套、再点再换 */
-    Array.prototype.forEach.call(win.querySelectorAll('.lk-i:not(.lf):not(.pf)'),function(row){ var k=row.dataset.side+'Ink', v=P.lookV[k]; row.querySelector('.lk-auto').classList.toggle('on',!v); var pk=row.querySelector('.lk-pick'); pk.classList.toggle('on',!!v); pk.style.setProperty('--c',v||'transparent'); });
+    var _sp=bgSmartSwatches(win);
+    Array.prototype.forEach.call(win.querySelectorAll('.lk-c'),function(row){ var side=row.dataset.side, base=side==='me'?(_sp.swMe||BUB):(_sp.swAi||AIC), cur=String(g[side]||'').toLowerCase(), rc=recent().filter(function(c){ return base.every(function(b0){ return b0.toLowerCase()!==String(c||'').toLowerCase(); }); }).slice(0,2);   /* [2026-11-26] 推荐色板按当前聊天背景智能生成（照片/预设/跟随桌面均适配），最近用最多 2 个 */
+      row.querySelector('.th-sw').innerHTML=base.map(function(c){ return '<button class="'+(c.toLowerCase()===cur?'on':'')+'" style="--c:'+c+'" data-c="'+c+'" aria-label="'+c+'"></button>'; }).join('')+(rc.length?'<i class="sep"></i>':'')+rc.map(function(c){ return '<button class="rc'+(String(c).toLowerCase()===cur?' on':'')+'" style="--c:'+c+'" data-c="'+c+'" aria-label="'+c+'"></button>'; }).join('')+'<button class="aut tap" type="button" aria-label="按当前背景自动配色">自动</button><button class="cus tap" type="button" aria-label="自己调颜色">＋</button>'; });
+    Array.prototype.forEach.call(win.querySelectorAll('.lk-i:not(.lf):not(.pf):not(.iblc):not(.ibink):not(.ibbtn)'),function(row){
+      var sd=row.dataset.side, k=sd+'Ink', v=String(P.lookV[k]||''), vl=v.toLowerCase();
+      var swEl=row.querySelector('.lk-inksw');
+      var list=(P.bubble&&P.bubble.smartInkList&&P.bubble.effSurface)?P.bubble.smartInkList(P.bubble.effSurface(sd),_sp.domHue):['#2a3042','#505a72','#171920','#ffffff'];
+      var matched=false;
+      if(swEl){
+        swEl.innerHTML=list.map(function(c){ var on=!!vl&&c.toLowerCase()===vl; if(on) matched=true; return '<button type="button" class="tap'+(on?' on':'')+'" style="--c:'+c+'" data-ic="'+c+'" aria-label="推荐文字色 '+c+'"></button>'; }).join('');
+      }
+      row.querySelector('.lk-auto').classList.toggle('on',!v);
+      var pk=row.querySelector('.lk-pick'); pk.classList.toggle('on',!!v&&!matched); pk.style.setProperty('--c',v||'transparent');
+    });
     /* [位置:phone-pages.js·paint 线框回画] [样式四选选中态 / 粗细+颜色行显隐（「无」时藏）/ 颜色行 auto-pick 态；预览气泡线框随 pvShape→redraw 一起画] [注释时间 2026-11-02] */
     Array.prototype.forEach.call(win.querySelectorAll('.lk-opts button[data-lsai]'),function(x){ x.classList.toggle('on',x.getAttribute('data-lsai')===(P.lookV.aiLs||'none')); });
     Array.prototype.forEach.call(win.querySelectorAll('.lk-opts button[data-lsme]'),function(x){ x.classList.toggle('on',x.getAttribute('data-lsme')===(P.lookV.meLs||'none')); });
     Array.prototype.forEach.call(win.querySelectorAll('.lk-lfrows'),function(row){ row.hidden=(P.lookV[row.getAttribute('data-lfs')+'Ls']||'none')==='none'; });
-    Array.prototype.forEach.call(win.querySelectorAll('.lk-hsqrow'),function(row){ row.hidden=(P.lookV[row.getAttribute('data-hsq')+'Bs']||'def')!=='hsq'; });   /* [2026-11-17] 「方角」滑杆只在两方两圆时显示（选两方两圆的时候才有） */
-    hsqIcons();
+    Array.prototype.forEach.call(win.querySelectorAll('.lk-hsqrow'),function(row){ row.hidden=(P.lookV[row.getAttribute('data-hsq')+'Bs']||'def')!=='sms'; });   /* [2026-11-26] 「方角」滑杆只在经典收角（sms）时显示 */
+    smsIcons();
     Array.prototype.forEach.call(win.querySelectorAll('.lk-ldw'),function(row){ row.hidden=!/^(dash|wave)$/.test(P.lookV[row.getAttribute('data-ldw')+'Ls']||''); });   /* 疏密只对虚线/波浪有意义 */
     Array.prototype.forEach.call(win.querySelectorAll('.lk-i.lf'),function(row){ var k=row.dataset.side+'Lc', v=P.lookV[k]; row.querySelector('.lk-auto').classList.toggle('on',!v); var pk=row.querySelector('.lk-pick'); pk.classList.toggle('on',!!v); pk.style.setProperty('--c',v||'transparent'); });
     /* [位置:phone-pages.js·paint 图案回画] [11 选选中态 / 密度+颜色行显隐（「无」时藏）/ 图案颜色行跟随-自定态] [注释时间 2026-11-02] */
@@ -4284,25 +5089,162 @@ function lookSetup(win){
       if((x=win.querySelector('#lk'+up+'PatO'))) x.value=g.op;
       if((x=win.querySelector('#lk'+up+'PatA'))) x.value=g.ang;
       var box=win.querySelector('.lk-gcol[data-gc="'+p+'"]'); if(box) box.innerHTML=gcolHTML(g); });
-    /* [位置:phone-pages.js·paint 选卡] [气泡样式 / 输入框选择卡选中态 + 预览气泡按当前档重画（小尾巴·SVG 的形状画在预览里）] [注释时间 2026-11-02] */
+    /* [位置:phone-pages.js·paint 选卡与输入框 DIY 回填] [2026-11-26：删旧三选 data-ib，同步回填全部输入框 DIY 控件、色板与滑杆，切皮肤不丢状态] */
     Array.prototype.forEach.call(win.querySelectorAll('.lk-opts button[data-bsai]'),function(x){ x.classList.toggle('on',x.getAttribute('data-bsai')===(P.lookV.aiBs||'def')); });   /* [2026-11-06] 形状档分边 */
     Array.prototype.forEach.call(win.querySelectorAll('.lk-opts button[data-bsme]'),function(x){ x.classList.toggle('on',x.getAttribute('data-bsme')===(P.lookV.meBs||'def')); });
-    Array.prototype.forEach.call(win.querySelectorAll('.lk-opts button[data-ib]'),function(x){ x.classList.toggle('on',x.getAttribute('data-ib')===(P.lookV.ib||'def')); });
-    var avOn2=P.lookV.av==null?true:!!P.lookV.av, avSide2=P.lookV.avPos==='side';
-    Array.prototype.forEach.call(win.querySelectorAll('[data-tg="lkav"]'),function(x){ x.classList.toggle('on',avOn2); });
-    Array.prototype.forEach.call(win.querySelectorAll('.lk-avpos'),function(row){ row.classList.toggle('off',!avOn2); });
-    Array.prototype.forEach.call(win.querySelectorAll('.lk-avp'),function(sg){ sg.style.setProperty('--k',avSide2?1:0); Array.prototype.forEach.call(sg.querySelectorAll('button'),function(x,i){ x.classList.toggle('on',i===(avSide2?1:0)); }); });
-    Array.prototype.forEach.call(win.querySelectorAll('[data-tg="lksync"]'),function(x){ x.classList.toggle('on',!!P.lookV.sync); });   /* [2026-11-03 两边同步开关态] */
+    var V=P.lookV;
+    var ibF=win.querySelector('[data-ibfollow]'); if(ibF) ibF.classList.toggle('on',!V.ibCustom);
+    var ibBm=V.ibCustom?(V.ibBm||'full'):'full';
+    var ibLs=V.ibCustom?(V.ibLs||'solid'):((V.aiLs==='solid'||V.aiLs==='dash'||V.aiLs==='wave')?V.aiLs:'solid');
+    var ibBt=V.ibCustom?(V.ibBgType==='pat'?'pat':'solid'):bgType(V,'ai');
+    Array.prototype.forEach.call(win.querySelectorAll('.lk-opts button[data-ibbm]'),function(x){ x.classList.toggle('on',x.getAttribute('data-ibbm')===ibBm); });
+    Array.prototype.forEach.call(win.querySelectorAll('.lk-opts button[data-ibls]'),function(x){ x.classList.toggle('on',x.getAttribute('data-ibls')===ibLs); });
+    var ibFr=win.querySelector('.lk-ibfr'); if(ibFr) ibFr.hidden=(ibBm==='none');
+    var ibLdw=win.querySelector('.lk-ibldw'); if(ibLdw) ibLdw.hidden=!(ibLs==='dash'||ibLs==='wave');
+    Array.prototype.forEach.call(win.querySelectorAll('.lk-ibbgt button[data-ibbgt]'),function(x){ x.classList.toggle('on',x.getAttribute('data-ibbgt')===ibBt); });
+    var ibSol=win.querySelector('.lk-ibsol'), ibPat=win.querySelector('.lk-ibpat');
+    if(ibSol) ibSol.hidden=(ibBt==='pat'); if(ibPat) ibPat.hidden=(ibBt!=='pat');
+    var ibCurPat=V.ibCustom?(V.ibPat||'none'):(V.aiPat||'none'), ibCurG=V.ibCustom?(V.ibPatG||''):(V.aiPatG||'');
+    var ibPgObj=(ibCurPat==='gen'&&P.bubble&&P.bubble.genParse)?P.bubble.genParse(ibCurG):null, ibPgSt=ibPgObj?ibPgObj.style:'';
+    Array.prototype.forEach.call(win.querySelectorAll('.lk-ibpats button[data-ibpg]'),function(x){ var k=x.getAttribute('data-ibpg'); x.classList.toggle('on',k==='none'?ibCurPat==='none':(ibCurPat==='gen'&&ibPgSt===k)); });
+    var ibCRow=win.querySelector('.lk-ibc .th-sw');
+    if(ibCRow){
+      var ibBase=_sp.swAi||AIC, ibCur=String(V.ibCustom?(V.ibBg||''):(g.ai||'')).toLowerCase();
+      ibCRow.innerHTML=ibBase.map(function(c){ return '<button class="'+(c.toLowerCase()===ibCur?'on':'')+'" style="--c:'+c+'" data-ibc="'+c+'" aria-label="'+c+'"></button>'; }).join('')+'<button class="aut tap'+(!V.ibBg?' on':'')+'" type="button" data-ibc-auto="1" aria-label="跟随 AI 底色">跟随 AI</button><button class="cus tap" type="button" data-ibc-pick="1" aria-label="自己调输入框背景色">＋</button>';
+    }
+    var ibLcRow=win.querySelector('.lk-i.iblc'); if(ibLcRow){ var lcv=V.ibLc||''; ibLcRow.querySelector('.lk-auto').classList.toggle('on',!lcv); var pk1=ibLcRow.querySelector('.lk-pick'); pk1.classList.toggle('on',!!lcv); pk1.style.setProperty('--c',lcv||'transparent'); }
+    var ibInkRow=win.querySelector('.lk-i.ibink'); if(ibInkRow){
+      var iv=String(V.ibInk||''), ivl=iv.toLowerCase(), isw=ibInkRow.querySelector('.lk-ibinksw');
+      var ilist=(P.bubble&&P.bubble.smartInkList&&P.bubble.ibEffSurface)?P.bubble.smartInkList(P.bubble.ibEffSurface(),_sp.domHue):['#2a3042','#505a72','#171920','#ffffff'];
+      var im=false;
+      if(isw) isw.innerHTML=ilist.map(function(c){ var on=!!ivl&&c.toLowerCase()===ivl; if(on) im=true; return '<button type="button" class="tap'+(on?' on':'')+'" style="--c:'+c+'" data-ibic="'+c+'" aria-label="推荐输入框文字色 '+c+'"></button>'; }).join('');
+      ibInkRow.querySelector('.lk-auto').classList.toggle('on',!iv);
+      var pk2=ibInkRow.querySelector('.lk-pick'); pk2.classList.toggle('on',!!iv&&!im); pk2.style.setProperty('--c',iv||'transparent');
+    }
+    var ibBtnRow=win.querySelector('.lk-i.ibbtn'); if(ibBtnRow){ var bv=V.ibBtnInk||''; ibBtnRow.querySelector('.lk-auto').classList.toggle('on',!bv); var pk3=ibBtnRow.querySelector('.lk-pick'); pk3.classList.toggle('on',!!bv); pk3.style.setProperty('--c',bv||'transparent'); }
+    /* [2026-11-26 修 Bug] 切换自定义皮肤 / 恢复搭配时，同步回填全部滑杆数值、显示文本与聊天背景选中态 */
+    ['ai','me'].forEach(function(p){ var up=p==='ai'?'Ai':'Me';
+      syncSl('lk'+p+'A',V[p+'A']==null?100:V[p+'A']);
+      syncSl('lk'+p+'Bl',V[p+'Bl']==null?0:V[p+'Bl']);
+      syncSl('lk'+p+'BlP',V[p+'Bl']==null?0:V[p+'Bl']);
+      syncSl('lk'+p+'Sh',V[p+'Sh']==null?(p==='ai'?16:30):V[p+'Sh']);
+      syncSl('lk'+p+'R',(p==='ai'?g.aiR:g.meR)||15);
+      syncSl('lk'+p+'SmsR',V[p+'SmsR']==null?5:V[p+'SmsR']);
+      syncSl('lk'+up+'Lw',V[p+'Lw']==null?2:V[p+'Lw']);
+      syncSl('lk'+up+'Ld',V[p+'Ld']==null?50:V[p+'Ld']);
+      syncSl('lk'+up+'Lo',V[p+'Lo']==null?100:V[p+'Lo']);
+      syncSl('lk'+up+'PatS',V[p+'PatS']==null?16:V[p+'PatS']);
+      syncSl('lk'+up+'Pad',V[p+'Pad']==null?8:V[p+'Pad']);
+      syncSl('lk'+up+'Gap',V[p+'Gap']==null?4:V[p+'Gap']);
+      syncSl('lk'+up+'MaxW',V[p+'MaxW']==null?(p==='ai'?90:80):V[p+'MaxW']);
+    });
+    syncSl('lkIBr',V.ibr==null?21:V.ibr);
+    syncSl('lkIBh',V.ibh==null?44:V.ibh);
+    syncSl('lkIBphfs',V.ibPhFs>0?V.ibPhFs:ibPhDef(V));
+    syncSl('lkIBsh',V.ibCustom?(V.ibSh==null?8:V.ibSh):Math.min(40,Math.round((V.aiSh==null?16:V.aiSh)*0.6)));
+    syncSl('lkIBlw',V.ibCustom?(V.ibLw==null?0.5:V.ibLw):((V.aiLs==='solid'||V.aiLs==='dash'||V.aiLs==='wave')?(V.aiLw||1):0.5));
+    syncSl('lkIBld',V.ibCustom?(V.ibLd==null?50:V.ibLd):(V.aiLd==null?50:V.aiLd));
+    syncSl('lkIBlo',V.ibCustom?(V.ibLo==null?14:V.ibLo):((V.aiLs==='solid'||V.aiLs==='dash'||V.aiLs==='wave')?(V.aiLo==null?100:V.aiLo):18));
+    syncSl('lkIBa',V.ibCustom?(V.ibA==null?62:V.ibA):(V.aiA==null?100:V.aiA));
+    var effIbBl=V.ibCustom?(V.ibBl==null?0:V.ibBl):(V.aiBl==null?0:V.aiBl);
+    syncSl('lkIBbl',effIbBl);
+    syncSl('lkIBblP',effIbBl);
+    syncSl('lkIBps',V.ibCustom?(V.ibPatS==null?22:V.ibPatS):(V.aiPatS==null?16:V.aiPatS));
+    syncSl('lkIBpo',V.ibCustom?(V.ibPatO==null?100:V.ibPatO):(V.aiPatO==null?100:V.aiPatO));
+    syncSl('lkVeil',100-(g.veil||0));
+    var curBg=g.bg||'';
+    Array.prototype.forEach.call(win.querySelectorAll('.th-bgs button[data-bg]'),function(x){ x.classList.toggle('on',x.getAttribute('data-bg')===curBg); });
+    var aiAv2=(V.aiAv==null?(V.av==null?true:!!V.av):!!V.aiAv), meAv2=(V.meAv==null?(V.av==null?true:!!V.av):!!V.meAv);
+    Array.prototype.forEach.call(win.querySelectorAll('[data-tg="lkavai"]'),function(x){ x.classList.toggle('on',aiAv2); var sw=x.querySelector('.pg-sw'); if(sw) sw.setAttribute('aria-checked',aiAv2?'true':'false'); });
+    Array.prototype.forEach.call(win.querySelectorAll('[data-tg="lkavme"]'),function(x){ x.classList.toggle('on',meAv2); var sw=x.querySelector('.pg-sw'); if(sw) sw.setAttribute('aria-checked',meAv2?'true':'false'); });
+    Array.prototype.forEach.call(win.querySelectorAll('[data-tg="lksync"]'),function(x){ x.classList.toggle('on',!!V.sync); });   /* [2026-11-03 两边同步开关态] */
+    var ib2r=!!V.ibTwoRow;
+    Array.prototype.forEach.call(win.querySelectorAll('[data-tg="lkib2r"]'),function(x){ x.classList.toggle('on',ib2r); var sw=x.querySelector('.pg-sw'); if(sw) sw.setAttribute('aria-checked',ib2r?'true':'false'); });
+    Array.prototype.forEach.call(win.querySelectorAll('.lk-pv .lk-ibw'),function(w){
+      var f=w.querySelector('.field'), p=w.querySelector('.lk-plus'), s=w.querySelector('.lk-send');
+      if(!f||!p) return;
+      f.classList.toggle('multi',ib2r);
+      if(ib2r){ if(p.parentElement!==f) f.insertBefore(p,s||null); }
+      else { if(p.parentElement!==w) w.insertBefore(p,f); }
+    });
     if(P.bubble&&P.bubble.pvShape) P.bubble.pvShape(win); }
   paint();
   win.addEventListener('lookrepaint',paint);   /* 选背景自动配色/换背景后刷新色板与选择卡选中态（phone-pages.js·bgPick/bgRestore 触发） */
   /* [位置:phone-pages.js·lookSetup 恢复行回显] [会话内快照还在就亮出恢复入口] [批5 E3：恢复行平时藏着，但 bgSnap 是内存态、子页关了重开它还在——挂载时按快照有无同步显隐，不然「恢复上一套搭配」没入口] [注释时间 2026-11-17] */
   if(bgSnap){ var bgre=$('.lk-bgre',win); if(bgre) bgre.hidden=false; }
   function remember(c){ var rc=recent().filter(function(x){ return x!==c; }); rc.unshift(c); try{ localStorage.setItem(RK,JSON.stringify(rc.slice(0,3))); }catch(er){} }
+  /* [位置:phone-pages.js·lookSetup·ibEnsureCustom] [从跟随 AI 平滑切入输入框自定义] [2026-11-26：用户首次动手调输入框参数时，先拷贝当前跟随 AI 气泡的生效值再进入 DIY，避免画面突跳] */
+  function ibEnsureCustom(){
+    if(P.lookV.ibCustom) return;
+    var V=P.lookV, g0=bubG();
+    var hasF=(V.aiLs==='solid'||V.aiLs==='dash'||V.aiLs==='wave');
+    Object.assign(V,{
+      ibCustom:1,
+      ibSh:Math.min(40,Math.round((V.aiSh==null?16:V.aiSh)*0.6)),
+      ibBm:'full',
+      ibLs:hasF?V.aiLs:'solid',
+      ibLw:hasF?Math.max(0.5,Math.min(4,+V.aiLw||1)):0.5,
+      ibLd:V.aiLd==null?50:V.aiLd,
+      ibLo:hasF?(V.aiLo==null?100:V.aiLo):18,
+      ibLc:hasF?(V.aiLc||''):'',
+      ibBgType:bgType(V,'ai'),
+      ibBg:g0.ai||'',
+      ibA:V.aiA==null?100:V.aiA,
+      ibBl:V.aiBl==null?0:V.aiBl,
+      ibPat:V.aiPat||'none',
+      ibPatG:V.aiPatG||'',
+      ibPatS:V.aiPatS==null?16:V.aiPatS,
+      ibPatO:V.aiPatO==null?100:V.aiPatO,
+      ibPatC:V.aiPatC||''
+    });
+  }
   win.addEventListener('click',function(e){ var b;
     /* [2026-11-06] 页签 / 切边：只换预览，面板切换由 wire 处理 */
     if((b=e.target.closest('.lk-tabs button[data-seg]'))){ pvShow(+b.dataset.seg); return; }
     if((b=e.target.closest('.lk-side button[data-seg]'))){ pvSide(+b.dataset.seg); return; }
+    /* [2026-11-26 输入框 DIY 点击事件] 需在通用 .lk-pick/.lk-auto 之前拦截 */
+    if((b=e.target.closest('[data-ibfollow]'))){
+      P.lookPut({ibCustom:0,ibInk:'',ibBtnInk:''}); paint(); buzz(6); toast('输入框已同步跟随 AI 气泡'); return;
+    }
+    if((b=e.target.closest('[data-ibreset]'))){
+      P.lookPut({ibCustom:0,ibr:21,ibh:44,ibSh:8,ibBm:'full',ibLs:'solid',ibLw:0.5,ibLd:50,ibLo:14,ibLc:'',ibBgType:'solid',ibBg:'',ibA:62,ibBl:0,ibPat:'none',ibPatG:'',ibPatS:22,ibPatO:100,ibPatC:'',ibInk:'',ibBtnInk:'',ibPhFs:0,ibTwoRow:0});
+      paint(); buzz(6); toast('输入框已恢复默认'); return;
+    }
+    if((b=e.target.closest('.lk-opts button[data-ibbm]'))){ ibEnsureCustom(); P.lookPut({ibBm:b.getAttribute('data-ibbm')}); paint(); buzz(6); return; }
+    if((b=e.target.closest('.lk-opts button[data-ibls]'))){ ibEnsureCustom(); P.lookPut({ibLs:b.getAttribute('data-ibls')}); paint(); buzz(6); return; }
+    if((b=e.target.closest('.lk-ibbgt button[data-ibbgt]'))){
+      ibEnsureCustom(); var nt=b.getAttribute('data-ibbgt'), oI={ibBgType:nt};
+      if(nt==='pat'&&(!P.lookV.ibPat||P.lookV.ibPat==='none')&&P.bubble&&P.bubble.GEN&&P.bubble.GEN.length){
+        var df0=P.bubble.GEN[0]; oI.ibPat='gen'; oI.ibPatG=df0[3]; oI.ibPatS=df0[4];
+      }
+      P.lookPut(oI); paint(); buzz(6); return;
+    }
+    if((b=e.target.closest('.lk-ibpats button[data-ibpg]'))){
+      ibEnsureCustom(); var pid2=b.getAttribute('data-ibpg'), oP={};
+      if(pid2==='none'){ oP.ibPat='none'; oP.ibBgType='solid'; }
+      else { var dfa2=P.bubble.genDef(pid2); oP.ibPat='gen'; oP.ibPatG=dfa2[3]; oP.ibPatS=dfa2[4]; oP.ibBgType='pat'; }
+      P.lookPut(oP); paint(); buzz(6); return;
+    }
+    if((b=e.target.closest('.lk-ibc button[data-ibc]'))){ ibEnsureCustom(); P.lookPut({ibBg:b.getAttribute('data-ibc')}); paint(); buzz(6); return; }
+    if((b=e.target.closest('.lk-ibc button[data-ibc-auto]'))){ ibEnsureCustom(); P.lookPut({ibBg:''}); paint(); buzz(6); return; }
+    if((b=e.target.closest('.lk-ibc button[data-ibc-pick]'))){
+      colorSheet(win,'输入框背景颜色',P.lookV.ibBg||bubG().ai||'#ffffff',function(hex){ ibEnsureCustom(); P.lookPut({ibBg:hex}); remember(hex); paint(); }); buzz(6); return;
+    }
+    if((b=e.target.closest('.lk-i.iblc .lk-pick'))){
+      colorSheet(win,'输入框边框颜色',P.lookV.ibLc||'#2a3042',function(hex){ ibEnsureCustom(); P.lookPut({ibLc:hex}); paint(); }); buzz(6); return;
+    }
+    if((b=e.target.closest('.lk-i.iblc .lk-auto'))){ ibEnsureCustom(); P.lookPut({ibLc:''}); paint(); buzz(6); return; }
+    if((b=e.target.closest('.lk-ibinksw button[data-ibic]'))){ P.lookPut({ibInk:b.getAttribute('data-ibic')}); paint(); buzz(6); return; }
+    if((b=e.target.closest('.lk-i.ibink .lk-pick'))){
+      var dI2=(P.bubble&&P.bubble.smartInk&&P.bubble.ibEffSurface)?P.bubble.smartInk(P.bubble.ibEffSurface()):'#2a3042';
+      colorSheet(win,'输入框文字颜色',P.lookV.ibInk||dI2,function(hex){ P.lookPut({ibInk:hex}); paint(); }); buzz(6); return;
+    }
+    if((b=e.target.closest('.lk-i.ibink .lk-auto'))){ P.lookPut({ibInk:''}); paint(); buzz(6); return; }
+    if((b=e.target.closest('.lk-i.ibbtn .lk-pick'))){
+      var dB2=(P.bubble&&P.bubble.ibAutoBtnHex&&P.bubble.ibEffSurface)?P.bubble.ibAutoBtnHex(P.bubble.ibEffSurface()):'#2a3042';
+      colorSheet(win,'按钮图标颜色',P.lookV.ibBtnInk||dB2,function(hex){ P.lookPut({ibBtnInk:hex}); paint(); }); buzz(6); return;
+    }
+    if((b=e.target.closest('.lk-i.ibbtn .lk-auto'))){ P.lookPut({ibBtnInk:''}); paint(); buzz(6); return; }
     /* [位置:phone-pages.js·lookSetup 点色板] [点任何颜色都弹自建调色面板] [以点的颜色为起点，拖到满意点「好了」才应用并记入最近用；＋ 和文字色轮走同一个面板] [注释时间 2026-10-30] */
     if((b=e.target.closest('.lk-c .aut'))){ bgAutoPair(win); buzz(6); return; }   /* [2026-11-16 批2 E5] 气泡颜色「自动」：按背景吸色生成 me/ai 一套（颜色不参与两边同步，与色板手选同口径） */
     if((b=e.target.closest('.lk-c button[data-c],.lk-c .cus'))){ var side=b.closest('.lk-c').dataset.side;
@@ -4315,8 +5257,10 @@ function lookSetup(win){
     if((b=e.target.closest('.lk-i.lf .lk-pick'))){ var s4=b.closest('.lk-i').dataset.side, k4c=s4+'Lc';
       colorSheet(win,s4==='me'?'我的线框颜色':'AI 的线框颜色',P.lookV[k4c]||(s4==='me'?'#7298d6':'#5b6b8c'),function(hex){ var o4={}; o4[k4c]=hex; P.lookPut(o4); paint(); if(P.bubble&&P.bubble.lookFrameChanged) P.bubble.lookFrameChanged(); mirrorKeys(s4,['Lc']); }); buzz(6); return; }
     if((b=e.target.closest('.lk-i.lf .lk-auto'))){ var s4b=b.closest('.lk-i').dataset.side, o4b={}; o4b[s4b+'Lc']=''; P.lookPut(o4b); paint(); if(P.bubble&&P.bubble.lookFrameChanged) P.bubble.lookFrameChanged(); mirrorKeys(s4b,['Lc']); buzz(6); return; }
+    if((b=e.target.closest('.lk-inksw button[data-ic]'))){ var sInk=b.closest('.lk-i').dataset.side, oInk={}; oInk[sInk+'Ink']=b.getAttribute('data-ic'); P.lookPut(oInk); paint(); buzz(6); return; }
     if((b=e.target.closest('.lk-pick'))){ var side2=b.closest('.lk-i').dataset.side, k2=side2+'Ink';
-      colorSheet(win,side2==='me'?'我的文字颜色':'AI 的文字颜色',P.lookV[k2]||(side2==='me'?'#ffffff':'#3d4660'),function(hex){ var o2={}; o2[k2]=hex; P.lookPut(o2); paint(); }); buzz(6); return; }
+      var defInk=(P.bubble&&P.bubble.smartInk&&P.bubble.effSurface)?P.bubble.smartInk(P.bubble.effSurface(side2)):(side2==='me'?'#ffffff':'#3d4660');
+      colorSheet(win,side2==='me'?'我的文字颜色':'AI 的文字颜色',P.lookV[k2]||defInk,function(hex){ var o2={}; o2[k2]=hex; P.lookPut(o2); paint(); }); buzz(6); return; }
     if((b=e.target.closest('.lk-auto'))){ var o2={}; o2[b.closest('.lk-i').dataset.side+'Ink']=''; P.lookPut(o2); paint(); buzz(6); return; }
     if((b=e.target.closest('[data-bgsnap]'))){ bgRestore(win); return; }   /* [2026-11-17 批5 E3] 恢复上一套搭配（bgSnap） */
     if((b=e.target.closest('.lk-opts button[data-bsai]'))){ P.lookPut({aiBs:b.getAttribute('data-bsai')}); paint(); if(P.bubble&&P.bubble.lookChanged) P.bubble.lookChanged(); mirrorKeys('ai',['Bs']); buzz(6); return; }   /* [2026-11-02 形状档；2026-11-06 分边；2026-11-16 批2 E8 只同步 Bs] */
@@ -4352,8 +5296,9 @@ function lookSetup(win){
     if((b=e.target.closest('[data-grand]'))){ var pge=b.getAttribute('data-grand'); putGen(pge,randPal(genOf(pge))); buzz(8); return; }
     if((b=e.target.closest('[data-gcbg0]'))){ putGen(b.getAttribute('data-gcbg0'),{bg:''}); buzz(6); return; }
     if((b=e.target.closest('[data-tg="lksync"]'))){ var syOn=!P.lookV.sync; P.lookPut({sync:syOn?1:0}); b.setAttribute('aria-checked',syOn?'true':'false'); toast(syOn?'两边同步开着：之后改一边，另一边跟着变':'两边同步关了：两边各改各的'); paint(); buzz(6); return; }   /* [2026-11-16 批2 E8 新语义：打开不再整套拷贝，只对之后的改动逐键镜像；关闭后改动不跟随（旧行为「打开时以当前边整套拷」废弃）] */
-    if((b=e.target.closest('[data-tg="lkav"]'))){ var avOn=!(P.lookV.av==null?true:!!P.lookV.av); P.lookPut({av:avOn?1:0}); paint(); requestAnimationFrame(function(){ if(P.bubble&&P.bubble.pvShape) P.bubble.pvShape(win); }); buzz(6); return; }   /* [2026-11-02 头像开关：r() 的 .on 在行上，paint 统一回画] */
-    if((b=e.target.closest('.lk-avp button[data-seg]'))){ P.lookPut({avPos:(+b.dataset.seg)===1?'side':'top'}); paint(); requestAnimationFrame(function(){ if(P.bubble&&P.bubble.pvShape) P.bubble.pvShape(win); }); buzz(6); return; }   /* [2026-11-23 头像位置：消息上方 top / 气泡左侧 side] */
+    if((b=e.target.closest('[data-tg="lkavai"]'))){ var nv=!(P.lookV.aiAv==null?(P.lookV.av==null?true:!!P.lookV.av):!!P.lookV.aiAv); P.lookPut({aiAv:nv?1:0}); mirrorKeys('ai',['Av']); paint(); requestAnimationFrame(function(){ if(P.bubble&&P.bubble.pvShape) P.bubble.pvShape(win); }); buzz(6); return; }
+    if((b=e.target.closest('[data-tg="lkavme"]'))){ var nv2=!(P.lookV.meAv==null?(P.lookV.av==null?true:!!P.lookV.av):!!P.lookV.meAv); P.lookPut({meAv:nv2?1:0}); mirrorKeys('me',['Av']); paint(); requestAnimationFrame(function(){ if(P.bubble&&P.bubble.pvShape) P.bubble.pvShape(win); }); buzz(6); return; }
+    if((b=e.target.closest('[data-tg="lkib2r"]'))){ var nv3=!P.lookV.ibTwoRow; P.lookPut({ibTwoRow:nv3?1:0}); paint(); requestAnimationFrame(function(){ if(P.bubble&&P.bubble.pvShape) P.bubble.pvShape(win); }); buzz(6); return; }
     if((b=e.target.closest('.th-bgs button[data-bg]'))){ bgPick(win,b); return; } });   /* 聊天背景网格：子页直接展开，点格子就换（10-31 三轮） */
   win.addEventListener('input',function(e){ var x=e.target, id=x.id||''; if(MIR) return;   /* mirror 程序回写滑杆时不再镜像回去 */
     var mbp=/^lk(ai|me)BlP$/.exec(id); if(mbp){ var sb=mbp[1]; P.lookV[sb+'Bl']=+x.value; mirrorKey(sb,'Bl'); twinBl(sb); P.lookApply(); return; }   /* [位置:phone-pages.js·lookSetup 滑块] [图案面板里的背景模糊] [2026-11-10：与实色面板的 lk?Bl 同一个值（aiBl/meBl），拖这条要把另一条同步过去] [注释时间 2026-11-10] */
@@ -4361,11 +5306,11 @@ function lookSetup(win){
        range 拖动每秒几十次 input，每次 JSON.stringify+同步 setItem（Safari 落盘可阻塞主线程几十 ms）是拖动发涩的主因；
        input 只更新内存与 CSS 变量，change 才落盘] [注释时间 2026-10-27] */ var o3={}; o3[m[1]+m[2]]=+x.value; Object.assign(P.lookV,o3); mirrorKey(m[1],m[2]); if(m[2]==='Bl') twinBl(m[1]); P.lookApply();
       /* [2026-11-05] 透明度变了要让尾巴档的形状 SVG 重画（底色 alpha 烘在 SVG 里，CSS 变量改了不会自动更新） */
-      if(m[2]==='A'&&P.bubble&&P.bubble.lookAlphaChanged) P.bubble.lookAlphaChanged();
+      if(m[2]==='A'&&P.bubble){ if(P.bubble.refresh) P.bubble.refresh(); if(P.bubble.lookAlphaChanged) P.bubble.lookAlphaChanged(); paint(); }
       return; }
     var mr=/^lk(ai|me)R$/.exec(id); if(mr){ var o6={}; o6[mr[1]+'R']=+x.value; if(P.lookV.sync){ o6[otherOf(mr[1])+'R']=+x.value; setSlider(sliderIds(otherOf(mr[1])).R,+x.value); } bubS(o6); return; }   /* 圆角两边各一个，拖动即时生效并落盘（10-31 三轮） */
-    /* [位置:phone-pages.js·lookSetup 滑块] [两方两圆方角] [2026-11-23 修复：拖动时同步调 P.lookApply + P.bubble.refresh + P.bubble.lookChanged，气泡圆角与线框/图案 SVG 轮廓实时跟着变] */
-    var mh=/^lk(ai|me)HsqR$/.exec(id); if(mh){ var shq=mh[1]; P.lookV[shq+'HsqR']=+x.value; mirrorKey(shq,'HsqR'); P.lookApply(); if(P.bubble){ if(P.bubble.refresh) P.bubble.refresh(); if(P.bubble.lookChanged) P.bubble.lookChanged(); } hsqIcons(); return; }
+    /* [位置:phone-pages.js·lookSetup 滑块] [经典收角方角] [2026-11-26：拖动时实时刷新圆角与线框/图案 SVG 轮廓] */
+    var mh=/^lk(ai|me)SmsR$/.exec(id); if(mh){ var shq=mh[1]; P.lookV[shq+'SmsR']=+x.value; mirrorKey(shq,'SmsR'); P.lookApply(); if(P.bubble){ if(P.bubble.refresh) P.bubble.refresh(); if(P.bubble.lookChanged) P.bubble.lookChanged(); } smsIcons(); return; }
     /* [位置:phone-pages.js·lookSetup 形状滑杆] [内边距/外边距/输入框圆角/高度：拖动只更新内存与变量（lookApply），change 统一落盘——与透明度滑杆同策略，不每帧写 localStorage] [注释时间 2026-11-02] */
     var m5=/^lk(Ai|Me)Lw$/.exec(id); if(m5){ P.lookV[m5[1].toLowerCase()+'Lw']=+x.value; mirrorKey(m5[1].toLowerCase(),'Lw'); P.lookApply(); if(P.bubble&&P.bubble.lookFrameChanged) P.bubble.lookFrameChanged(); return; }
     /* [位置:phone-pages.js·lookSetup 线条疏密] [虚线段长/波浪波长随 Ld 变] [11-03：同粗细滑杆——input 只更内存+重画线框，change 统一落盘] [注释时间 2026-11-03] */
@@ -4378,12 +5323,20 @@ function lookSetup(win){
     var mx=/^lk(Ai|Me)PatOX$/.exec(id); if(mx){ var px2=mx[1].toLowerCase(); P.lookV[px2+'PatO']=+x.value; if(P.lookV.sync) mirrorKey(px2,'PatO'); if(!lookDrafting()){ try{ P.chatTheme.save({look:P.lookV}); }catch(e){} if(P.themeSync) P.themeSync.touch(); } P.lookApply(); if(P.bubble&&P.bubble.lookPatChanged) P.bubble.lookPatChanged(); return; }   /* [2026-11-14 收拢] 落盘改走 P.chatTheme */
     var mn=/^lk(Ai|Me)PatA$/.exec(id); if(mn){ var pn=mn[1].toLowerCase(), gn=genOf(pn); gn.ang=+x.value; P.lookV[pn+'PatG']=P.bubble.genStr(gn); P.lookApply(); if(P.bubble&&P.bubble.lookPatChanged) P.bubble.lookPatChanged(); return; }
     var m6=/^lk(Ai|Me)PatS$/.exec(id); if(m6){ P.lookV[m6[1].toLowerCase()+'PatS']=+x.value; mirrorKey(m6[1].toLowerCase(),'PatS'); P.lookApply(); if(P.bubble&&P.bubble.lookPatChanged) P.bubble.lookPatChanged(); return; }   /* [2026-11-02 图案密度：内存+变量+图案层重画，change 统一落盘] */   /* [2026-11-02 线框粗细：内存+变量+只重画线框层（形状图 key 不含 FVER 零重画），change 统一落盘] */
-    var m4=/^lk(IBr|IBh)$/.exec(id); if(m4){ var k4={IBr:'ibr',IBh:'ibh'}[m4[1]]; P.lookV[k4]=+x.value; P.lookApply(); return; }
+    var m4=/^lk(IBr|IBh|IBsh|IBlw|IBld|IBlo|IBa|IBbl|IBblP|IBps|IBpo|IBphfs)$/.exec(id); if(m4){
+      var k4={IBr:'ibr',IBh:'ibh',IBsh:'ibSh',IBlw:'ibLw',IBld:'ibLd',IBlo:'ibLo',IBa:'ibA',IBbl:'ibBl',IBblP:'ibBl',IBps:'ibPatS',IBpo:'ibPatO',IBphfs:'ibPhFs'}[m4[1]];
+      if(m4[1]!=='IBr'&&m4[1]!=='IBh'&&m4[1]!=='IBphfs') ibEnsureCustom();
+      P.lookV[k4]=+x.value;
+      if(m4[1]==='IBbl') syncSl('lkIBblP',+x.value);
+      if(m4[1]==='IBblP') syncSl('lkIBbl',+x.value);
+      P.lookApply();
+      if(m4[1]==='IBa'||m4[1]==='IBbl'||m4[1]==='IBblP'){ var ibF0=win.querySelector('[data-ibfollow]'); if(ibF0) ibF0.classList.toggle('on',!P.lookV.ibCustom); }
+      return; }
     /* [位置:phone-pages.js·lookSetup 滑块] [内/外边距与最大宽度每边一个] [2026-11-10；2026-11-23 加 MaxW：拖动实时更新 CSS 变量，两边同步开着时拷到另一边，change 统一落盘] [注释时间 2026-11-10；2026-11-23 加 MaxW] */
     var m7=/^lk(Ai|Me)(Pad|Gap|MaxW)$/.exec(id); if(m7){ var s7=m7[1].toLowerCase(); P.lookV[s7+m7[2]]=+x.value; mirrorKey(s7,m7[2]); P.lookApply(); if((m7[2]==='Pad'||m7[2]==='MaxW')&&P.bubble&&P.bubble.pvShape) P.bubble.pvShape(win); return; }
     if(id==='lkVeil') bubS({veil:100-x.value}); });
   win.addEventListener('change',function(e){ var x=e.target;
-    if(/^(lk(ai|me)(A|Bl|BlP|Sh)|lkIBr|lkIBh|lk(Ai|Me)(Pad|Gap|MaxW)|lkAiLw|lkMeLw|lkAiLd|lkMeLd|lkAiLo|lkMeLo|lkAiPatS|lkMePatS|lkAiPatO|lkMePatO|lkAiPatOX|lkMePatOX|lkAiPatA|lkMePatA|lk(ai|me)HsqR)$/.test(x.id||'')){ P.lookPut({});
+    if(/^(lk(ai|me)(A|Bl|BlP|Sh)|lkIB(r|h|sh|lw|ld|lo|a|bl|blP|ps|po|phfs)|lk(Ai|Me)(Pad|Gap|MaxW)|lkAiLw|lkMeLw|lkAiLd|lkMeLd|lkAiLo|lkMeLo|lkAiPatS|lkMePatS|lkAiPatO|lkMePatO|lkAiPatOX|lkMePatOX|lkAiPatA|lkMePatA|lk(ai|me)SmsR)$/.test(x.id||'')){ P.lookPut({});
       var mc=/^lk(Ai|Me)(PatS|PatO|PatA)$/.exec(x.id||''); if(mc&&P.lookV.sync) mirrorKeys(mc[1].toLowerCase(),['Pat','PatG','PatS']);   /* [2026-11-23 修] 大小写修正 Ai|Me，开启两边同步时图案滑杆松手可正常镜像 */
       return; }   /* 把拖完的内存值落一次盘（见 input 分支注释） */
   });
@@ -4402,17 +5355,19 @@ function themeHTML(){
   var actId=cthemeActiveId(), actCt=actId?cthemeById(actId):null;
   var curLy=P.appLayout?P.appLayout.get():(P.chatStyle&&P.chatStyle.get()==='min'?'min':'phone');
   var curCs=P.chatStyle?P.chatStyle.get():'bubble';
-  var lyCards=[
-    {id:'phone',name:'小手机布局',desc:'锁屏 · 桌面图标 · 玻璃卡片',bg:'linear-gradient(180deg,#5b66a8,#363e7c)',ink:'#fff'},
-    {id:'min',name:'极简布局',desc:'侧栏抽屉 · 纯净纸面外壳',bg:'linear-gradient(180deg,#faf9f5,#ece7d9)',ink:'#1f1e1d'}
-  ];
+  var waterOn=P.water?P.water.get():true;
   var uNm=(P.names&&P.names.me)?P.names.me():'用户', aNm=(P.names&&P.names.ai)?P.names.ai():'助手', uLt=(P.names&&P.names.letter)?P.names.letter('me'):'用', aLt=(P.names&&P.names.letter)?P.names.letter('ai'):'助';
   return G.shell('主题','',
   '<div class="th-us pg-rise"><div class="pair"><button class="av me tap" data-l="'+esc(uLt)+'" data-av="me"></button><button class="av ai tap" data-l="'+esc(aLt)+'" data-av="ai"></button></div><div class="nm"><button class="tap" data-nm="me">'+esc(uNm)+'</button><span>&amp;</span><button class="tap" data-nm="ai">'+esc(aNm)+'</button></div></div>'+
-  grp('外观',['<div class="pg-r th-apr">'+seg(P.appear.LIST.map(function(x){ return x[1]; }),Math.max(0,P.appear.LIST.map(function(x){ return x[0]; }).indexOf(P.appear.get()))).replace('class="pg-seg"','class="pg-seg th-seg th-ap"')+'</div>'],null,0)+
+  grp('外观',[
+    '<div class="pg-r th-apr">'+seg(P.appear.LIST.map(function(x){ return x[1]; }),Math.max(0,P.appear.LIST.map(function(x){ return x[0]; }).indexOf(P.appear.get()))).replace('class="pg-seg"','class="pg-seg th-seg th-ap"')+'</div>',
+    r({t:'桌面水波',s:'动态水波 · 点击涟漪 · 焦散光网',tg:1,tgname:'water',on:waterOn})
+  ],null,0)+
   grp('触感',[r({ic:'',t:'震动反馈',tg:1,on:1}),'<div class="pg-r">'+'<span class="rt"><b>力度</b></span>'+seg(['轻','中','重'],1).replace('class="pg-seg"','class="pg-seg th-seg"')+'</div>'],null,0)+
   lookCommonHTML()+
-  '<div class="pg-gt">整体布局</div><div class="th-grid">'+lyCards.map(function(t,i){ var on=curLy===t.id; return '<button class="th-card pg-rise'+(on?' on':'')+'" style="--i:'+i+';--bg:'+t.bg+';--ink:'+t.ink+'" data-ly="'+t.id+'"><i><u></u><u></u><u></u></i><b>'+t.name+'</b><small>'+esc(t.desc)+'</small></button>'; }).join('')+'</div>'+
+  grp('整体布局',[
+    '<div class="pg-r md-r th-lyrow"><span class="rt"><b>整体布局</b><small>'+(curLy==='min'?'侧栏抽屉 · 纯净纸面外壳':'锁屏 · 桌面图标 · 玻璃卡片')+'</small></span><span class="rv">'+(curLy==='min'?'极简布局':'小手机布局')+'</span>'+I.ch+'<select class="mdsel th-lysel" aria-label="整体布局"><option value="phone"'+(curLy==='phone'?' selected':'')+'>小手机布局</option><option value="min"'+(curLy==='min'?' selected':'')+'>极简布局</option></select></div>'
+  ],null,3)+
   grp('聊天页',[
     '<div class="pg-r"><span class="rt"><b>默认聊天风格</b></span>'+seg(['气泡','极简'],curCs==='min'?1:0).replace('class="pg-seg"','class="pg-seg th-seg th-cstyle"')+'</div>',
     r({t:'聊天外观与皮肤',s:'气泡 · 输入框 · 背景 · 自定义皮肤',v:actCt?esc(actCt.name):'默认',go:'chatlook'})
@@ -4512,6 +5467,7 @@ function cthemeRepaint(win){
   var b=$('.th-ct',win); if(b) b.innerHTML=cthemeRowsHTML();
   var aid=cthemeActiveId(), ac=aid?cthemeById(aid):null;
   var lk=$('[data-go="chatlook"] .rv',win); if(lk) lk.textContent=ac?ac.name:'默认';
+  var pn=$('.lk-ctname',win); if(pn) pn.textContent=ac?ac.name:'默认皮肤';
   var bc=$('.th-card[data-th="bubble"] small',win);
   if(bc) bc.textContent=ac?('生效中 · '+ac.name):THEMES[0].desc;
 }
@@ -4646,7 +5602,8 @@ function themePageOpen(win,th){
   if(th.id!=='bubble'){ sub(win,th.name,'<div class="pg-empty" style="padding:46px 20px">这个主题暂时没有可调的设置。</div>',{right:'<span class="pg-cb ghost"></span>'}); return; }
   var snap='', dirty=false, saving=false, btn=null, pg=null;
   var SAVE='<button type="button" class="pg-cb pg-sv tap" disabled aria-label="保存"><span class="t">保存</span><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>';
-  var CTSV='<button type="button" class="pg-cb pg-cti tap" aria-label="自定义主题" title="自定义主题">'+CTHEME_BM+'</button>';
+  var _aid=cthemeActiveId(), _ac=_aid?cthemeById(_aid):null;
+  var CTPILL='<button type="button" class="lk-ctpill tap" aria-label="切换自定义皮肤"><span class="lk-ctname">'+esc(_ac?_ac.name:'默认皮肤')+'</span><svg class="lk-ctchv" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>';
   function sigOf(){ var b=P.bubble, u=b?b.bgImage():''; return JSON.stringify([norm0(P.lookV),norm0(b?b.get():{}),u.length+':'+u.slice(-40)]); }
   function norm0(o){ var r={}; Object.keys(o).sort().forEach(function(k){ var v=o[k]; if(v!==''&&v!=null) r[k]=v; }); return r; }
   function chk(){ var d=sigOf()!==snap; if(d===dirty) return; dirty=d; if(btn){ btn.classList.toggle('on',d); btn.disabled=!d||saving; } }
@@ -4659,7 +5616,7 @@ function themePageOpen(win,th){
     P.themeSync.push().then(function(){ return true; },function(){ toast('已保存在本机，上传云端没成功，稍后自动重试'); return false; }).then(function(ok){
       saving=false; btn.classList.remove('busy'); btn.classList.add('ok'); buzz([10,40,10]); btn.disabled=!dirty;
       setTimeout(function(){ btn.classList.remove('ok'); },1300); }); }
-  pg=sub(win,th.id==='bubble'?'聊天主题':th.name,lookBubbleHTML(),{top:lookTopHTML(),bottom:lookBottomHTML(),left:CTSV,right:SAVE,
+  pg=sub(win,th.id==='bubble'?CTPILL:th.name,lookBubbleHTML(),{top:lookTopHTML(),bottom:lookBottomHTML(),right:SAVE,
     guard:function(close){ if(!dirty) return false;
       threeBox(win,'要保存修改吗','这一页的修改还没保存。',function(act){
         if(act==='save'){ if(saveLocal()){ P.themeSync.push().catch(function(){ toast('已保存在本机，上传云端没成功，稍后自动重试'); }); close(); } }
@@ -4668,16 +5625,24 @@ function themePageOpen(win,th){
   lookSetup(pg);
   btn=pg.querySelector('.pg-sv'); snap=sigOf(); pg._chk=chk; P.lookDraftEl=pg;
   btn.addEventListener('click',save); window.addEventListener('beforeunload',bu);
-  var ctb=pg.querySelector('.pg-cti');
+  var ctb=pg.querySelector('.lk-ctpill');
   if(ctb) ctb.addEventListener('click',function(){ buzz(6); cthemeSheet(win,pg,function(){ snap=sigOf(); dirty=false; if(btn){ btn.classList.remove('on'); btn.disabled=true; } pg.dispatchEvent(new CustomEvent('lookrepaint')); }); });
   var iv=setInterval(function(){ if(pg.isConnected) return; clearInterval(iv); window.removeEventListener('beforeunload',bu); if(dirty){ dirty=false; P.lookLoadSaved(); if(P.bubble) P.bubble.loadSaved(); } if(P.lookDraftEl===pg) P.lookDraftEl=null; if(win._ctPaint) win._ctPaint(); },800); }
 function thShrink(fl,max){ return new Promise(function(res,rej){ var rd=new FileReader(); rd.onerror=rej; rd.onload=function(){ var im=new Image(); im.onerror=rej; im.onload=function(){ var k=Math.min(1,max/Math.max(im.width,im.height)), c=document.createElement('canvas'); c.width=Math.round(im.width*k); c.height=Math.round(im.height*k); c.getContext('2d').drawImage(im,0,0,c.width,c.height); res(c.toDataURL('image/jpeg',.88)); }; im.src=rd.result; }; rd.readAsDataURL(fl); }); }
 function themeSetup(win){
   P.markAv&&P.markAv();
   P.net.get('/heartbeat/admin/chat-settings').then(function(r2){ var c=(r2&&r2.data&&r2.data.cfg)||{}; if(P.names&&(c.user_name||c.ai_name)) P.names.set({me:c.user_name,ai:c.ai_name}); [['me','user_name','用'],['ai','ai_name','助']].forEach(function(x){ var b=win.querySelector('[data-nm="'+x[0]+'"]'), av=win.querySelector('[data-av="'+x[0]+'"]'); if(b&&c[x[1]]){ var nv=String(c[x[1]]).trim(); b.textContent=nv; if(av) av.setAttribute('data-l',Array.from(nv)[0]||x[2]); } }); },function(){});
-  /* [位置:phone-pages.js·themeSetup wire] [主题页行点击] [字体两行走 P.chatFontSheet；聊天外观与皮肤走 themePageOpen] [注释时间 2026-11-23] */
-  wire($('.pg',win),{toggle:function(t,on){ toast(on?'震动开了':'震动关了'); },go:function(k,t){
-    if(k==='cfcn'||k==='cfen'){ P.chatFontSheet(win,k==='cfcn'?'cn':'en'); }
+  /* [位置:phone-pages.js·themeSetup wire] [主题页行点击] [字体两行走 P.chatFontSheet；聊天外观与皮肤走 themePageOpen；2026-11-28 区分桌面水波开关与震动反馈开关] [注释时间 2026-11-28] */
+  wire($('.pg',win),{toggle:function(t,on){
+    if(t&&t.dataset&&t.dataset.tg==='water'){
+      if(P.water) P.water.set(on);
+      toast(on?'桌面水波开了':'桌面水波关了');
+      return;
+    }
+    toast(on?'震动开了':'震动关了');
+  },go:function(k,t){
+    if(k==='gfont'){ globalFontPageOpen(win); }
+    else if(k==='cfcn'||k==='cfen'){ P.chatFontSheet(win,k==='cfcn'?'cn':'en'); }
     else if(k==='chatlook'){ themePageOpen(win,THEMES[0]); }
   }});
   /* [位置:phone-pages.js·themeSetup 字号落盘] [字号步进] [字号（全局）的 +/− 由公共 wire 画数字，落盘在这里接；气泡编辑挪进主题子页后 lookSetup 只挂子页，不再管主题页本体的字号] [注释时间 2026-10-31 三轮] */
@@ -4685,13 +5650,13 @@ function themeSetup(win){
   win.addEventListener('pg-st-change',function(){ P.lookPut({fs:+win.querySelector('.th-fs .pg-st input').value}); });   /* [位置:phone-pages.js·themeSetup·pg-st-change] [字号手输直接落盘] [数量器直接输入后 blur 提交走这里；lookPut 幂等] [注释时间 2026-11-07] */
   /* [位置:phone-pages.js·themeSetup] [外观三档：跟随时间 / 白天 / 夜晚] [点档位 → P.appear.set，立刻换色] [注释时间 2026-10-22] */
   $('.th-ap',win).addEventListener('click',function(e){ var b=e.target.closest('[data-seg]'); if(!b) return; P.appear.set(P.appear.LIST[+b.dataset.seg][0]); buzz(8); });
-  /* [位置:phone-pages.js·themeSetup 整体布局切换] [小手机布局 / 极简布局解耦 + 丝滑加载过渡 + 切完回到主题页] [2026-11-23] */
-  var lyGrid=$('.th-grid',win);
-  if(lyGrid) lyGrid.addEventListener('click',function(e){
-    var b=e.target.closest('.th-card[data-ly]'); if(!b) return;
-    var id=b.dataset.ly, cur=P.appLayout?P.appLayout.get():'phone';
+  /* [位置:phone-pages.js·themeSetup 整体布局切换] [2026-11-26：改为行内原生下拉框防误触，选完平滑遮罩过渡并回到主题页] */
+  var lySel=$('.th-lysel',win);
+  if(lySel) lySel.addEventListener('change',function(){
+    var id=this.value, cur=P.appLayout?P.appLayout.get():'phone';
     if(id===cur){ buzz(4); return; }
-    Array.prototype.forEach.call(this.children,function(x){ x.classList.toggle('on',x===b); });
+    var row=this.closest('.th-lyrow');
+    if(row){ var rv=row.querySelector('.rv'), sm=row.querySelector('.rt small'); if(rv) rv.textContent=(id==='min'?'极简布局':'小手机布局'); if(sm) sm.textContent=(id==='min'?'侧栏抽屉 · 纯净纸面外壳':'锁屏 · 桌面图标 · 玻璃卡片'); }
     buzz(8);
     var mask=document.createElement('div');
     mask.className='ly-mask';

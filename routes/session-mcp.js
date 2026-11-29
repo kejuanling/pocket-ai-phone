@@ -67,9 +67,10 @@ module.exports = function (app, deps) {
       const seenArr = sessionCfg.readMcpSeen(sid), seenSet = seenArr ? new Set(seenArr) : null;   // 见过的工具（新工具默认开，见 session-cfg.js）
       const exact = sessionCfg.readMcpExact(sid) === true;   // 精确模式：on 就是 on，不再给「没见过+全局开着」的补开（预设开会话要所见即所得）
       const storedRules = sessionCfg.readMcpRules(sid);      // 2026-10-27：有规则就以规则为准（旧 mcp_on/seen/exact 保留不动）
+      const lazyCfg = sessionCfg.readMcpLazy(sid);           // 2026-11-26：按需加载开关与常驻工具清单
       /* [位置:routes/session-mcp.js·GET light] [轻量模式：只回本会话存的规则，不探测服务器] [11-05：完整接口要逐个连 MCP 探测，4~10 秒；手机弹层新会话先拿全局缓存画，开关是上个会话的残影，还可能被误点覆盖预设规则。light=1 毫秒级返回 rules / follow_global，前端先套规则再等完整数据；没有存规则（旧清单会话）rules=null，前端继续等完整接口换算] [注释时间 2026-11-05] */
       if (String((req.query && req.query.light) || '') === '1') {
-        return reply.send({ ok: true, session_id: sid, light: true, follow_global: on === null && !storedRules, rules: storedRules || null, rules_source: storedRules ? 'rules' : (on ? 'legacy' : 'global') });
+        return reply.send({ ok: true, session_id: sid, light: true, follow_global: on === null && !storedRules, rules: storedRules || null, rules_source: storedRules ? 'rules' : (on ? 'legacy' : 'global'), mcp_lazy: lazyCfg.lazy, mcp_pinned: lazyCfg.pinned });
       }
       const servers = await Promise.all(readServers().map(async function (s) {
         const base = { id: s.id, name: s.name || s.id, enabled_global: s.enabled !== false };
@@ -105,43 +106,69 @@ module.exports = function (app, deps) {
         rules = rl.deriveFromLegacy({ on: on, seen: seenArr, exact: exact }, readServers().map(function (s2) { return { id: s2.id, enabled: s2.enabled !== false, blockTools: s2.blockTools || [] }; }), { upgradeFull: false, live: live });
         source = 'legacy';
       }
-      reply.send({ ok: true, session_id: sid, follow_global: on === null && !storedRules, exact: exact, on_keys: on || [], rules: rules || null, rules_source: source, servers: servers });
+      reply.send({ ok: true, session_id: sid, follow_global: on === null && !storedRules, exact: exact, on_keys: on || [], rules: rules || null, rules_source: source, mcp_lazy: lazyCfg.lazy, mcp_pinned: lazyCfg.pinned, servers: servers });
     } catch (err) { reply.code(500).send({ ok: false, error: err.message }); }
   });
 
-  /* [位置:routes/session-mcp.js·PUT /admin/session-mcp] [保存会话级 MCP 工具开关] [on=本会话开着的工具 key 列表；reset=true 回到跟随全局；保存后清快照里冻结的 tools，下一轮重新拉] [注释时间 2026-10-21] */
+  /* [位置:routes/session-mcp.js·PUT /admin/session-mcp] [保存会话级 MCP 工具开关] [on=本会话开着的工具 key 列表；reset=true 回到跟随全局；支持独立或随 rules 一起保存 mcp_lazy/mcp_pinned；保存后清工具缓存，下一轮重新拉] [注释时间 2026-10-21；2026-11-26 补按需加载与常驻工具] */
   app.put('/admin/session-mcp', { preHandler: basicAuth }, async function (req, reply) {
     try {
       const body = (req.body && typeof req.body === 'object') ? req.body : {};
       const sid = String(body.session_id || '').trim();
       if (!SID_RE.test(sid)) return reply.code(400).send({ ok: false, error: '会话 ID 不合法' });
-      let saved;
+      let saved = null;
+      let lazySaved = null;
+      const hasLazyPatch = (typeof body.mcp_lazy === 'boolean') || (body.mcp_pinned !== undefined);
       if (body.reset === true) {
         saved = sessionCfg.saveMcpOn(sid, null);
         sessionCfg.saveMcpSeen(sid, null);
         sessionCfg.saveMcpExact(sid, false);   // 重置回跟随全局，精确标记一并清
         sessionCfg.saveMcpRules(sid, null);
-      } else if (body.rules !== undefined && body.rules !== null) {
-        /* [位置:routes/session-mcp.js·PUT rules] [保存会话工具规则] [10-27：弹层 / 预设开会话 都发 {rules}；旧字段不动（清掉规则即回旧逻辑，可回滚）] [注释时间 2026-10-27] */
-        const norm = rl.normalizeRules(body.rules);
-        if (!norm) return reply.code(400).send({ ok: false, error: 'rules 不合法（应为 {rest, servers:{id:{def,except}}}）' });
-        sessionCfg.saveMcpRules(sid, norm);
-        saved = [];
+        lazySaved = sessionCfg.saveMcpLazy(sid, { lazy: false, pinned: null });
       } else {
-        sessionCfg.saveMcpRules(sid, null);   // 旧客户端（页面没刷新）还在发清单：清掉规则，让清单生效，免得改了没反应
-        const arr = Array.isArray(body.on) ? body.on.map(String) : null;
-        if (!arr || arr.length > 1000 || arr.some(function (k) { return !KEY_RE.test(k); })) return reply.code(400).send({ ok: false, error: 'on 必须是工具 key 数组（服务器id::工具名）' });
-        saved = sessionCfg.saveMcpOn(sid, arr);
-        // exact=true 存精确标记（预设开会话用）；false=清；不带=不动。精确会话之后在弹层手动开关也保持精确
-        if (body.exact === true) sessionCfg.saveMcpExact(sid, true);
-        else if (body.exact === false) sessionCfg.saveMcpExact(sid, false);
-        // 面板把当时列出的全部工具 key 一起交上来（seen），连同 on 并进「见过的」；之后全局新增的工具才会被当成新工具
-        const seenIn = Array.isArray(body.seen) ? body.seen.map(String).filter(function (k) { return KEY_RE.test(k); }).slice(0, 2000) : [];
-        sessionCfg.saveMcpSeen(sid, arr.concat(seenIn), true);
+        if (hasLazyPatch) {
+          let pinnedArg = undefined;
+          if (body.mcp_pinned !== undefined) {
+            if (body.mcp_pinned === null) {
+              pinnedArg = null;
+            } else {
+              const pArr = Array.isArray(body.mcp_pinned) ? body.mcp_pinned.map(String) : null;
+              if (!pArr || pArr.length > 500 || pArr.some(function (k) { return !KEY_RE.test(k); })) {
+                return reply.code(400).send({ ok: false, error: 'mcp_pinned 必须是工具 key 数组（服务器id::工具名）' });
+              }
+              pinnedArg = pArr;
+            }
+          }
+          lazySaved = sessionCfg.saveMcpLazy(sid, {
+            lazy: typeof body.mcp_lazy === 'boolean' ? body.mcp_lazy : undefined,
+            pinned: pinnedArg,
+          });
+        }
+        if (body.rules !== undefined && body.rules !== null) {
+          /* [位置:routes/session-mcp.js·PUT rules] [保存会话工具规则] [10-27：弹层 / 预设开会话 都发 {rules}；旧字段不动（清掉规则即回旧逻辑，可回滚）] [注释时间 2026-10-27] */
+          const norm = rl.normalizeRules(body.rules);
+          if (!norm) return reply.code(400).send({ ok: false, error: 'rules 不合法（应为 {rest, servers:{id:{def,except}}}）' });
+          sessionCfg.saveMcpRules(sid, norm);
+          saved = [];
+        } else if (body.on !== undefined) {
+          sessionCfg.saveMcpRules(sid, null);   // 旧客户端（页面没刷新）还在发清单：清掉规则，让清单生效，免得改了没反应
+          const arr = Array.isArray(body.on) ? body.on.map(String) : null;
+          if (!arr || arr.length > 1000 || arr.some(function (k) { return !KEY_RE.test(k); })) return reply.code(400).send({ ok: false, error: 'on 必须是工具 key 数组（服务器id::工具名）' });
+          saved = sessionCfg.saveMcpOn(sid, arr);
+          // exact=true 存精确标记（预设开会话用）；false=清；不带=不动。精确会话之后在弹层手动开关也保持精确
+          if (body.exact === true) sessionCfg.saveMcpExact(sid, true);
+          else if (body.exact === false) sessionCfg.saveMcpExact(sid, false);
+          // 面板把当时列出的全部工具 key 一起交上来（seen），连同 on 并进「见过的」；之后全局新增的工具才会被当成新工具
+          const seenIn = Array.isArray(body.seen) ? body.seen.map(String).filter(function (k) { return KEY_RE.test(k); }).slice(0, 2000) : [];
+          sessionCfg.saveMcpSeen(sid, arr.concat(seenIn), true);
+        } else if (!hasLazyPatch) {
+          return reply.code(400).send({ ok: false, error: '缺少要保存的工具配置（rules / on / mcp_lazy）' });
+        }
       }
       /* [位置:routes/session-mcp.js·保存后清工具缓存] [改会话开关即时生效] [1026 取消工具冻结后工具清单走 30 秒缓存（原为清快照里冻结的 tools），改开关当场清不等 TTL] [注释时间 2026-10-26] */
       try { require("../mcp/mcp-tool-loop").invalidateToolsCache(sid); } catch (e) { /* 缓存失败不影响保存 */ }
-      reply.send({ ok: true, session_id: sid, follow_global: saved === null, rules_saved: !!(body.rules && saved), count: saved ? saved.length : null });
+      const curLazy = lazySaved || sessionCfg.readMcpLazy(sid);
+      reply.send({ ok: true, session_id: sid, follow_global: body.reset === true ? true : (saved === null && sessionCfg.readMcpOn(sid) === null && !sessionCfg.readMcpRules(sid)), rules_saved: !!(body.rules && saved), count: saved ? saved.length : null, mcp_lazy: curLazy.lazy, mcp_pinned: curLazy.pinned });
     } catch (err) { reply.code(500).send({ ok: false, error: err.message }); }
   });
 };

@@ -179,6 +179,132 @@ const searchIndexCacheAi = { fp: null, index: null };
     searchCacheTimers[kind] = setTimeout(flush, 5000);
   }
 
+  /* [位置:routes/chat.js·contextVecCache 与 normTextForDedup] [AI 检索归一化去重与向量 LRU 缓存] [需求:2026-11-28 Context 工具优化——按词面归一化去重 + 词面 Jaccard 去重 + SiliconFlow BGE 向量 LRU 缓存（上限 5000 条，3 秒超时，失败静默回退本地语义）] [注释时间 2026-11-28] */
+  const CONTEXT_VEC_CACHE_FILE = path.join(SEARCH_CACHE_DIR, 'context-vec-cache.json');
+  const CONTEXT_VEC_CACHE_MAX = 5000;
+  let contextVecCache = null;
+  let contextVecSaveTimer = null;
+  let contextVecLastWrite = 0;
+
+  function normTextForDedup(s) {
+    return String(s || '').toLowerCase()
+      .replace(/[\s,.!?;:'"()\[\]{}<>~`@#$%^&*_+=|\\/\-，。！？；：、“”‘’（）【】《》—…·、]+/g, '');
+  }
+
+  function jaccardTokenSim(tokA, tokB) {
+    if (!tokA || !tokB || !tokA.size || !tokB.size) return 0;
+    let inter = 0;
+    for (const x of tokA) if (tokB.has(x)) inter++;
+    const union = tokA.size + tokB.size - inter;
+    return union ? inter / union : 0;
+  }
+
+  function loadContextVecCache() {
+    if (contextVecCache) return contextVecCache;
+    contextVecCache = new Map();
+    try {
+      const j = JSON.parse(fsp.readFileSync(CONTEXT_VEC_CACHE_FILE, 'utf8'));
+      if (j && j.v === 1 && Array.isArray(j.entries)) {
+        for (const pair of j.entries.slice(-CONTEXT_VEC_CACHE_MAX)) {
+          if (Array.isArray(pair) && typeof pair[0] === 'string' && Array.isArray(pair[1]) && pair[1].length) {
+            contextVecCache.set(pair[0], pair[1]);
+          }
+        }
+      }
+    } catch (e) {}
+    return contextVecCache;
+  }
+
+  function saveContextVecCache() {
+    if (contextVecSaveTimer) clearTimeout(contextVecSaveTimer);
+    const flush = function () {
+      const now = Date.now();
+      if (contextVecLastWrite && now - contextVecLastWrite < 30000) {
+        contextVecSaveTimer = setTimeout(flush, 30000 - (now - contextVecLastWrite));
+        return;
+      }
+      contextVecLastWrite = now;
+      try {
+        fsp.mkdirSync(SEARCH_CACHE_DIR, { recursive: true });
+        const entries = Array.from(loadContextVecCache().entries()).slice(-CONTEXT_VEC_CACHE_MAX);
+        const tmp = CONTEXT_VEC_CACHE_FILE + '.tmp';
+        fsp.writeFileSync(tmp, JSON.stringify({ v: 1, savedAt: new Date().toISOString(), entries }));
+        fsp.renameSync(tmp, CONTEXT_VEC_CACHE_FILE);
+      } catch (e) { console.warn('[context-vec-cache] 落盘失败（不影响检索）:', e.message); }
+    };
+    contextVecSaveTimer = setTimeout(flush, 5000);
+  }
+
+  function hashVecText(s) {
+    return require('crypto').createHash('sha1').update(String(s || '').trim().slice(0, 500)).digest('hex');
+  }
+
+  function dotVec(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return 0;
+    let s = 0;
+    for (let i = 0; i < a.length; i++) s += a[i] * b[i];
+    return s;
+  }
+
+  async function getContextVectors(texts) {
+    if (!Array.isArray(texts) || !texts.length) return null;
+    const cache = loadContextVecCache();
+    const out = new Array(texts.length).fill(null);
+    const missingIdx = [];
+    const missingTexts = [];
+    const missingHashes = [];
+    for (let i = 0; i < texts.length; i++) {
+      const raw = String(texts[i] || '').trim().slice(0, 500);
+      if (!raw) return null;
+      const h = hashVecText(raw);
+      const hit = cache.get(h);
+      if (hit) {
+        cache.delete(h);
+        cache.set(h, hit);
+        out[i] = hit;
+      } else {
+        missingIdx.push(i);
+        missingTexts.push(raw);
+        missingHashes.push(h);
+      }
+    }
+    if (missingTexts.length) {
+      let embedClient = null;
+      try { embedClient = require('../utils/memory-embed-client'); } catch (e) { return null; }
+      if (!embedClient || typeof embedClient.embedBatch !== 'function') return null;
+      const vecs = await embedClient.embedBatch(missingTexts, false, 3000);
+      if (!vecs || vecs.length !== missingTexts.length) return null;
+      for (let j = 0; j < missingIdx.length; j++) {
+        const v = vecs[j];
+        out[missingIdx[j]] = v;
+        cache.delete(missingHashes[j]);
+        cache.set(missingHashes[j], v);
+        while (cache.size > CONTEXT_VEC_CACHE_MAX) {
+          const oldest = cache.keys().next().value;
+          cache.delete(oldest);
+        }
+      }
+      saveContextVecCache();
+    }
+    return out;
+  }
+
+  function parseSearchTimeBound(raw, isEnd) {
+    const s = String(raw || '').trim();
+    if (!s) return 0;
+    if (/^\d{10,13}$/.test(s)) {
+      const n = Number(s);
+      return s.length === 10 ? n * 1000 : n;
+    }
+    const mDay = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (mDay) {
+      return Date.parse(mDay[0] + (isEnd ? 'T23:59:59.999+08:00' : 'T00:00:00.000+08:00')) || 0;
+    }
+    const norm = s.replace(' ', 'T');
+    const ms = Date.parse(/[Zz]|[+-]\d{2}:?\d{2}$/.test(norm) ? norm : (norm + '+08:00'));
+    return Number.isFinite(ms) ? ms : 0;
+  }
+
 // ---- 工具调用记录 → role=tool 消息组（发送模型前的内存转换，不落盘）----
 // 2026-09-15 已搬至 routes/chat-context.js（对话侧/唤醒侧共用），此处经 chatCtx 调用。
 
@@ -211,15 +337,16 @@ const _IMG_400_DEGRADE_RE = /failed to download image|timed out while trying to 
    2026-10-31 起间隔=两条消息的 time 相减，不再用 now 减上一条 user 的时间（详见 findPrevMsgTime）；
    首版内容匹配因落盘版带时间缀、发模型版
    被剥（开关关）必失败 → 恒显示 1s，10-29 已修。纯函数放顶层可单测（module.exports._elapsed）。 */
+/* 2026-11-26：时间差文案改自然相对格式：[just now]（<1min）/ [3min ago] / [2h3min ago] / [3d2h ago]（原 [elapsed:...]） */
 function elapsedFmt(ms) {
-  const s = Math.max(1, Math.floor(ms / 1000));
-  if (s < 60) return s + 's';
-  const mi = Math.floor(s / 60), rs = s % 60;
-  if (mi < 60) return rs ? mi + 'min' + rs + 's' : mi + 'min';
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return 'just now';
+  const mi = Math.floor(s / 60);
+  if (mi < 60) return mi + 'min ago';
   const h = Math.floor(mi / 60), rm = mi % 60;
-  if (h < 24) return rm ? h + 'h' + rm + 'min' : h + 'h';
+  if (h < 24) return (rm ? h + 'h' + rm + 'min' : h + 'h') + ' ago';
   const d = Math.floor(h / 24), rh = h % 24;
-  return rh ? d + 'd' + rh + 'h' : d + 'd';
+  return (rh ? d + 'd' + rh + 'h' : d + 'd') + ' ago';
 }
 /* 时间线倒序取「本轮用户消息」和「它之前那条真实消息」的时间，返回 { curMs, prevMs }。
    注入发生在本轮已落盘之后，末尾第一条真实 user 就是本轮（重新生成=触发消息本身，其后
@@ -267,7 +394,7 @@ function injectElapsed(sessionId, msgs, env) {
     if (!pair.prevMs) return;
     const gap = (pair.curMs || Date.now()) - pair.prevMs;   /* 两条消息的 time 相减；本轮无 time 时才用当前时间兜底 */
     if (!isFinite(gap) || gap <= 0) return;
-    const tag = '\n[elapsed:' + elapsedFmt(gap) + ']';
+    const tag = '\n[' + elapsedFmt(gap) + ']';
     let nc = null;
     if (typeof cur.content === 'string') nc = cur.content + tag;
     else if (Array.isArray(cur.content)) {
@@ -967,7 +1094,12 @@ module.exports = function registerChatRoutes(app, deps) {
       const wantSnip = String(req.query.snip || '') === '1';
       const exclSid = String(req.query.exclude_sid || '').replace(/[^A-Za-z0-9_-]/g, '');
       const exclMinRaw = Number(req.query.exclude_recent_min);
-      const exclCutoff = (exclSid && Number.isFinite(exclMinRaw) && exclMinRaw > 0) ? Date.now() - Math.min(exclMinRaw, 1440) * 60000 : 0;
+      /* [位置:routes/chat.js·searchHandler 全局排除最近与时间区间] [AI 检索支持不带 exclude_sid 全局排除最近 N 分钟 + time_from/time_to 时间区间过滤] [需求:2026-11-28 Context 工具优化——半小时内全局不参与检索 + 支持整月/单日/区间大致时间范围；手机 /v1/search 不受影响] [注释时间 2026-11-28] */
+      const exclCutoff = (Number.isFinite(exclMinRaw) && exclMinRaw > 0 && (exclSid || isAi))
+        ? Date.now() - Math.min(exclMinRaw, 1440) * 60000
+        : 0;
+      const timeFromMs = parseSearchTimeBound(req.query.time_from, false);
+      const timeToMs = parseSearchTimeBound(req.query.time_to, true);
       /* [位置:routes/chat.js·searchHandler time_prefix] [只留消息时间（东八区）以这个前缀开头的命中] [11-09 后台检索切到这一套：状态机的检索请求带「time」时是「按关键词搜、再按时间段过滤」，老检索（context-replacements）里有这一步，切过来后在这里做；格式同老逻辑——T 当空格，如 2026-09-28 或 2026-09-28 21；没有时间的消息不算命中。手机和 AI 的 context 工具不传，行为不变] [注释时间 2026-11-09] */
       const timePrefix = String(req.query.time_prefix || '').trim().replace(/[Tt]/g, ' ');
       const localTime = (ms) => new Date(ms + 8 * 3600 * 1000).toISOString().slice(0, 19).replace('T', ' ');
@@ -1041,7 +1173,7 @@ module.exports = function registerChatRoutes(app, deps) {
           delete C.fileFp[f]; C.raw.delete(sid);
         }
         // 合并：归档 / 子会话 / 「不参与检索」组在此过滤——它们的副本不参与内容去重，不挤掉可搜会话的同文原条（口径同原版）；
-        // ≥20 字相同文本只保留时间最新的一条（分支/继承副本无标记），短文本不判重（"嗯。"/"爱你"这类口语重复是真实的独立消息）。
+        // 手机路径保留 ≥20 字原样去重；AI 路径按归一化文本全量去重（一模一样的句子永久只留最新一条，副本永不进检索索引）。
         const DEDUP_MIN_LEN = 20;
         const byText = new Map();
         for (const [sid, row] of C.raw) {
@@ -1050,7 +1182,13 @@ module.exports = function registerChatRoutes(app, deps) {
           if (excl && excl.isExcluded(sid)) continue;
           for (const r of row) {
             const it = { sid: sid, sidx: r.sidx, name: sid, text: r.text, low: r.text.toLowerCase(), ts: r.ts, mid: r.mid, role: r.role };
-            if (r.text.length >= DEDUP_MIN_LEN) {
+            if (isAi) {
+              const normKey = normTextForDedup(r.text);
+              if (normKey) {
+                const old = byText.get(normKey);
+                if (!old || r.ts > old.ts) byText.set(normKey, it);
+              }
+            } else if (r.text.length >= DEDUP_MIN_LEN) {
               const old = byText.get(r.text);
               if (!old || r.ts > old.ts) byText.set(r.text, it);
             } else {
@@ -1094,28 +1232,68 @@ module.exports = function registerChatRoutes(app, deps) {
       }
       const semScores = new Array(items.length).fill(0);
       semanticSearch(index, q, 0.05).forEach(h => { semScores[h.i] = h.score; });
-      // 总分 = 语义 50% + 关键词 50%；关键词按命中次数分级（1次≈0.33 / 2次≈0.67 / 3次满格），任一腿有分即入结果。
-      // 2026-10-21 修排序塌方：此前关键词腿是二值（命中=1），单字查询语义腿必为 0（索引只存 bigram）→
-      // 全体命中并列 0.5 分、稳定排序退化为文件扫描序（字母序），最老的 s_mtd* 批次吃满 limit=200，
-      // 最新会话永远进不了结果。现改为次数分级 + 同分按消息时间倒序 tie-break（最新的排前面）。
-      /* [位置:routes/chat.js·searchHandler 关键词腿] [多词覆盖打分] [11-09：原来 n=整句 q 当子串出现的次数，AI 传「蓝鲸 饲养」两词分开写 → 关键词腿 0 分、全靠语义腿硬扛；现在由 lib/keyword-window.makeScorer 打分：单词与旧公式 min(1,n/3) 完全一致，多词 = max(整句子串分, 覆盖比×(0.5+0.5×平均深度))，盖得词多的排前面，旧行为是下限。语义腿与 50/50 结构不动（产品确定）] [注释时间 2026-11-09] */
       const kwScore = kw.makeScorer(q);
       const results = [];
       let excludedRecent = 0;
       items.forEach((it, i) => {
         if (timePrefix && !(it.ts > 0 && localTime(it.ts).startsWith(timePrefix))) return;
+        if (timeFromMs && !(it.ts > 0 && it.ts >= timeFromMs)) return;
+        if (timeToMs && !(it.ts > 0 && it.ts <= timeToMs)) return;
         const k = kwScore(it.low);
         if (!k && !semScores[i]) return;
-        if (exclCutoff && it.sid === exclSid && it.ts > exclCutoff) { excludedRecent++; return; }   // 当前会话最近 N 分钟：上下文里已有，不检索
-        const score = 0.5 * semScores[i] + 0.5 * k;
+        if (exclCutoff && (!exclSid || it.sid === exclSid) && it.ts > exclCutoff) { excludedRecent++; return; }
+        const score = isAi ? (0.75 * k + 0.25 * semScores[i]) : (0.5 * semScores[i] + 0.5 * k);
         const row = { sid: it.sid, sidx: it.sidx, name: it.name, text: it.text, score, time: it.ts };
+        if (isAi) { row._k = k; row._sem = semScores[i]; }
         if (withId) { row.msg_id = it.mid; row.role = it.role; }
         results.push(row);
       });
       results.sort((a, b) => b.score - a.score || b.time - a.time);
-      const picked = results.slice(0, limit);
+
+      /* [位置:routes/chat.js·searchHandler AI 向量重排与词面去重] [AI 检索 Top-40 BGE 向量补分（0.75关键词+0.25向量）+ 词面 Jaccard >= 0.90 去重] [需求:2026-11-28 Context 工具优化——正文关键词为主加一点向量相似度，并按词面相似度排除重复句] [注释时间 2026-11-28] */
+      let picked;
+      let totalCount = results.length;
+      if (isAi && results.length > 0) {
+        const topK = Math.min(results.length, 40);
+        const topSlice = results.slice(0, topK);
+        try {
+          const vecs = await getContextVectors([q].concat(topSlice.map(r => r.text)));
+          if (vecs && vecs.length === topSlice.length + 1) {
+            const qVec = vecs[0];
+            for (let j = 0; j < topSlice.length; j++) {
+              const vScore = Math.max(0, dotVec(qVec, vecs[j + 1]));
+              topSlice[j].score = 0.75 * topSlice[j]._k + 0.25 * vScore;
+            }
+            topSlice.sort((a, b) => b.score - a.score || b.time - a.time);
+          }
+        } catch (e) {}
+        const ordered = topSlice.concat(results.slice(topK));
+        const { tokenize } = require('../context/context-v2-adapter');
+        const deduped = [];
+        const acceptedToks = [];
+        const acceptedNorms = new Set();
+        for (const cand of ordered) {
+          const nk = normTextForDedup(cand.text);
+          if (nk && acceptedNorms.has(nk)) continue;
+          const tok = tokenize(cand.text);
+          let dup = false;
+          for (const prevTok of acceptedToks) {
+            if (jaccardTokenSim(tok, prevTok) >= 0.90) { dup = true; break; }
+          }
+          if (dup) continue;
+          if (nk) acceptedNorms.add(nk);
+          acceptedToks.push(tok);
+          delete cand._k;
+          delete cand._sem;
+          deduped.push(cand);
+          if (deduped.length >= limit) break;
+        }
+        picked = deduped;
+      } else {
+        picked = results.slice(0, limit);
+      }
       if (wantSnip) picked.forEach(r => { r.snippet = kw.snippet(r.text, q); delete r.text; });
-      const body = { ok: true, mode: 'hybrid', total: results.length, results: picked };
+      const body = { ok: true, mode: 'hybrid', total: totalCount, results: picked };
       if (excludedRecent) body.excluded_recent = excludedRecent;
       reply.send(body);
     } catch (err) {
@@ -1231,6 +1409,68 @@ module.exports = function registerChatRoutes(app, deps) {
       // 不同 id 落在不同会话：返回分组定位，调用方逐会话带 sid 再取（窗口在带 sid 的调用里展开）
       return reply.send({ ok: false, multi_session: Array.from(perSid).map(([s, mids]) => ({ session: s, msg_ids: mids })), missing });
     } catch (err) { fail500(reply, err, null, null, { ok: false }); }
+  });
+
+  /* [位置:routes/chat.js·/internal/session-recent] [按 session_id 返回最近 N 轮完整对话（无轮数上限、工具结果截断 800 字、不返回 msg_id）] [需求:2026-11-28 Context 工具追加 action="recent"] [注释时间 2026-11-28] */
+  app.get('/internal/session-recent', async (req, reply) => {
+    try {
+      const sid = normSid((req.query && (req.query.sid || req.query.session_id)) || '');
+      if (!sid) return reply.code(400).send({ ok: false, error: 'session_id 必填' });
+      const turnsRaw = parseInt(String((req.query && req.query.turns) || ''), 10);
+      const turns = (Number.isFinite(turnsRaw) && turnsRaw > 0) ? turnsRaw : 10;
+      const toolMaxRaw = parseInt(String((req.query && req.query.tool_max) || ''), 10);
+      const toolMax = (Number.isFinite(toolMaxRaw) && toolMaxRaw > 0) ? toolMaxRaw : 800;
+      let tl = [];
+      try { tl = loadTimeline(sid) || []; } catch (e) { tl = []; }
+      const visible = tl.filter(m => (isRealMessageForTimeline(m) || (m && !m.deleted && isPushEchoLike(m)))
+        && !(m && (m.role === 'developer' || m.role === 'tool' || m.kind === 'diary')));
+      if (!visible.length) {
+        return reply.send({ ok: true, session_id: sid, turns: 0, messages: [] });
+      }
+      let start = 0;
+      let userCount = 0;
+      for (let i = visible.length - 1; i >= 0; i--) {
+        if (visible[i].role === 'user') {
+          userCount++;
+          if (userCount >= turns) { start = i; break; }
+        }
+      }
+      const picked = visible.slice(start);
+      const fmtTime = (raw) => {
+        const ms = Date.parse(raw || '') || 0;
+        if (!ms) return '';
+        return new Date(ms + 8 * 3600 * 1000).toISOString().slice(0, 16).replace('T', ' ');
+      };
+      const messages = picked.map(m => {
+        const row = {
+          role: m.role,
+          time: fmtTime(m.time),
+          content: tagParser.stripForDisplay(normalizeContentToText(m.content) || '')
+        };
+        if (m.role === 'assistant' && Array.isArray(m.tools) && m.tools.length) {
+          const toolList = m.tools.filter(tc => tc && typeof tc === 'object').map(tc => {
+            const full = String(tc.result == null ? '' : tc.result);
+            let resShown = full;
+            if (toolMax > 0 && resShown.length > toolMax) {
+              resShown = resShown.slice(0, toolMax) + '…（已截断，原 ' + full.length + ' 字）';
+            }
+            if (!resShown.trim()) resShown = tc.error ? ('出错：' + String(tc.error)) : '（无返回）';
+            let argShown = '';
+            try {
+              argShown = JSON.stringify(tc.args == null ? {} : tc.args);
+              if (argShown === '{}') argShown = '';
+              if (argShown.length > 240) argShown = argShown.slice(0, 240) + '…';
+            } catch (e) { argShown = ''; }
+            return { name: String(tc.name || ''), args: argShown, result: resShown };
+          });
+          if (toolList.length) row.tools = toolList;
+        }
+        return row;
+      });
+      return reply.send({ ok: true, session_id: sid, turns: userCount, messages });
+    } catch (err) {
+      fail500(reply, err, null, null, { ok: false });
+    }
   });
   // 2026-09-21 审查清理：GET/PUT /v1/themes（主题云同步）已删除——chat.html 重构后全文件
   // 零调用，两端均无消费者。历史数据 data/saved-themes.json（9 个主题）保留在盘，git 可恢复本接口。
@@ -2029,14 +2269,23 @@ module.exports = function registerChatRoutes(app, deps) {
     req.raw.on('close', stopHeartbeat);
   });
 
-  /* [位置:routes/chat.js·/v1/timeline/versions · version/switch · version/delete] [同会话版本：查 / 切换 / 删一个版本] [11-10：重新生成与编辑后重新生成把旧内容存成版本（数据在 lib/timeline-versions.js，存档动作在 server.js appendRequestMessages 步骤 0）；这里提供：GET 摘要（哪些用户消息有几个版本、当前第几个）、POST 切换（整段尾巴 + 用户内容对调）、POST 删版本。切换 / 删当前版本会改时间线：生成中拒绝；锚点所在或之后有压缩块拒绝；时间线落盘成功才写版本文件；改完按锚点处理快照并推 SSE] [注释时间 2026-11-10] */
+  /* [位置:routes/chat.js·/v1/timeline/versions · version/switch · version/delete] [同会话版本：查 / 切换 / 删一个版本（双层 user/ai）] [11-10 初版；2026-11-26 升级为双层锚点（level='user'|'ai'），GET 返回 {user?,ai?{targetId}}，switch/delete 返回最新 entry 供前端即时刷新] [注释时间 2026-11-26] */
   const VER_SID_OK = /^[A-Za-z0-9_-]+$/;
   function isGeneratingSession(sid) {
     for (const [k, v] of activeChatRequests) { if (v && !v.controller.signal.aborted && String(k).split('\u0000')[0] === sid) return true; }
     return false;
   }
+  function levelMeta(entry, level) {
+    if (!entry || !Array.isArray(entry.slots)) return { count: 1, cur: 0 };
+    if (level === 'ai') {
+      const u = entry.slots[entry.cur];
+      const ai = u && u.ai;
+      return (ai && Array.isArray(ai.slots)) ? { count: ai.slots.length, cur: ai.cur } : { count: 1, cur: 0 };
+    }
+    return { count: entry.slots.length, cur: entry.cur };
+  }
   // 公共：校验 → 算出要换上去的 {content, tail} → 时间线落盘 → 写版本文件 → 快照 / SSE。op(store, live) 返回 {content, tail} 或 null
-  function runVersionOp(sid, anchorId, op) {
+  function runVersionOp(sid, anchorId, level, op) {
     const timeline = loadTimeline(sid);
     const ai = timeline.findIndex(m => m && m.id === anchorId);
     if (ai < 0 || timeline[ai].role !== 'user') return { code: 404, error: '找不到这条消息' };
@@ -2051,7 +2300,9 @@ module.exports = function registerChatRoutes(app, deps) {
     try { deps.handleSnapshotAfterTailCut(sid, next, ai); } catch (e) { console.warn('[timeline-versions] 切换后快照处理失败:', e && e.message); }
     sseNotify(sid);
     const e = store[anchorId];
-    return { ok: true, count: e ? e.slots.length : 1, cur: e ? e.cur : 0 };
+    const meta = levelMeta(e, level);
+    const es = e ? timelineVersions.entrySummary(e, next[ai].content, timelineVersions.findAiTargetId(next, ai)) : null;
+    return { ok: true, level, count: meta.count, cur: meta.cur, entry: es };
   }
   function versionReqCheck(req, reply) {
     if ((req.headers['x-client'] || '').trim() !== 'dylan-chat') { reply.code(403).send({ error: 'forbidden', code: 'forbidden' }); return null; }
@@ -2059,9 +2310,10 @@ module.exports = function registerChatRoutes(app, deps) {
     const sid = normSid(body.session_id);
     const anchorId = String(body.anchor_id || '').trim();
     const index = Number(body.index);
+    const level = body.level === 'ai' ? 'ai' : 'user';
     if (!VER_SID_OK.test(sid) || !anchorId || !Number.isInteger(index) || index < 0) { reply.code(400).send({ error: '参数不对', code: 'bad_params' }); return null; }
     if (isGeneratingSession(sid)) { reply.code(409).send({ error: '他还在回，等这一条结束', code: 'busy' }); return null; }
-    return { sid, anchorId, index };
+    return { sid, anchorId, index, level };
   }
   app.get('/v1/timeline/versions', async (req, reply) => {
     try {
@@ -2069,8 +2321,24 @@ module.exports = function registerChatRoutes(app, deps) {
       if (!VER_SID_OK.test(sid)) return reply.code(400).send({ error: '非法会话ID', code: 'invalid_session_id' });
       const store = timelineVersions.load(baseDir, sid);
       if (!Object.keys(store).length) return reply.send({ ok: true, versions: {} });
-      const ids = new Set(loadTimeline(sid).map(m => m && m.id).filter(Boolean));
-      reply.send({ ok: true, versions: timelineVersions.summary(store, ids) });
+      const tl = loadTimeline(sid);
+      // 2026-11-26：顺带清理历史残留的 AI 空尾巴幽灵槽，防止切出空白回复
+      let cleaned = false;
+      const byId = new Map();
+      tl.forEach(m => { if (m && m.id && !byId.has(m.id)) byId.set(m.id, m); });
+      Object.keys(store).forEach(id => {
+        const m = byId.get(id);
+        if (m && m.role === 'user' && !store[id].v) {
+          const before = JSON.stringify(store[id]);
+          timelineVersions.normalizeEntry(store[id], m.content);
+          if (JSON.stringify(store[id]) !== before) cleaned = true;
+        }
+        if (timelineVersions.pruneEmptyAiSlots(store, id)) cleaned = true;
+      });
+      if (cleaned) {
+        try { timelineVersions.save(baseDir, sid, store); } catch (e) { console.warn('[timeline-versions] 清理空槽保存失败:', e && e.message); }
+      }
+      reply.send({ ok: true, versions: timelineVersions.summary(store, tl) });
     } catch (err) {
       console.error('[GET /v1/timeline/versions] error:', err.message);
       reply.code(500).send({ error: '读取版本失败', code: 'version_read_failed' });
@@ -2080,10 +2348,10 @@ module.exports = function registerChatRoutes(app, deps) {
   app.post('/v1/timeline/version/switch', async (req, reply) => {
     try {
       const p = versionReqCheck(req, reply); if (!p) return;
-      const r = runVersionOp(p.sid, p.anchorId, (store, live) => timelineVersions.switchTo(store, p.anchorId, p.index, live));
+      const r = runVersionOp(p.sid, p.anchorId, p.level, (store, live) => timelineVersions.switchTo(store, p.anchorId, p.index, live, p.level));
       if (!r.ok) return reply.code(r.code).send({ error: r.error, code: versionCodeOf(r.code) });
-      console.log('[timeline-versions] 切换 session=' + p.sid + ' anchor=' + p.anchorId.slice(0, 8) + ' → ' + (p.index + 1) + '/' + r.count);
-      reply.send({ ok: true, count: r.count, cur: r.cur });
+      console.log('[timeline-versions] 切换 session=' + p.sid + ' anchor=' + p.anchorId.slice(0, 8) + ' level=' + p.level + ' → ' + (p.index + 1) + '/' + r.count);
+      reply.send({ ok: true, level: p.level, count: r.count, cur: r.cur, entry: r.entry });
     } catch (err) {
       console.error('[POST /v1/timeline/version/switch] error:', err.message);
       reply.code(500).send({ error: '切换失败', code: 'switch_failed' });
@@ -2092,24 +2360,32 @@ module.exports = function registerChatRoutes(app, deps) {
   app.post('/v1/timeline/version/delete', async (req, reply) => {
     try {
       const p = versionReqCheck(req, reply); if (!p) return;
+      const tl0 = loadTimeline(p.sid);
+      const ai0 = tl0.findIndex(m => m && m.id === p.anchorId);
       const store0 = timelineVersions.load(baseDir, p.sid);
       const e0 = store0[p.anchorId];
-      if (!e0 || p.index >= e0.slots.length) return reply.code(404).send({ error: '没有这个版本', code: 'version_not_found' });
-      if (p.index !== e0.cur) {   // 删的不是当前版本：时间线不动，只改版本文件
-        timelineVersions.removeSlot(store0, p.anchorId, p.index);
+      if (!e0) return reply.code(404).send({ error: '没有这个版本', code: 'version_not_found' });
+      if (ai0 >= 0 && tl0[ai0].role === 'user') timelineVersions.normalizeEntry(e0, tl0[ai0].content);
+      const slots0 = p.level === 'ai' ? (e0.slots[e0.cur] && e0.slots[e0.cur].ai && e0.slots[e0.cur].ai.slots) : e0.slots;
+      const cur0 = p.level === 'ai' ? (e0.slots[e0.cur] && e0.slots[e0.cur].ai && e0.slots[e0.cur].ai.cur) : e0.cur;
+      if (!Array.isArray(slots0) || p.index >= slots0.length) return reply.code(404).send({ error: '没有这个版本', code: 'version_not_found' });
+      if (p.index !== cur0) {   // 删的不是当前版本：时间线不动，只改版本文件
+        timelineVersions.removeSlot(store0, p.anchorId, p.index, p.level);
         timelineVersions.save(baseDir, p.sid, store0);
         const e1 = store0[p.anchorId];
-        return reply.send({ ok: true, count: e1 ? e1.slots.length : 1, cur: e1 ? e1.cur : 0 });
+        const meta = levelMeta(e1, p.level);
+        const es = (e1 && ai0 >= 0) ? timelineVersions.entrySummary(e1, tl0[ai0].content, timelineVersions.findAiTargetId(tl0, ai0)) : null;
+        return reply.send({ ok: true, level: p.level, count: meta.count, cur: meta.cur, entry: es });
       }
       // 删的是当前版本：先切到相邻版本，再把它删掉
       const nb = p.index > 0 ? p.index - 1 : p.index + 1;
-      const r = runVersionOp(p.sid, p.anchorId, (store, live) => {
-        const out = timelineVersions.switchTo(store, p.anchorId, nb, live);
-        if (out) timelineVersions.removeSlot(store, p.anchorId, p.index);
+      const r = runVersionOp(p.sid, p.anchorId, p.level, (store, live) => {
+        const out = timelineVersions.switchTo(store, p.anchorId, nb, live, p.level);
+        if (out) timelineVersions.removeSlot(store, p.anchorId, p.index, p.level);
         return out;
       });
       if (!r.ok) return reply.code(r.code).send({ error: r.error, code: versionCodeOf(r.code) });
-      reply.send({ ok: true, count: r.count, cur: r.cur });
+      reply.send({ ok: true, level: p.level, count: r.count, cur: r.cur, entry: r.entry });
     } catch (err) {
       console.error('[POST /v1/timeline/version/delete] error:', err.message);
       reply.code(500).send({ error: '删除版本失败', code: 'version_delete_failed' });
@@ -2161,6 +2437,7 @@ module.exports = function registerChatRoutes(app, deps) {
         }
         let changed = false;
         let minContentIdx = null;   // 方案A：content 区被操作的最小 index（截断点候选）
+        const deletedAiAnchors = new Set();   // 2026-11-26：删掉的 AI 回复所属的前置 user 锚点
         for (const op of body.ops) {
           if (!op || !op.id) continue;
           const idx = timeline.findIndex(m => m && m.id === op.id);
@@ -2212,6 +2489,11 @@ module.exports = function registerChatRoutes(app, deps) {
             editedIds.push(op.id);
             if (snapPoint !== null && idx < snapPoint) minContentIdx = (minContentIdx === null || idx < minContentIdx) ? idx : minContentIdx;
           } else if (op.op === 'delete') {
+            if (timeline[idx] && timeline[idx].role === 'assistant') {
+              for (let j = idx - 1; j >= 0; j--) {
+                if (timeline[j] && timeline[j].role === 'user' && timeline[j].id) { deletedAiAnchors.add(timeline[j].id); break; }
+              }
+            }
             timeline.splice(idx, 1);
             del++;
             deletedIds.push(op.id);
@@ -2223,6 +2505,39 @@ module.exports = function registerChatRoutes(app, deps) {
           changed = true;
         }
         if (changed) {
+          /* [位置:routes/chat.js·timeline-sync AI版本联动] [删掉多版本AI回复时自动切回相邻版本并减计数] [2026-11-26：长按或多选删掉某轮 AI 回复且该轮有多个 AI 重生成版本时，自动切回相邻 AI 版本并删掉刚被删的那一槽，保持版本计数实时一致] [注释时间 2026-11-26] */
+          let _pendingVs = null;
+          let _vsChanged = false;
+          if (deletedIds.length && sessionId) {
+            try {
+              const _vs = timelineVersions.load(baseDir, sessionId);
+              if (Object.keys(_vs).length) {
+                if (timelineVersions.dropAnchors(_vs, deletedIds)) _vsChanged = true;
+                const delSet = new Set(deletedIds);
+                for (const uId of deletedAiAnchors) {
+                  if (delSet.has(uId) || !_vs[uId]) continue;
+                  const uIdx = timeline.findIndex(m => m && m.id === uId);
+                  if (uIdx < 0 || timeline[uIdx].role !== 'user') continue;
+                  if (timelineVersions.findAiTargetId(timeline, uIdx)) continue;   // 该轮还有其他 AI 回复，不切版本
+                  timelineVersions.normalizeEntry(_vs[uId], timeline[uIdx].content);
+                  const uSlot = _vs[uId].slots && _vs[uId].slots[_vs[uId].cur];
+                  const aiObj = uSlot && uSlot.ai;
+                  if (!aiObj || !Array.isArray(aiObj.slots) || aiObj.slots.length < 2) continue;
+                  if (ranges.some(r => !r.hidden && r.e >= uIdx)) continue;
+                  const oldCur = aiObj.cur;
+                  const nb = oldCur > 0 ? oldCur - 1 : oldCur + 1;
+                  const out = timelineVersions.switchTo(_vs, uId, nb, { content: timeline[uIdx].content, tail: timeline.slice(uIdx + 1) }, 'ai');
+                  if (out) {
+                    timelineVersions.removeSlot(_vs, uId, oldCur, 'ai');
+                    timeline.splice(uIdx + 1, timeline.length - (uIdx + 1), ...(out.tail || []));
+                    _vsChanged = true;
+                    if (snapPoint !== null && uIdx < snapPoint) minContentIdx = (minContentIdx === null || uIdx < minContentIdx) ? uIdx : minContentIdx;
+                  }
+                }
+                if (_vsChanged) _pendingVs = _vs;
+              }
+            } catch (e) { console.warn('[timeline-versions] 删消息版本联动失败:', e && e.message); }
+          }
           const saved = saveTimeline(timeline, sessionId);
           // 2026-10-07 1007-02 P1：saveTimeline 三道写守卫（损坏/快照过期/墓碑）拒写时返回 false，
           // 此前不检查返回值 → 接口照回 ok:true，前端显示「已保存」实际未落盘。拒写时回 ok:false。
@@ -2231,12 +2546,9 @@ module.exports = function registerChatRoutes(app, deps) {
             /* [位置:routes/chat.js·timeline-sync 拒写] [写入被拒改 HTTP 409] [11-14 审查 B 批收尾：同上，ok:false 但 HTTP 200 会让前端以为请求层没问题；改 409 + code=timeline_write_rejected，语义=服务端状态冲突（损坏/快照过期/墓碑），本次修改未保存] [注释时间 2026-11-14] */
             return reply.code(409).send({ error: "时间线写入被拒（文件损坏/快照过期/会话墓碑），本次修改未保存", code: "timeline_write_rejected", edited: ok, deleted: del, missed: miss, session_id: sessionId || 'default' });
           }
-          // 2026-11-10 版本跟锚点走：删掉的消息若是某组版本的锚点（用户消息），它名下的旧版本一起清掉
-          if (deletedIds.length && sessionId) {
-            try {
-              const _vs = timelineVersions.load(baseDir, sessionId);
-              if (timelineVersions.dropAnchors(_vs, deletedIds)) timelineVersions.save(baseDir, sessionId, _vs);
-            } catch (e) { console.warn('[timeline-versions] 删消息清版本失败:', e && e.message); }
+          if (_pendingVs) {
+            try { timelineVersions.save(baseDir, sessionId, _pendingVs); }
+            catch (e) { console.warn('[timeline-versions] 删消息清版本保存失败:', e && e.message); }
           }
           // 2026-10-08 方案A：快照处理——编辑/删除落在 content 区时「截断」而非全量重建；
           // 截断点之后仍有 rep 块 → 全量重建（避免摘要丢失）；尾部区操作快照不含 → 无需处理。

@@ -625,7 +625,7 @@ function createAdmission(opts = {}) {
     let parsed = { ok: false, error: "未调用" };
     try {
       const prompt = buildBatchPrompt(items.map(function (it) {
-        return { text: it.text, kind: it.kind, similar: it.hits.map(function (h) { return { text: h.entry.text, kind: h.entry.kind }; }) };
+        return { text: it.text, kind: it.kind, triggers: (it.rec && it.rec.draft && it.rec.draft.triggers) || [], similar: it.hits.map(function (h) { return { text: h.entry.text, kind: h.entry.kind }; }) };
       }));
       // 测试可经 opts.callLLM 注入实现（与单条 runJudge 同款）；生产走 defaultCallLLM（批量放宽超时/max_tokens）
       const raw = (typeof opts.callLLM === "function")
@@ -660,7 +660,22 @@ function createAdmission(opts = {}) {
           judge_error: it.searchError,
           details,
         });
+        /* [位置:memory/memory-admission.js·processJudgeBatch 补词+自动通过] [门卫补关键词 + 可选自动通过开关] [2026-11-28] [注释时间 2026-11-28] */
+        if (!failedLike && Array.isArray(r0.triggers) && r0.triggers.length) {
+          try { editQueue(it.rec.id, { triggers: r0.triggers }); } catch (_e) {}
+        }
         if (!failedLike) settleManualDirectScore(it.rec, judge);   // 1110：手动直通评完回写条目并移卡
+        if (!failedLike && it.rec.source !== "manual_direct") {
+          let autoOn = false;
+          try {
+            const fc = fs.readJsonSync(path.join(rootDir, "data", "memory_v2_config.json"));
+            autoOn = !!(fc && fc.judge_auto_approve);
+          } catch (_e) {}
+          const isDup = Array.isArray(judge.similar) && judge.similar.some(x => x && x.relation === "duplicate");
+          if (autoOn && !isDup && judge.worth != null && Number(judge.worth) >= 0.6) {
+            try { resolveReview(it.rec.id, "approve", {}); } catch (_e) {}
+          }
+        }
       });
     } else {
       // 整批失败（调用抛错 / 输出完全无法解析）：全部退回逐条老链路，评分不丢

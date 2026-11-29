@@ -39,10 +39,11 @@ function postHTML(p,i){
 }
 
 function html(){
-  return '<div class="content dy"><div class="topbar"><button class="back tap" aria-label="返回">'+SVG.back+'</button><div class="ttl">日记</div><button class="ibtn tap" id="dyNew" aria-label="写日记">'+SVG.pen+'</button></div>'+
-    '<div class="scroll" id="dyScroll"><div class="cover"><div class="wm">Diary</div>'+
+  /* [位置:phone-diary.js·html] [.topbar 放在 .scroll 之后] [2026-11-26：原 .topbar 在 .scroll 之前，夜间 .cover 带 filter 合成层且 .scroll 带 -webkit-overflow-scrolling:touch，iOS WebKit 命中测试会被下方滚动层抢走导致返回/编辑按钮不灵敏；移到 .scroll 后并配 CSS 独立合成层与扩大热区] */
+  return '<div class="content dy"><div class="scroll" id="dyScroll"><div class="cover"><div class="wm">Diary</div>'+
     '<div class="who"><span class="nm">'+esc(meName())+'</span><div class="av me" data-l="'+esc(meLet())+'"></div></div></div>'+
     '<div class="feed" id="dyFeed"></div></div>'+
+    '<div class="topbar"><button class="back tap" type="button" aria-label="返回">'+SVG.back+'</button><div class="ttl">日记</div><button class="ibtn tap" type="button" id="dyNew" aria-label="写日记">'+SVG.pen+'</button></div>'+
     '<div class="cbar" id="cbar"><div class="cfield"><input id="cin" placeholder="评论" enterkeyhint="send"></div><button class="csend tap" id="csend">发送</button></div></div>';
 }
 

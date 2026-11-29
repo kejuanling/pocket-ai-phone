@@ -41,53 +41,72 @@
 .td-done .td-item{opacity:.7}
 
 /* ================= 月历 ================= */
-.cl-nav{display:flex;gap:8px}
-.cl-nav button{width:38px;height:38px;border-radius:50%;background:var(--glass2);border:.5px solid var(--line);display:grid;place-items:center}
-.cl-nav svg{width:18px;height:18px;stroke:var(--ink);fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
-.cl-card{margin:2px 14px 0;padding:10px 8px 8px;border-radius:26px}
-.cl-wk{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;font:600 11.5px var(--sans);color:var(--ink3);padding:4px 0 6px}
+/* [位置:phone-apps2.css·月历整体视觉] [对标 Pocket 口袋抽屉优雅极简调性] [11-28：PH Hand 手写英文月名、0.5px 细线、圆角矩形按钮与选日框、莫兰迪玫瑰灰经期色带、Solar Line Duotone 双色轻透图标、日夜与极简/气泡全适配] [注释时间 2026-11-28] */
+.cl .sc{padding-bottom:calc(var(--sab,0px) + 48px)}
+.cl-head{align-items:flex-end!important;padding-bottom:8px;gap:12px}
+.cl-mt{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0}
+.cl .ltitle.cl-head .cl-mt h1{font:300 28px/1.1 "PingFang SC",-apple-system,BlinkMacSystemFont,sans-serif!important;letter-spacing:.01em!important;margin:0;white-space:nowrap;-webkit-text-stroke:0!important}
+.cl .ltitle.cl-head .cl-en{font:400 18.5px/1.15 "PH Hand","CF Noto Serif",Georgia,serif!important;font-style:normal!important;letter-spacing:.02em!important;color:var(--ink3);opacity:.82;margin:0!important;white-space:nowrap}
+.cl-nav{display:flex;align-items:center;gap:6px;flex:none;padding-bottom:2px}
+.cl-nav #clToday.cl-td{height:30px;padding:0 11px!important;border-radius:8px!important;border:.5px solid var(--line);background:var(--glass2);color:var(--ink2);font:400 12px/1 var(--sans)!important;letter-spacing:.04em!important;white-space:nowrap;cursor:pointer;transition:background-color .18s,color .18s}
+.cl-nav #clToday.cl-td:active{opacity:.65}
+.cl-nb{width:30px;height:30px;border-radius:8px;border:.5px solid var(--line);background:var(--glass2);display:grid;place-items:center;cursor:pointer;transition:background-color .18s}
+.cl-nb:active{opacity:.65}
+.cl-nb svg{width:15px;height:15px;stroke:var(--ink2);fill:none;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+html.min-layout .cl-nav #clToday.cl-td,html.min-layout .cl-nb{background:rgba(0,0,0,.03);border-color:rgba(0,0,0,.11)}
+html.min-layout #device[data-theme="dark"] .cl-nav #clToday.cl-td,html.min-layout #device[data-theme="dark"] .cl-nb{background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.13)}
+.cl-card{margin:4px 14px 0;padding:12px 10px 8px;border-radius:18px;border:.5px solid var(--line)}
+.cl-wk{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;font:400 11px/1 var(--sans);letter-spacing:.08em;color:var(--ink3);opacity:.78;padding:2px 0 8px}
 .cl-gw{position:relative;overflow:hidden}
-.cl-g{display:grid;grid-template-columns:repeat(7,1fr);grid-auto-rows:56px;position:relative}
-.cl-d{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;padding-top:6px;color:var(--ink)}
-.cl-d b{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font:500 15.5px var(--sans);position:relative;z-index:2;transition:background .3s,color .3s}
-.cl-d.out{opacity:.4}
-.cl-d.today b{background:var(--acc);color:#fff;box-shadow:0 4px 12px rgba(125,156,207,.5)}
-.cl-d .dots{display:flex;gap:3px;height:5px;margin-top:5px;position:relative;z-index:2}
-.cl-d .dots i{width:4px;height:4px;border-radius:50%}
-.cl-d .dots .e{background:#7d9ccf}.cl-d .dots .s{background:#b6a9e6}.cl-d .dots .h{background:#e58fa4}
-.cl-d.p::before{content:"";position:absolute;left:0;right:0;top:5px;height:32px;background:rgba(240,150,170,.24);z-index:0}
-.cl-d.p.ps::before,.cl-d.p.rs::before{left:4px;border-radius:16px 0 0 16px}
-.cl-d.p.pe::before,.cl-d.p.re::before{right:4px;border-radius:0 16px 16px 0}
-.cl-d.p.ps.pe::before,.cl-d.p.ps.re::before,.cl-d.p.rs.pe::before,.cl-d.p.rs.re::before{border-radius:16px}
-.cl-d.pp::before{content:"";position:absolute;left:3px;right:3px;top:5px;height:32px;border-radius:16px;border:1px dashed rgba(229,143,164,.55);background:rgba(240,150,170,.07);z-index:0}
-.cl-sel{position:absolute;z-index:0;width:36px;height:36px;border-radius:50%;border:1.6px solid var(--acc);left:0;top:0;pointer-events:none;opacity:0;transition:transform .5s var(--spring),opacity .25s}
-.cl-det{margin:12px 14px 0;padding:16px 16px 10px;border-radius:26px}
-.cl-dh{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:6px}
-.cl-dh h3{font:600 19px var(--display)}
-.cl-dh small{font:italic 12.5px var(--serif);color:var(--ink3)}
-.cl-row{display:flex;gap:11px;padding:11px 0;border-top:.5px solid rgba(42,48,66,.08);align-items:flex-start;font-size:14.5px;line-height:1.5}
-.cl-row .ic{width:26px;height:26px;border-radius:9px;display:grid;place-items:center;flex:none;font-size:12.5px;background:rgba(125,156,207,.16);color:var(--k-5a78b0)}
-.cl-row .ic.pk{background:rgba(240,150,170,.22);color:var(--k-d5738c)}
-.cl-row .ic.lv{background:rgba(182,169,230,.22);color:var(--k-8c7fd0)}
+.cl-g{display:grid;grid-template-columns:repeat(7,1fr);grid-auto-rows:52px;position:relative}
+.cl-d{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;padding-top:6px;color:var(--ink);font-variant-numeric:tabular-nums}
+.cl-d b{width:28px;height:26px;border-radius:8px;display:grid;place-items:center;font:400 14.5px/1 "PingFang SC",-apple-system,BlinkMacSystemFont,sans-serif;position:relative;z-index:2;transition:background .24s,color .24s}
+.cl-d.out{opacity:.32}
+.cl-d.today b{background:var(--acc);color:#fff;font-weight:500;box-shadow:0 3px 10px rgba(125,156,207,.32)}
+.cl-d .dots{display:flex;gap:3px;height:4px;margin-top:4px;position:relative;z-index:2}
+.cl-d .dots i{width:3.5px;height:3.5px;border-radius:50%}
+.cl-d .dots .e{background:rgba(125,156,207,.72)}.cl-d .dots .s{background:rgba(155,146,188,.78)}.cl-d .dots .h{background:rgba(205,126,142,.82)}
+html.min-layout .cl-d .dots .e{background:rgba(0,0,0,.30)}
+html.min-layout .cl-d .dots .s{background:rgba(0,0,0,.52)}
+html.min-layout #device[data-theme="dark"] .cl-d .dots .e{background:rgba(255,255,255,.30)}
+html.min-layout #device[data-theme="dark"] .cl-d .dots .s{background:rgba(255,255,255,.55)}
+.cl-d.p::before{content:"";position:absolute;left:0;right:0;top:5px;height:30px;background:rgba(196,122,132,.15);z-index:0}
+#device[data-theme="dark"] .cl-d.p::before{background:rgba(220,144,154,.17)}
+.cl-d.p.ps::before,.cl-d.p.rs::before{left:5px;border-radius:10px 0 0 10px}
+.cl-d.p.pe::before,.cl-d.p.re::before{right:5px;border-radius:0 10px 10px 0}
+.cl-d.p.ps.pe::before,.cl-d.p.ps.re::before,.cl-d.p.rs.pe::before,.cl-d.p.rs.re::before{border-radius:10px}
+.cl-d.pp::before{content:"";position:absolute;left:4px;right:4px;top:5px;height:30px;border-radius:10px;border:.5px dashed rgba(196,122,132,.55);background:rgba(196,122,132,.05);z-index:0}
+.cl-sel{position:absolute;z-index:0;width:34px;height:32px;border-radius:10px;border:1px solid var(--acc);background:rgba(125,156,207,.08);left:0;top:0;pointer-events:none;opacity:0;transition:transform .42s var(--spring),opacity .22s}
+html.min-layout .cl-sel{border-color:rgba(0,0,0,.42);background:rgba(0,0,0,.04)}
+html.min-layout #device[data-theme="dark"] .cl-sel{border-color:rgba(255,255,255,.46);background:rgba(255,255,255,.06)}
+.cl-det{margin:10px 14px 20px;padding:16px 16px 8px;border-radius:18px;border:.5px solid var(--line)}
+.cl-dh{display:flex;align-items:baseline;justify-content:space-between;padding-bottom:10px}
+.cl-dh h3{font:400 18px/1.2 "CF Noto Serif","PingFang SC",Georgia,serif;letter-spacing:.02em;margin:0}
+.cl-dh small{font:300 12px/1 var(--sans);letter-spacing:.04em;color:var(--ink3)}
+.cl-row{display:flex;gap:11px;padding:12px 0;border-top:.5px solid rgba(42,48,66,.08);align-items:flex-start;font-size:14px;line-height:1.55}
+#device[data-theme="dark"] .cl-row{border-top-color:rgba(255,255,255,.08)}
+.cl-row .ic{width:20px;height:20px;margin-top:1px;border-radius:0;display:grid;place-items:center;flex:none;background:transparent;color:var(--ink);opacity:.58}
+.cl-row .ic svg{width:18px;height:18px;display:block}
+.cl-row .ic.pk{background:transparent;color:var(--k-d5738c);opacity:.78}
+.cl-row .ic.lv{background:transparent;color:var(--ink);opacity:.58}
 .cl-row .tt{flex:1;min-width:0}
-.cl-row .tt small{display:block;color:var(--ink3);font-size:12px;margin-bottom:2px}
-.cl-row .ex{display:flex;justify-content:space-between;gap:10px}
-.cl-row .ex em{font:600 13.5px var(--mono);font-style:normal;color:var(--ink2)}
-/* [位置:phone-apps2.css·记账导入] [名称:cl-fx/cl-imp 导入账单弹层] [需求:详情记账行右侧「导入」入口 + 导入弹层（类型分段/虚线文件框/解析预览/确认），11-16 把旧小应用月历的账单导入搬进新前端；颜色全走 --ink*/--acc/--k-* 变量，日夜自动，分隔线跟 .cl-row 同款 rgba] [注释时间 2026-11-16] */
-.cl-fx{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:3px}
+.cl-row .tt small{display:block;color:var(--ink2);font:400 12.5px/1.3 "PingFang SC",-apple-system,BlinkMacSystemFont,sans-serif;letter-spacing:.02em;margin-bottom:4px}
+.cl-sub{font:300 13.5px/1.55 var(--sans);color:var(--ink)}
+.cl-row .ex{display:flex;justify-content:space-between;gap:10px;padding:2px 0;font:300 13.5px/1.5 var(--sans)}
+.cl-row .ex em{font:400 13px var(--mono);font-variant-numeric:tabular-nums;font-style:normal;color:var(--ink2)}
+.cl-fx{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
 .cl-fx small{margin-bottom:0}
-/* [位置:phone-apps2.css·cl-impt] [详情行行尾灰字动作] [11-16 批3：「导入」不要有底色的按钮，就一个灰色的字；经期行行尾的 开始/结束 同款（.cl-act）] [注释时间 2026-11-16] */
-.cl-impt{flex:none;border:0;background:none;padding:4px 2px;margin:-4px -2px;color:var(--ink3);font:500 12.5px var(--sans);line-height:1;-webkit-tap-highlight-color:transparent}
-.cl-impt:active{opacity:.45}
-.cl-act{flex:none;color:var(--ink3);font:500 12.5px var(--sans);padding-left:8px}
-/* [位置:phone-apps2.css·cl-tap 热区反馈] [按下反馈只给标题热区] [11-16 批3：记账/总结/经期三行点行即动作。11-17 批5 热区收窄到标题 small（经期行还有行尾 .cl-act）：整行 :active 背景会误导「整行都能点」，反馈跟着挪到 [data-per/exp/sum] 上，small 加 padding 让按压色盖得住字] [注释时间 2026-11-16；2026-11-17 收窄] */
+.cl-acts{display:inline-flex;align-items:center;gap:6px;flex:none}
+.cl-impt{flex:none;height:22px;padding:0 8px;border-radius:6px;border:.5px solid var(--line);background:transparent;color:var(--ink3);font:400 11.5px/1 var(--sans);letter-spacing:.02em;display:inline-flex;align-items:center;cursor:pointer;transition:background-color .16s,color .16s,border-color .16s;-webkit-tap-highlight-color:transparent}
+.cl-impt:active{background:rgba(0,0,0,.06);color:var(--ink)}
+#device[data-theme="dark"] .cl-impt:active{background:rgba(255,255,255,.08);color:var(--ink)}
+.cl-act{flex:none;color:var(--ink3);font:400 12px var(--sans);padding-left:8px}
 .cl-tap{cursor:default}
-.cl-tap [data-per],.cl-tap [data-exp],.cl-tap [data-sum]{cursor:pointer;padding:2px 6px;margin:-2px -6px;border-radius:8px}
-.cl-tap [data-per]:active,.cl-tap [data-exp]:active,.cl-tap [data-sum]:active{background:rgba(125,156,207,.14)}
+.cl-tap [data-per],.cl-tap [data-exp]{cursor:pointer}
 .cl-imp-seg{display:flex;gap:6px;margin-bottom:10px}
-.cl-imp-seg button{flex:1;height:30px;border-radius:6px;border:.5px solid var(--line);background:transparent;color:var(--ink2);font:500 12.5px var(--sans);letter-spacing:.02em}
+.cl-imp-seg button{flex:1;height:30px;border-radius:7px;border:.5px solid var(--line);background:transparent;color:var(--ink2);font:500 12.5px var(--sans);letter-spacing:.02em}
 .cl-imp-seg button.on{background:var(--acc);border-color:var(--acc);color:#fff}
-.cl-fp{display:block;width:100%;text-align:left;border:1px dashed var(--line);border-radius:10px;background:rgba(var(--sh),.5);padding:10px 12px}
+.cl-fp{display:block;width:100%;text-align:left;border:.5px dashed var(--line);border-radius:10px;background:rgba(var(--sh),.5);padding:10px 12px}
 .cl-fp:active{background:rgba(125,156,207,.10)}
 .cl-fp-t{display:block;font:500 13px var(--sans);color:var(--ink);word-break:break-all}
 .cl-fp small{display:block;margin-top:2px;font-size:11px;color:var(--ink3)}
@@ -103,6 +122,79 @@
 .cl-ir .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--ink2)}
 .cl-ir b{flex:none;font:600 12px var(--mono);color:var(--ink)}
 .cl-sum{font:italic 15px/1.65 var(--serif);color:var(--ink)}
+/* [位置:phone-apps2.css·cl-sc / cl-tl] [月历用户痕迹：Pocket 极简快捷按钮 + 左侧圆点时间线 + 细线图标操作 + 滚动窗截断] [11-28；修复注释内斜杠星号误闭合导致 .cl-sc-bar 失效的 bug] [注释时间 2026-11-28] */
+.cl-sc-bar{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}
+.cl-sc-chip{height:26px;padding:0 9px;border-radius:7px;border:.5px solid var(--line);background:var(--glass2);color:var(--ink);font:300 12px/1 "PingFang SC",-apple-system,BlinkMacSystemFont,sans-serif;letter-spacing:.01em;display:inline-flex;align-items:center;cursor:pointer;transition:transform .14s,opacity .18s,background-color .18s,border-color .18s}
+.cl-sc-chip:active{transform:scale(.95);background:rgba(125,156,207,.14)}
+.cl-sc-chip.cool{opacity:.38;pointer-events:none}
+html.min-layout .cl-sc-chip{background:rgba(0,0,0,.028);border-color:rgba(0,0,0,.11)}
+html.min-layout .cl-sc-chip:active{background:rgba(0,0,0,.08);border-color:rgba(0,0,0,.20)}
+html.min-layout #device[data-theme="dark"] .cl-sc-chip{background:rgba(255,255,255,.045);border-color:rgba(255,255,255,.13)}
+html.min-layout #device[data-theme="dark"] .cl-sc-chip:active{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.24)}
+.cl-tl-wrap{position:relative;max-height:184px;overflow-y:auto;padding-right:2px;-webkit-overflow-scrolling:touch}
+.cl-tl-wrap.open{max-height:none;overflow:visible}
+.cl-tl{position:relative;padding-left:14px}
+.cl-tl::before{content:"";position:absolute;left:3px;top:10px;bottom:10px;width:.5px;background:rgba(120,135,165,.28)}
+#device[data-theme="dark"] .cl-tl::before{background:rgba(255,255,255,.16)}
+.cl-tli{position:relative;display:flex;align-items:flex-start;gap:8px;padding:5px 0;font:300 13.5px/1.5 "PingFang SC",-apple-system,BlinkMacSystemFont,sans-serif}
+.cl-tli::before{content:"";position:absolute;left:-13.5px;top:12px;width:5px;height:5px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 2.5px var(--glass,rgba(255,255,255,.78))}
+html.min-layout .cl-tli::before{background:rgba(0,0,0,.52);box-shadow:0 0 0 2.5px #ffffff}
+html.min-layout #device[data-theme="dark"] .cl-tli::before{background:rgba(255,255,255,.60);box-shadow:0 0 0 2.5px #141417}
+.cl-tli .tm{flex:none;width:38px;font:400 12px/1.65 var(--mono,var(--sans));font-variant-numeric:tabular-nums;color:var(--ink3);letter-spacing:.01em}
+.cl-tli .tx{flex:1;min-width:0;color:var(--ink);word-break:break-word}
+.cl-tli .tx em{display:block;font-style:normal;font:300 11.5px/1.45 var(--sans);color:var(--ink3);margin-top:1px}
+.cl-tli .ops{flex:none;display:flex;align-items:center;gap:2px;margin-top:1px}
+.cl-tli .ops button{width:24px;height:24px;border:0;background:none;padding:0;color:var(--ink3);opacity:.72;display:grid;place-items:center;cursor:pointer;border-radius:6px;transition:background-color .15s,opacity .15s,color .15s;-webkit-tap-highlight-color:transparent}
+.cl-tli .ops button svg{width:14px;height:14px;display:block}
+.cl-tli .ops button:active{background:rgba(0,0,0,.06);opacity:1;color:var(--ink)}
+#device[data-theme="dark"] .cl-tli .ops button:active{background:rgba(255,255,255,.08)}
+.cl-tli .ops button.del:active{color:var(--k-b4533f)}
+.cl-tl-empty{font:300 12.5px/1.5 var(--sans);color:var(--ink3);opacity:.82;padding:2px 0}
+.cl-tl-more{display:inline-flex;align-items:center;margin-top:6px;height:24px;padding:0 9px;border-radius:6px;border:.5px solid var(--line);background:transparent;color:var(--ink3);font:400 11.5px/1 var(--sans);cursor:pointer}
+.cl-tl-more:active{opacity:.6}
+.cl-sm-list{display:flex;flex-direction:column;gap:6px;max-height:42dvh;overflow-y:auto;margin-bottom:10px}
+.cl-sm-row{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:9px;border:.5px solid var(--line);background:var(--glass2)}
+.cl-sm-row input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--ink);font:14px var(--sans);padding:2px 4px}
+.cl-sm-row button{flex:none;width:26px;height:26px;border-radius:6px;border:.5px solid var(--line);background:transparent;color:var(--ink2);font:12px/1 var(--sans);display:grid;place-items:center;cursor:pointer}
+.cl-sm-row button:disabled{opacity:.3;pointer-events:none}
+.cl-sm-row button.del{color:var(--k-b4533f)}
+.cl-sm-add{display:flex;gap:6px;margin-bottom:12px}
+.cl-sm-add input{flex:1;min-width:0}
+.cl-sm-add button{flex:none;height:36px;padding:0 12px;border-radius:8px;border:.5px solid var(--line);background:var(--glass2);color:var(--ink);font:500 13px var(--sans);cursor:pointer}
+.cl-ed-f{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
+.cl-ed-f label{display:block;font-size:12px;color:var(--ink3);margin-bottom:4px}
+/* [位置:phone-apps2.css·待办联动月历与新建表单] [月历待办区块 + 待办日期时间提醒表单] [11-28] [注释时间 2026-11-28] */
+.cl-td-list{display:flex;flex-direction:column;gap:5px;margin-top:2px}
+.cl-td-it{display:flex;align-items:flex-start;gap:8px;padding:4px 0;font:300 13.5px/1.45 "PingFang SC",-apple-system,BlinkMacSystemFont,sans-serif}
+.cl-td-chk{flex:none;width:18px;height:18px;margin-top:2px;border-radius:5px;border:1px solid rgba(120,135,165,.45);background:transparent;color:#fff;display:grid;place-items:center;padding:0;cursor:pointer;transition:background .2s,border-color .2s}
+html.min-layout .cl-td-chk{border-color:rgba(0,0,0,.28)}
+html.min-layout #device[data-theme="dark"] .cl-td-chk{border-color:rgba(255,255,255,.32)}
+.cl-td-chk svg{width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;opacity:0;transition:opacity .16s}
+.cl-td-it.done .cl-td-chk{background:var(--acc);border-color:var(--acc)}
+html.min-layout .cl-td-it.done .cl-td-chk{background:#111111;border-color:#111111}
+html.min-layout #device[data-theme="dark"] .cl-td-it.done .cl-td-chk{background:#e9e9e9;border-color:#e9e9e9;color:#09090b}
+.cl-td-it.done .cl-td-chk svg{opacity:1}
+.cl-td-it.done .cl-td-tx{opacity:.42;text-decoration:line-through}
+.cl-td-bd{flex:1;min-width:0}
+.cl-td-tx{color:var(--ink);word-break:break-word}
+.cl-td-mt{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:2px;font:400 11px/1.2 var(--sans);color:var(--ink3)}
+.cl-td-mt .rm{padding:1px 5px;border-radius:4px;border:.5px solid var(--line)}
+.td-form{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
+.td-form>div>label{display:block;font-size:12px;color:var(--ink3);margin-bottom:4px}
+.td-dt-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.td-dt-row label{display:block;font-size:12px;color:var(--ink3);margin-bottom:4px}
+.td-rm-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:10px;border:.5px solid var(--line);background:var(--glass2);cursor:pointer}
+.td-rm-row span{display:flex;flex-direction:column;gap:2px}
+.td-rm-row b{font:500 13.5px/1.2 var(--sans);color:var(--ink)}
+.td-rm-row small{font:400 11.5px/1.3 var(--sans);color:var(--ink3)}
+.td-rm-row input{position:absolute;opacity:0;pointer-events:none}
+.td-sw{position:relative;flex:none;width:40px;height:24px;border-radius:12px;background:rgba(120,135,165,.28);transition:background .22s}
+.td-sw::after{content:"";position:absolute;left:2px;top:2px;width:20px;height:20px;border-radius:10px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.18);transition:transform .22s cubic-bezier(.22,1,.36,1)}
+.td-rm-row input:checked+.td-sw{background:var(--acc)}
+html.min-layout .td-rm-row input:checked+.td-sw{background:#111111}
+html.min-layout #device[data-theme="dark"] .td-rm-row input:checked+.td-sw{background:#e9e9e9}
+html.min-layout #device[data-theme="dark"] .td-rm-row input:checked+.td-sw::after{background:#09090b}
+.td-rm-row input:checked+.td-sw::after{transform:translateX(16px)}
 
 /* ================= 电话 ================= */
 .cp .apphead{position:absolute;top:0;left:0;right:0}

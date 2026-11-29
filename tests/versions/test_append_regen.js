@@ -42,14 +42,14 @@ const M = (id, role, content, pos) => ({ id, role, content, position: pos, time:
 const baseTl = () => [M("u1", "user", "你好", 1), M("a1", "assistant", "嗨", 2), M("u2", "user", "讲个故事", 3), M("a2", "assistant", "故事一", 4), M("a2b", "assistant", "补充一", 5)];
 const req = (content) => [M("u1", "user", "你好"), M("a1", "assistant", "嗨"), M("u2", "user", content || "讲个故事")];
 
-t("重新生成：尾巴存成版本，时间线截到锚点", () => {
+t("重新生成（纯 AI 重生成）：尾巴存成 ai 层版本，顶层仍 1 槽，时间线截到锚点", () => {
   const h = harness({ tl: baseTl() });
   h.run("s1", req(), { regenAnchorId: "u2", regenVersion: true });
   assert.deepStrictEqual(h.state.tl.map((m) => m.id), ["u1", "a1", "u2"]);
   const e = h.store("s1").u2;
-  assert.strictEqual(e.slots.length, 2); assert.strictEqual(e.cur, 1);
-  assert.deepStrictEqual(e.slots[0].tail.map((m) => m.id), ["a2", "a2b"]);
-  assert.strictEqual(e.slots[0].content, "讲个故事");
+  assert.strictEqual(e.slots.length, 1);
+  assert.strictEqual(e.slots[0].ai.slots.length, 2); assert.strictEqual(e.slots[0].ai.cur, 1);
+  assert.deepStrictEqual(e.slots[0].ai.slots[0].tail.map((m) => m.id), ["a2", "a2b"]);
   assert.deepStrictEqual(h.state.snapCalls, [2]);
   h.clean();
 });
@@ -58,7 +58,7 @@ t("同一次请求的第二次调用（MCP 写回）不重复存档", () => {
   const h = harness({ tl: baseTl() });
   h.run("s1", req(), { regenAnchorId: "u2", regenVersion: true });
   h.run("s1", req(), { regenAnchorId: "u2", regenVersion: true });
-  assert.strictEqual(h.store("s1").u2.slots.length, 2);
+  assert.strictEqual(h.store("s1").u2.slots[0].ai.slots.length, 2);
   h.clean();
 });
 
@@ -131,14 +131,15 @@ t("锚点不是用户消息：忽略（不截断、不存版本）", () => {
   h.clean();
 });
 
-t("连续两次重新生成：第二次在第一次的新回复上再存，共 3 个版本、当前是第 3 个", () => {
+t("连续两次重新生成：第二次在第一次的新回复上再存，ai 层共 3 个版本、当前是第 3 个", () => {
   const h = harness({ tl: baseTl() });
   h.run("s1", req(), { regenAnchorId: "u2", regenVersion: true });
   h.state.tl.push(M("a2n", "assistant", "故事二", 6));   // 第一次重新生成的新回复
   h.run("s1", req(), { regenAnchorId: "u2", regenVersion: true });
   const e = h.store("s1").u2;
-  assert.strictEqual(e.slots.length, 3); assert.strictEqual(e.cur, 2);
-  assert.deepStrictEqual(e.slots[1].tail.map((m) => m.id), ["a2n"]);
+  assert.strictEqual(e.slots.length, 1);
+  assert.strictEqual(e.slots[0].ai.slots.length, 3); assert.strictEqual(e.slots[0].ai.cur, 2);
+  assert.deepStrictEqual(e.slots[0].ai.slots[1].tail.map((m) => m.id), ["a2n"]);
   h.clean();
 });
 

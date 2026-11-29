@@ -13,6 +13,7 @@ module.exports = function (app, deps) {
     const p = deps.loadAiProviders().find(function (x) { return x && String(x.id) === id; });
     if (!p) return reply.code(404).send({ ok: false, error: '供应商不存在' });
     if (String(p.oauth_provider || '') !== 'antigravity') return reply.send({ ok: false, error: '只有 Gemini 订阅（Antigravity）供应商能查这个额度' });
+    if (p.use_agy_cli === true) return reply.send({ ok: false, error: '当前走官方 agy CLI 模式，已停用旧反代查额度接口（防风控）' });
     const account = String(body.account || '').trim();
     if (account && !/^[a-z0-9_-]{1,32}$/i.test(account)) return reply.code(400).send({ ok: false, error: '账号 id 不合法' });
     try {

@@ -64,8 +64,7 @@ async function main() {
   scfg.savePinnedScope("s_empty_on", { scope: "preset:sp_empty", enabled: true });
 
   const rGlobal = shadow.readPinnedEntries(dataDir, { baseDir: base, sessionId: "s_global" });
-  assert.strictEqual(rGlobal.pinnedEntries.length, 1);
-  assert.strictEqual(rGlobal.pinnedEntries[0].content, "GLOBAL_ONLY_CONTENT");
+  assert.strictEqual(rGlobal.pinnedEntries.length, 0, "unbound session must NOT inject global pinned.json");
 
   const rWorkOn = shadow.readPinnedEntries(dataDir, { baseDir: base, sessionId: "s_work_on" });
   assert.strictEqual(rWorkOn.pinnedEntries.length, 2);
@@ -117,6 +116,24 @@ async function main() {
   });
   const textGlobalOff = outGlobalOff.messages.map(m => String(m.content || "")).join("\n");
   assert.ok(!textGlobalOff.includes("GLOBAL_ONLY_CONTENT"), "global session with crossOff=true preserves legacy behavior");
+
+  // 4. Dynamic sync: changing preset perm_on or content in config/preset_pinned affects existing sessions immediately
+  const cfgPath = path.join(base, "config", "chat-settings.json");
+  fs.ensureDirSync(path.dirname(cfgPath));
+  fs.writeJsonSync(cfgPath, { cfg: { sess_presets: [{ id: "sp_work", perm_on: true }] } });
+  // s_work_off originally had enabled=false, now preset turns perm_on=true -> dynamically enabled!
+  const rDynOn = shadow.readPinnedEntries(dataDir, { baseDir: base, sessionId: "s_work_off" });
+  assert.strictEqual(rDynOn.pinnedEntries.length, 2, "preset perm_on=true must dynamically enable existing sessions");
+
+  // Edit preset pinned content -> existing session immediately gets updated text
+  await presetPinned.update(base, "sp_work", m2.id, { content: "WORK_RULE_2_LIVE_EDIT" });
+  const rDynEdit = shadow.readPinnedEntries(dataDir, { baseDir: base, sessionId: "s_work_off" });
+  assert.strictEqual(rDynEdit.pinnedEntries[0].content, "WORK_RULE_2_LIVE_EDIT", "content edits must propagate to existing sessions");
+
+  // Turn preset perm_on=false -> existing s_work_on dynamically disables!
+  fs.writeJsonSync(cfgPath, { cfg: { sess_presets: [{ id: "sp_work", perm_on: false }] } });
+  const rDynOff = shadow.readPinnedEntries(dataDir, { baseDir: base, sessionId: "s_work_on" });
+  assert.strictEqual(rDynOff.pinnedEntries.length, 0, "preset perm_on=false must dynamically disable existing sessions");
 
   fs.removeSync(base);
   console.log("ALL PRESET PINNED TESTS PASSED");

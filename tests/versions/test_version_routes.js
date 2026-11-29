@@ -45,7 +45,7 @@ function seed() {
 
   seed();
   let r = await call("GET", "/v1/timeline/versions?session_id=" + SID);
-  assert.deepStrictEqual(r.json().versions, { u2: { count: 3, cur: 2 } }); ok("GET 摘要：u2 共 3 个、当前第 3 个");
+  assert.deepStrictEqual(r.json().versions, { u2: { user: { count: 3, cur: 2 } } }); ok("GET 摘要：u2 user 层共 3 个、当前第 3 个");
   r = await call("GET", "/v1/timeline/versions?session_id=../x"); assert.strictEqual(r.statusCode, 400); ok("GET 非法会话 id → 400");
   r = await call("GET", "/v1/timeline/versions?session_id=s_none"); assert.deepStrictEqual(r.json().versions, {}); ok("GET 没有版本 → 空表");
 
@@ -80,6 +80,29 @@ function seed() {
   assert.ok(r.json().ok); assert.ok(tv.load(base, SID).u2); ok("删的不是锚点：版本保留");
   r = await call("POST", "/v1/timeline/sync", { session_id: SID, ops: [{ op: "delete", id: "u2" }] });
   assert.ok(r.json().ok, JSON.stringify(r.json())); assert.deepStrictEqual(tv.load(base, SID), {}); ok("删锚点用户消息：它名下的版本一起清掉");
+
+  // AI 层版本切换、删版本、以及 timeline/sync 直接删 AI 气泡自动切回相邻版本
+  tl = [M("u1", "user", "你好", 1), M("a1", "assistant", "嗨", 2), M("u2", "user", "吃上了", 3), M("a2_v3", "assistant", "回复三", 4)];
+  const aiStore = {};
+  tv.archive(aiStore, "u2", { content: "吃上了", tail: [M("a2_v1", "assistant", "回复一", 4)] }, "ai");
+  tv.archive(aiStore, "u2", { content: "吃上了", tail: [M("a2_v2", "assistant", "回复二", 4)] }, "ai");
+  tv.save(base, SID, aiStore);
+  r = await call("GET", "/v1/timeline/versions?session_id=" + SID);
+  assert.deepStrictEqual(r.json().versions, { u2: { ai: { count: 3, cur: 2, targetId: "a2_v3" } } }); ok("AI 层 GET 摘要：带 targetId 且无 user 层");
+  r = await call("POST", "/v1/timeline/version/switch", { session_id: SID, anchor_id: "u2", index: 0, level: "ai" });
+  assert.strictEqual(r.statusCode, 200);
+  assert.deepStrictEqual(tl.map((m) => m.id), ["u1", "a1", "u2", "a2_v1"]);
+  assert.deepStrictEqual(r.json().entry, { ai: { count: 3, cur: 0, targetId: "a2_v1" } }); ok("AI 层切换：仅换尾巴，返回最新 entry");
+  r = await call("POST", "/v1/timeline/sync", { session_id: SID, ops: [{ op: "delete", id: "a2_v1" }] });
+  assert.ok(r.json().ok);
+  assert.deepStrictEqual(tl.map((m) => m.id), ["u1", "a1", "u2", "a2_v2"]);
+  r = await call("GET", "/v1/timeline/versions?session_id=" + SID);
+  assert.deepStrictEqual(r.json().versions, { u2: { ai: { count: 2, cur: 0, targetId: "a2_v2" } } }); ok("timeline/sync 删当前 AI 气泡：自动切到相邻 AI 版本，计数 3→2");
+  r = await call("POST", "/v1/timeline/version/delete", { session_id: SID, anchor_id: "u2", index: 0, level: "ai" });
+  assert.strictEqual(r.statusCode, 200);
+  assert.deepStrictEqual(tl.map((m) => m.id), ["u1", "a1", "u2", "a2_v3"]);
+  assert.strictEqual(r.json().entry, null);
+  assert.deepStrictEqual(tv.load(base, SID), {}); ok("AI 层删到只剩 1 个：切回最后版本并回收整条存档");
 
   // 删会话 → 版本文件删
   seed(); fs.writeFileSync(tlFile(SID), "[]");

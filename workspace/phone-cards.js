@@ -623,7 +623,8 @@ function touch(spec,el,ctx){
   pad.addEventListener('pointerup',end); pad.addEventListener('pointercancel',end);
   goB.addEventListener('click',function(){
     var s=summarize(); if(!s) return;
-    var attr=' type="touch" zone="'+esc(s.zone)+'" gesture="'+esc(s.gesture)+'" duration="'+s.duration+'" speed="'+esc(s.speed)+'" count="'+s.count+'" dir="'+esc(s.dir)+'" steps="'+esc(s.steps)+'"';
+    /* [位置:phone-cards.js·touch] [精简触碰卡回执属性] [只保留 type="touch"，动作细节由正文表达，去掉与正文重复的冗余属性] [注释时间 2026-11-28] */
+    var attr=' type="touch"';
     finish(spec,ctx,{text:s.text,attr:attr});
     strokes=[]; pad.classList.remove('has'); ripples=[]; trails=[]; sim.depth=0; sim.vel=0; pad.style.transform='';
     var c=cv.getContext('2d'); c.clearRect(0,0,cv.width,cv.height); upd(); buzz([12,24,12]);

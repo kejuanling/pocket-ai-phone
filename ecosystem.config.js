@@ -40,4 +40,17 @@ if (fs.existsSync(embedScript)) {
   });
 }
 
+const memWorkerScript = path.join(PROJECT_ROOT, "memory-worker-mcp", "server.js");
+if (fs.existsSync(memWorkerScript)) {
+  apps.push({
+    name: "memory-worker-mcp",
+    script: "memory-worker-mcp/server.js",
+    cwd: PROJECT_ROOT,
+    interpreter: "node",
+    autorestart: true,
+    time: true,
+    max_memory_restart: "400M",
+  });
+}
+
 module.exports = { apps };

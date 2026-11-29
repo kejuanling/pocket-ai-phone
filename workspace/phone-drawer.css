@@ -1,7 +1,21 @@
 /* [位置:phone-drawer.css·整个文件] [极简主题全局布局样式] [聊天为根 + 左侧栏抽屉（我的/会话列表/设置）+ 极简设置页吸顶分类条；仅在 html.min-layout 下生效，不影响月夜玻璃与宽屏] [注释时间 2026-11-19] */
 
-/* 极简布局下隐藏桌面与锁屏后的主屏 */
+/* [位置:phone-drawer.css·极简全局根底色与仰面天空锁屏] [极简布局锁屏使用专属仰面天空（顶部实色无缝融进状态栏），解锁后隐藏天空层；水纹/噪点与气泡垂面层在极简下隐藏] [2026-11-27] */
+html.min-layout,html.min-layout body{background-color:#f3f3f1}
 html.min-layout #home{visibility:hidden!important;pointer-events:none!important}
+html.min-layout #device{background:#f3f3f1!important}
+html.min-layout.ph-dark #device,html.min-layout #device[data-theme="dark"]{background:#09090b!important}
+html.min-layout #ripple,html.min-layout #grain,html.min-layout #waterc,html.min-layout.ph-unlocked #sky{display:none!important}
+.sk-mbg,.sk-mbg2,.sk-mrim,.sk-mfade{display:none}
+html.min-layout #sky .sk,html.min-layout #sky .sk-breath,html.min-layout #sky .sk-sun,html.min-layout #sky .sk-lcloud,html.min-layout #sky .sk-flash{display:none!important}
+html.min-layout #sky .sk-mbg,html.min-layout #sky .sk-mbg2,html.min-layout #sky .sk-mrim,html.min-layout #sky .sk-mfade{display:block;position:absolute;inset:0;pointer-events:none}
+html.min-layout #sky .sk-mbg,html.min-layout #sky .sk-mbg2{z-index:0}
+html.min-layout #sky .sk-mbg2{opacity:0;transition:opacity 3.2s ease-in-out;will-change:opacity}
+html.min-layout #sky.nofx .sk-mbg2{transition:none!important}
+html.min-layout #sky .sk-mrim{z-index:1;transition:opacity 2.6s ease}
+html.min-layout #sky .sk-lune{z-index:2;transition:transform 4.2s ease-in-out,opacity 3.2s ease-in-out}
+html.min-layout #sky #skyc{z-index:3}
+html.min-layout #sky .sk-mfade{z-index:4}
 
 /* 根聊天页：铺满设备，无返回退场 */
 html.min-layout .win.tk-layer{z-index:20!important}
@@ -9,15 +23,15 @@ html.min-layout .win.tk-layer>.homebar{display:none}
 html.min-layout .win:not(.tk-layer):not(.mn-cs-host):not(.mn-me-host){z-index:30}
 
 /* 侧栏抽屉：在聊天层下面（z 19 < 聊天层 20），聊天层右移=露出侧栏；位置全由 phone-drawer.js·place() 写 inline transform */
-.mn-drawer{position:absolute;inset:0;z-index:19;background:#f7f7f7;pointer-events:none;visibility:hidden;transition:visibility 0s .36s}
+.mn-drawer{position:absolute;inset:0;z-index:19;background:#f3f3f1;pointer-events:none;visibility:hidden;transition:visibility 0s .36s}
 .mn-drawer.open,.mn-drawer.dragging{pointer-events:auto;visibility:visible;transition:none}
-.mn-drawer .mn-pane{position:absolute;left:0;top:0;bottom:0;width:min(84%,336px);display:flex;flex-direction:column;background:#f7f7f7;color:#111111;transform:translateX(-28%);transition:transform .36s cubic-bezier(.2,.9,.25,1);will-change:transform;overflow:hidden}
+.mn-drawer .mn-pane{position:absolute;left:0;top:0;bottom:0;width:min(84%,336px);display:flex;flex-direction:column;background:#f3f3f1;color:#111111;transform:translateX(-28%);transition:transform .36s cubic-bezier(.2,.9,.25,1);will-change:transform;overflow:hidden}
 .mn-drawer.dragging .mn-pane{transition:none}
 html.min-layout .win.tk-layer{transition:transform .36s cubic-bezier(.2,.9,.25,1)}
 html.min-layout .win.tk-layer.mn-pushed{box-shadow:-10px 0 30px rgba(0,0,0,.10);border-radius:18px 0 0 18px}
 html.mn-dragging .win.tk-layer{transition:none!important}
-#device[data-theme="dark"] .mn-drawer{background:#191919}
-#device[data-theme="dark"] .mn-drawer .mn-pane{background:#191919;color:#e9e9e9}
+#device[data-theme="dark"] .mn-drawer{background:#09090b}
+#device[data-theme="dark"] .mn-drawer .mn-pane{background:#09090b;color:#e9e9e9}
 #device[data-theme="dark"] .win.tk-layer.mn-pushed{box-shadow:-10px 0 30px rgba(0,0,0,.4)}
 
 /* 极简主题除聊天页外统一使用思源宋体 */
@@ -35,9 +49,9 @@ html.min-layout #nc{
 }
 
 /* 顶部栏：Love 手写英文 + 搜索 + 更多 */
-.mn-top{flex:none;display:flex;align-items:center;gap:4px;padding:calc(var(--sat,0px) + 12px) 12px 8px 20px}
-.mn-top .mn-brand{font:400 29px/1.05 "PH Hand",Georgia,serif;letter-spacing:.02em;color:inherit;margin-right:auto}
-.mn-top .mn-ib{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;color:inherit;opacity:.72;transition:background .15s,opacity .15s}
+.mn-top{position:relative;flex:none;display:flex;align-items:center;gap:4px;padding:calc(var(--sat,0px) + 12px) 12px 8px 20px}
+.mn-top .mn-brand{font:400 29px/1.05 "PH Hand",Georgia,serif;letter-spacing:.02em;color:inherit;margin-right:auto;transition:opacity .18s ease,transform .2s ease}
+.mn-top .mn-ib{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;color:inherit;opacity:.72;transition:background .15s,opacity .18s ease,transform .2s ease}
 .mn-top .mn-ib:active{background:rgba(0,0,0,.07);opacity:1}
 #device[data-theme="dark"] .mn-top .mn-ib:active{background:rgba(255,255,255,.09)}
 .mn-top .mn-ib svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
@@ -47,23 +61,22 @@ html.min-layout #nc{
 .mn-scroll::-webkit-scrollbar{display:none}
 .mn-drawer.me-open .mn-scroll{display:block;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding-bottom:88px}
 
-/* 抽屉列表项去掉全局 .tap.pressed 缩小弹动，只留背景高亮 */
-.mn-drawer .tap.pressed{transform:none!important;opacity:1!important}
+/* 抽屉列表项去掉全局 .tap.pressed 缩小弹动，只留背景高亮（拖拽浮起/让位/落位态豁免，避免锁死 transform） */
+.mn-drawer .tap.pressed:not(.mn-dr-lift):not(.mn-dr-shift):not(.mn-dr-drop){transform:none!important;opacity:1!important}
 
-/* 顶部「我的」区：默认露 3 项 + ⋯ 更多平滑展开；进会话组时隐藏让列表铺满抽屉 */
-.mn-me{flex:none;padding:4px 10px 10px;border-bottom:.5px solid rgba(0,0,0,.08)}
+/* [位置:phone-drawer.css·.mn-me] [顶部「我的」区] [11-27：去掉底部分割线，改由下方列表顶部「最近」灰色小字自然分隔] [注释时间 2026-11-27] */
+.mn-me{position:relative;flex:none;padding:4px 10px 8px}
 .mn-drawer.in-grp .mn-me{display:none}
-#device[data-theme="dark"] .mn-me{border-bottom-color:rgba(255,255,255,.10)}
-.mn-me-list{display:flex;flex-direction:column;gap:2px}
+.mn-me-list{position:relative;display:flex;flex-direction:column;gap:2px}
 .mn-me-more[hidden]{display:none}
 .mn-me-extra{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .32s cubic-bezier(.2,.9,.25,1),opacity .24s ease}
 .mn-me-extra.open{grid-template-rows:1fr;opacity:1}
 /* [位置:phone-drawer.css·mn-me-extra-in] [展开应用整行列表] [11-20 晚试过两列灰底小按钮栅格，用户看后说丑拍板回退整行；菜单锚点与滚动条豁免保留] [注释时间 2026-11-20] */
 .mn-me-extra-in{min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:2px}
-.mn-me-row{width:100%;display:flex;align-items:center;gap:13px;padding:10px 12px;border-radius:12px;font-size:16px;font-weight:400;color:inherit;text-align:left;transition:background .15s}
+.mn-me-row{width:100%;display:flex;align-items:center;gap:13px;padding:10px 12px;border-radius:12px;font-size:17px;font-weight:400;color:inherit;text-align:left;transition:background .15s}
 .mn-me-row:active,.mn-me-row.pressed{background:rgba(0,0,0,.06)}
 #device[data-theme="dark"] .mn-me-row:active,#device[data-theme="dark"] .mn-me-row.pressed{background:rgba(255,255,255,.08)}
-.mn-me-row svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;opacity:.72;flex:none}
+.mn-me-row svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;opacity:.72;flex:none}
 .mn-me-row span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mn-me-fold{color:var(--ink2)}
 .mn-me-fold svg{opacity:.58}
@@ -71,6 +84,8 @@ html.min-layout #nc{
 /* 中间会话列表区：未展开「更多」时独立滚动，展开后随整页一起滚 */
 .mn-chats{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
 .mn-chats .win.mn-cs-host{position:relative;inset:auto;flex:1;min-height:0;height:auto;background:transparent!important;z-index:1}
+/* [位置:phone-drawer.css·.mn-cs-host 去除文字描边] [极简侧栏会话列表去除 .win 全局 0.3px 描边] [11-27：phone-skin.css 给 .win 加了 -webkit-text-stroke:.3px 导致侧栏下方会话字比上方「我的」区更粗更黑，这里归零对齐] [注释时间 2026-11-27] */
+.mn-chats .win.mn-cs-host *,html.min-layout #device>.cs-ov .lift *{-webkit-text-stroke:0}
 .mn-chats .win.mn-cs-host>.content{position:static;height:100%;display:flex;flex-direction:column}
 .mn-chats .win.mn-cs-host .cs-sc{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:6px 10px 88px}
 .mn-chats .win.mn-cs-host .cs-sc::-webkit-scrollbar{display:none}
@@ -84,16 +99,9 @@ html.min-layout #nc{
 .mn-chats .win.mn-cs-host .cs-ls{border-top:0!important}
 .mn-chats .win.mn-cs-host .cs-mbar{padding-bottom:10px}
 
-/* 固定在顶部的「会话组」折叠行 + 组内返回行 */
-.mn-grp-fold{width:100%;display:flex;align-items:center;gap:8px;padding:11px 12px;margin:0 0 2px;border-radius:12px;font-size:16.5px;font-weight:500;color:var(--ink2);text-align:left;transition:background .15s}
-.mn-grp-fold:active,.mn-grp-fold.pressed{background:rgba(0,0,0,.06)}
-#device[data-theme="dark"] .mn-grp-fold:active,#device[data-theme="dark"] .mn-grp-fold.pressed{background:rgba(255,255,255,.08)}
-.mn-grp-fold .mn-gf-t{flex:1;min-width:0}
-.mn-grp-fold .mn-gf-n{font-size:13.5px;color:var(--ink3)}
-.mn-grp-fold .mn-gf-ch{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;opacity:.6;transition:transform .2s}
-.mn-grp-fold.open .mn-gf-ch{transform:rotate(90deg)}
-.mn-grp-box{padding-left:8px;margin-bottom:4px;border-left:1px solid rgba(0,0,0,.08)}
-#device[data-theme="dark"] .mn-grp-box{border-left-color:rgba(255,255,255,.10)}
+/* [位置:phone-drawer.css·.mn-sec-lbl/.mn-chat-ic] [极简侧栏「最近」细体苹方小标与默认隐藏极简会话图标] [11-27：「最近」改为 13.5px 细体苹方；会话与项目列表加大字号至 17px、图标至 20px；项目组图标配 8 色柔和圆角底块] [注释时间 2026-11-27] */
+.mn-sec-lbl{padding:8px 12px 6px;font-family:"PingFang SC",-apple-system,BlinkMacSystemFont,"Hiragino Sans GB",sans-serif!important;font-size:13.5px;font-weight:300;line-height:1.4;letter-spacing:.03em;color:var(--ink3)}
+.mn-chat-ic{display:none}
 /* [位置:phone-drawer.css·mn-grp-back/mn-grphead] [组内返回行去底色加下划线] [11-21：去掉默认灰底（像选中态），改为透明底 + 底部细分隔线，仅保留按压反馈] [注释时间 2026-11-21] */
 .mn-grp-back{width:100%;display:flex;align-items:center;gap:8px;padding:10px 12px;margin:0 0 4px;border-radius:12px;font-size:15.5px;font-weight:500;color:var(--ink);background:transparent;text-align:left;transition:background .15s}
 .mn-grp-back:active{background:rgba(0,0,0,.06)}
@@ -102,79 +110,163 @@ html.min-layout #nc{
 .mn-grp-back svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .mn-grp-back span{flex:1;min-width:0}
 .mn-grp-back small{font-size:12.5px;color:var(--ink3);max-width:42%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-/* 组内「返回全部会话」固定头：钉在会话列表上方，不随列表滚（phone-chats.js·render 写入） */
-.mn-grphead{flex:none;padding:2px 10px 6px;border-bottom:.5px solid rgba(0,0,0,.08)}
-#device[data-theme="dark"] .mn-grphead{border-bottom-color:rgba(255,255,255,.10)}
+/* [位置:phone-drawer.css·.mn-grphead] [返回栏内缩短分割线] [11-28：去掉通栏底边，改为左右各内缩 22px 与返回箭头/右侧文字齐平的 0.5px 短细线，覆盖项目/已归档/组内顶部返回头] [注释时间 2026-11-28] */
+.mn-grphead{position:relative;flex:none;padding:2px 10px 6px}
+.mn-grphead::after{content:"";position:absolute;left:22px;right:22px;bottom:0;height:.5px;background:rgba(0,0,0,.08)}
+#device[data-theme="dark"] .mn-grphead::after{background:rgba(255,255,255,.10)}
 .mn-grphead[hidden]{display:none}
 .mn-grphead .mn-grp-back{margin:0}
 
-/* 会话行极简改造：保留标题、置顶/唤醒标记与上次聊天时间；会话组图标带圆角底色且个数靠右 */
+/* [位置:phone-drawer.css·.mn-chats 会话行样式] [会话与项目组行样式 + 8 色柔和图标底块 + 侧栏归档与 Pocket 抽屉] [11-27：字号加大到 17px、普通会话图标 20px；项目组图标 30px 圆角底块配 8 套日夜莫兰迪随机色；补齐侧栏内已归档搜索框与 Pocket 应用抽屉样式] [注释时间 2026-11-27] */
 .mn-chats .cs-it,html.min-layout #device>.cs-ov .lift{border-radius:12px;margin:2px 0}
 .mn-chats .cs-it::after,html.min-layout #device>.cs-ov .lift::after{display:none!important}
 .mn-chats .cs-it.pin{background:rgba(0,0,0,.045)}
 #device[data-theme="dark"] .mn-chats .cs-it.pin{background:rgba(255,255,255,.06)}
-.mn-chats .cs-it.cs-sel{background:rgba(0,0,0,.08)}
+.mn-chats .cs-it.cs-sel{background:#e6e6e3}
 #device[data-theme="dark"] .mn-chats .cs-it.cs-sel{background:rgba(255,255,255,.10)}
 .mn-chats .cs-it.pressed{background:rgba(0,0,0,.06)}
 #device[data-theme="dark"] .mn-chats .cs-it.pressed{background:rgba(255,255,255,.08)}
-.mn-chats .cs-fg,html.min-layout #device>.cs-ov .lift .cs-fg{padding:11px 12px;gap:10px}
+.mn-chats .cs-fg,html.min-layout #device>.cs-ov .lift .cs-fg{padding:10px 12px;gap:13px}
 .mn-chats .cs-it .av,html.min-layout #device>.cs-ov .lift .av{display:none!important}
-.mn-chats .cs-it.cs-grp .av.gi{display:grid!important;width:28px;height:28px;border-radius:8px;background:rgba(0,0,0,.07)!important}
-#device[data-theme="dark"] .mn-chats .cs-it.cs-grp .av.gi{background:rgba(255,255,255,.10)!important}
-.mn-chats .cs-it.cs-grp .av.gi svg{width:16px;height:16px;opacity:.82}
+.mn-chats .cs-it:not(.cs-grp) .mn-chat-ic,html.min-layout #device>.cs-ov .lift:not(.cs-grp) .mn-chat-ic{display:block;width:20px;height:20px;flex:none;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;opacity:.72;color:#111111}
+#device[data-theme="dark"] .mn-chats .cs-it:not(.cs-grp) .mn-chat-ic,html.min-layout #device[data-theme="dark"]>.cs-ov .lift:not(.cs-grp) .mn-chat-ic{color:#e9e9e9}
+.mn-chats .cs-it.cs-grp .av.gi,html.min-layout #device>.cs-ov .lift.cs-grp .av.gi{display:grid!important;place-items:center;width:30px;height:30px;flex:none;border-radius:9px;background:rgba(78,128,196,.14)!important;box-shadow:none!important;color:#3b69a8}
+.mn-chats .cs-it.cs-grp .av.gi[data-gc="0"],html.min-layout #device>.cs-ov .lift.cs-grp .av.gi[data-gc="0"]{background:rgba(78,128,196,.14)!important;color:#3b69a8}
+.mn-chats .cs-it.cs-grp .av.gi[data-gc="1"],html.min-layout #device>.cs-ov .lift.cs-grp .av.gi[data-gc="1"]{background:rgba(205,118,86,.15)!important;color:#b05a3c}
+.mn-chats .cs-it.cs-grp .av.gi[data-gc="2"],html.min-layout #device>.cs-ov .lift.cs-grp .av.gi[data-gc="2"]{background:rgba(88,154,118,.15)!important;color:#3f7f5c}
+.mn-chats .cs-it.cs-grp .av.gi[data-gc="3"],html.min-layout #device>.cs-ov .lift.cs-grp .av.gi[data-gc="3"]{background:rgba(136,112,192,.15)!important;color:#6d52a8}
+.mn-chats .cs-it.cs-grp .av.gi[data-gc="4"],html.min-layout #device>.cs-ov .lift.cs-grp .av.gi[data-gc="4"]{background:rgba(196,148,66,.16)!important;color:#9c7126}
+.mn-chats .cs-it.cs-grp .av.gi[data-gc="5"],html.min-layout #device>.cs-ov .lift.cs-grp .av.gi[data-gc="5"]{background:rgba(196,104,132,.15)!important;color:#a84a68}
+.mn-chats .cs-it.cs-grp .av.gi[data-gc="6"],html.min-layout #device>.cs-ov .lift.cs-grp .av.gi[data-gc="6"]{background:rgba(72,150,156,.15)!important;color:#347980}
+.mn-chats .cs-it.cs-grp .av.gi[data-gc="7"],html.min-layout #device>.cs-ov .lift.cs-grp .av.gi[data-gc="7"]{background:rgba(146,126,106,.16)!important;color:#735f4d}
+#device[data-theme="dark"] .mn-chats .cs-it.cs-grp .av.gi[data-gc="0"],html.min-layout #device[data-theme="dark"]>.cs-ov .lift.cs-grp .av.gi[data-gc="0"]{background:rgba(110,162,235,.20)!important;color:#9bc4ff}
+#device[data-theme="dark"] .mn-chats .cs-it.cs-grp .av.gi[data-gc="1"],html.min-layout #device[data-theme="dark"]>.cs-ov .lift.cs-grp .av.gi[data-gc="1"]{background:rgba(232,148,116,.20)!important;color:#f2b097}
+#device[data-theme="dark"] .mn-chats .cs-it.cs-grp .av.gi[data-gc="2"],html.min-layout #device[data-theme="dark"]>.cs-ov .lift.cs-grp .av.gi[data-gc="2"]{background:rgba(116,190,148,.20)!important;color:#9adbb5}
+#device[data-theme="dark"] .mn-chats .cs-it.cs-grp .av.gi[data-gc="3"],html.min-layout #device[data-theme="dark"]>.cs-ov .lift.cs-grp .av.gi[data-gc="3"]{background:rgba(168,144,228,.20)!important;color:#c4b2f5}
+#device[data-theme="dark"] .mn-chats .cs-it.cs-grp .av.gi[data-gc="4"],html.min-layout #device[data-theme="dark"]>.cs-ov .lift.cs-grp .av.gi[data-gc="4"]{background:rgba(228,182,98,.20)!important;color:#efd08c}
+#device[data-theme="dark"] .mn-chats .cs-it.cs-grp .av.gi[data-gc="5"],html.min-layout #device[data-theme="dark"]>.cs-ov .lift.cs-grp .av.gi[data-gc="5"]{background:rgba(230,136,164,.20)!important;color:#f2a7be}
+#device[data-theme="dark"] .mn-chats .cs-it.cs-grp .av.gi[data-gc="6"],html.min-layout #device[data-theme="dark"]>.cs-ov .lift.cs-grp .av.gi[data-gc="6"]{background:rgba(104,188,194,.20)!important;color:#93dce0}
+#device[data-theme="dark"] .mn-chats .cs-it.cs-grp .av.gi[data-gc="7"],html.min-layout #device[data-theme="dark"]>.cs-ov .lift.cs-grp .av.gi[data-gc="7"]{background:rgba(182,162,142,.20)!important;color:#d4c2b0}
+.mn-chats .cs-it.cs-grp .av.gi svg,html.min-layout #device>.cs-ov .lift.cs-grp .av.gi svg{width:17px;height:17px;stroke:currentColor;stroke-width:1.75;opacity:1}
 .mn-chats .cs-it .m,html.min-layout #device>.cs-ov .lift .m{display:none!important}
 .mn-chats .cs-it .t,html.min-layout #device>.cs-ov .lift .t{align-items:center;gap:6px}
-.mn-chats .cs-it .t b,html.min-layout #device>.cs-ov .lift .t b{font:400 15px/1.4 var(--hfont,var(--sans));letter-spacing:.01em;color:#111111}
+.mn-chats .cs-it .t b,html.min-layout #device>.cs-ov .lift .t b{font:400 17px/1.4 var(--hfont,var(--sans));letter-spacing:0;color:#111111}
 #device[data-theme="dark"] .mn-chats .cs-it .t b,html.min-layout #device[data-theme="dark"]>.cs-ov .lift .t b{color:#e9e9e9}
-.mn-chats .cs-it.cs-grp .t .gn{margin-left:auto;font-size:12.5px;color:var(--ink3)}
+/* [位置:phone-drawer.css·.cs-ingrp 组内字号与图标] [项目组内会话列表收小字号防截断] [11-28：组内会话常带状态标签与日期，标题收到 15px、图标 17px、间距 11px，与已归档页 15px 统一，主侧栏仍保持 17px/20px] [注释时间 2026-11-28] */
+.mn-chats .win.cs-ingrp .cs-fg{padding:9px 12px;gap:11px}
+.mn-chats .win.cs-ingrp .cs-it:not(.cs-grp) .mn-chat-ic{width:17px;height:17px}
+.mn-chats .win.cs-ingrp .cs-it .t b{font-size:15px}
+.mn-chats .cs-it.cs-grp .t .gn{margin-left:auto;font-size:13px;color:var(--ink3);white-space:nowrap}
 .mn-chats .cs-it.cs-grp .t time{display:none!important}
-.mn-chats .cs-it .t time,html.min-layout #device>.cs-ov .lift .t time{display:inline-block!important;margin-left:auto;font-size:11.5px;color:var(--ink3);white-space:nowrap}
+.mn-chats .cs-it .t time,html.min-layout #device>.cs-ov .lift .t time{display:inline-block!important;margin-left:auto;font-size:12px;color:var(--ink3);white-space:nowrap}
+/* [位置:phone-drawer.css·.mn-ar-it] [侧栏内「已归档」与归档搜索弹窗两行精致排版] [11-27：加大左右留白、标题调小至 15px、两行结构：第一行标题+无框纯灰小字「取回」，第二行截断最新一句+右侧灰色日期时间] [注释时间 2026-11-27] */
+.mn-chats .win.cs-inarch .cs-sc{padding:6px 14px 88px}
+.mn-ar-it{display:block!important;padding:10px 14px!important;margin:2px 0;border-radius:12px}
+.mn-ar-it::after{display:none!important}
+.mn-ar-it *{-webkit-text-stroke:0}
+.mn-ar-r1{display:flex;align-items:baseline;gap:12px}
+.mn-ar-t{flex:1;min-width:0;font:400 15px/1.4 var(--hfont,var(--sans));color:#111111;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#device[data-theme="dark"] .mn-ar-t{color:#e9e9e9}
+.mn-ar-back{flex:none;padding:2px 0 2px 10px;font:400 12px/1.4 var(--hfont,var(--sans));letter-spacing:.04em;color:var(--ink3);background:transparent;border:0}
+.mn-ar-back:active{color:var(--ink)}
+.mn-ar-r2{display:flex;align-items:center;gap:12px;margin-top:3px}
+.mn-ar-pv{flex:1;min-width:0;font-size:12px;line-height:1.4;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mn-ar-tm{flex:none;font-size:11.5px;line-height:1.4;color:var(--ink3);opacity:.82;white-space:nowrap}
+/* [位置:phone-drawer.css·.cs-dw.mn-pocket] [Pocket 应用浮层抽屉样式] [11-28：隐藏滚动条；右侧改为触碰渐显 2s 渐隐的无边框「→ open」（苹方纤细 + 箭头向右轻动动画），保留长按拖拽排序样式] [注释时间 2026-11-28] */
+@keyframes mnPkNudge{0%,100%{transform:translateX(0)}50%{transform:translateX(3.5px)}}
+html.min-layout .cs-dw.mn-pocket .mn-pk-open{flex:none;display:inline-flex;align-items:center;gap:4px;padding:4px 2px 4px 10px;border:0;background:transparent;font:200 13.5px/1.2 "PingFang SC",-apple-system,BlinkMacSystemFont,"Hiragino Sans GB",sans-serif!important;letter-spacing:.04em;color:var(--ink3);opacity:0;transform:translateX(-5px);pointer-events:none;transition:opacity .28s ease,transform .28s cubic-bezier(.22,1,.36,1)}
+html.min-layout .cs-dw.mn-pocket .mn-pk-open .mn-pk-arr{width:13px;height:13px;flex:none;stroke:currentColor;fill:none;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+html.min-layout .cs-dw.mn-pocket .mn-pk-it.pk-armed .mn-pk-open,
+html.min-layout .cs-dw.mn-pocket .mn-pk-it:hover .mn-pk-open{opacity:.88;transform:translateX(0);pointer-events:auto}
+html.min-layout .cs-dw.mn-pocket .mn-pk-it.pk-armed .mn-pk-open:active,
+html.min-layout .cs-dw.mn-pocket .mn-pk-it:hover .mn-pk-open:active{opacity:1;color:var(--ink)}
+html.min-layout .cs-dw.mn-pocket .mn-pk-it.pk-armed .mn-pk-arr,
+html.min-layout .cs-dw.mn-pocket .mn-pk-it:hover .mn-pk-arr{animation:mnPkNudge 1.05s ease-in-out infinite}
+html.min-layout .cs-dw.mn-pocket .pane{overflow:hidden;-webkit-clip-path:inset(0 round 30px);clip-path:inset(0 round 30px)}
+html.min-layout .cs-dw.mn-pocket .dh{padding:12px 16px 10px}
+html.min-layout .cs-dw.mn-pocket .dh h2{font-family:"PH Hand","CF Noto Serif",Georgia,serif;font-size:30px;letter-spacing:.02em}
+/* [位置:phone-drawer.css·.cs-dw.mn-pocket .dh .fq] [Pocket 细灰线下划线搜索框] [11-28：去掉灰底圆角框，改为底部 0.5px 细灰线 + 正体苹方纤细 Search...，精细控制上下空隙] [注释时间 2026-11-28] */
+html.min-layout .cs-dw.mn-pocket .dh .fq{height:32px;margin-top:14px;padding:2px 0 6px;border:0;border-bottom:.5px solid rgba(0,0,0,.14);border-radius:0;background:transparent!important;font:200 14.5px/1.4 "PingFang SC",-apple-system,BlinkMacSystemFont,"Hiragino Sans GB",sans-serif!important;font-style:normal;letter-spacing:.02em;color:var(--ink);transition:border-color .18s}
+html.min-layout .cs-dw.mn-pocket .dh .fq::placeholder{font-style:normal;color:var(--ink3);opacity:.72}
+html.min-layout .cs-dw.mn-pocket .dh .fq:focus{border-bottom-color:rgba(0,0,0,.32)}
+html.min-layout #device[data-theme="dark"] .cs-dw.mn-pocket .dh .fq{border-bottom-color:rgba(255,255,255,.16);background:transparent!important}
+html.min-layout #device[data-theme="dark"] .cs-dw.mn-pocket .dh .fq:focus{border-bottom-color:rgba(255,255,255,.36)}
+/* [位置:phone-drawer.css·.cs-dw.mn-pocket .dl] [彻底隐藏 iOS 原生滚动条] [11-28：.pane 用 clip-path 按圆角硬裁切合成层，.dl 右扩 18px 并去掉 .sc 默认 44px 底部留白] [注释时间 2026-11-28] */
+html.min-layout .cs-dw.mn-pocket .dl{position:relative;margin-right:-18px;padding:2px 22px 12px 4px;overflow-y:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none!important;-ms-overflow-style:none}
+html.min-layout .cs-dw.mn-pocket .dl::-webkit-scrollbar,
+html.min-layout .cs-dw.mn-pocket .dl::-webkit-scrollbar-thumb,
+html.min-layout .cs-dw.mn-pocket .dl::-webkit-scrollbar-track{display:none!important;width:0!important;height:0!important;background:transparent!important}
+/* [位置:phone-drawer.css·.mn-pk-it] [Pocket 应用行布局与悬停/触碰 0.5px 细圆角边框] [11-28：默认透明 0.5px 占位防抖，悬停或触碰触发 pk-armed 时同步渐显 0.5px 细圆角边框] [注释时间 2026-11-28] */
+html.min-layout .cs-dw.mn-pocket .mn-pk-it{display:flex;align-items:center;gap:11px;padding:9.5px 12px;border:.5px solid transparent;border-radius:12px;transition:border-color .24s ease;touch-action:manipulation;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+html.min-layout .cs-dw.mn-pocket .mn-pk-it.pk-armed,
+html.min-layout .cs-dw.mn-pocket .mn-pk-it:hover{border-color:rgba(0,0,0,.16)}
+html.min-layout #device[data-theme="dark"] .cs-dw.mn-pocket .mn-pk-it.pk-armed,
+html.min-layout #device[data-theme="dark"] .cs-dw.mn-pocket .mn-pk-it:hover{border-color:rgba(255,255,255,.22)}
+html.min-layout .cs-dw.mn-pocket .mn-pk-it.mn-dr-lift{border-color:transparent}
+html.min-layout .cs-dw.mn-pocket .mn-pk-it::after{display:none!important}
+html.min-layout .cs-dw.mn-pocket .mn-pk-ic{width:19px;height:19px;flex:none;display:grid;place-items:center;color:var(--ink);opacity:.54}
+html.min-layout .cs-dw.mn-pocket .mn-pk-ic svg{width:19px;height:19px;display:block}
+html.min-layout .cs-dw.mn-pocket .mn-pk-it .bd{flex:1;min-width:0}
+html.min-layout .cs-dw.mn-pocket .mn-pk-it .t{display:flex;align-items:baseline;gap:9px;min-width:0}
+html.min-layout .cs-dw.mn-pocket .mn-pk-it .t b{flex:none;font:200 16.5px/1.4 "PingFang SC",-apple-system,BlinkMacSystemFont,"Hiragino Sans GB",sans-serif!important;letter-spacing:.01em;color:var(--ink);-webkit-text-stroke:0}
+/* [位置:phone-drawer.css·.mn-pk-en] [Pocket 应用英文手写灰字副标] [11-28：沿用顶部 Pocket 同款 PH Hand 手写体，灰字柔和对齐中文基线，留 9px 间距] [注释时间 2026-11-28] */
+html.min-layout .cs-dw.mn-pocket .mn-pk-en{flex:1;min-width:0;font:400 17px/1.1 "PH Hand",Georgia,serif;letter-spacing:.02em;color:var(--ink3);opacity:.78;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-webkit-text-stroke:0}
+html.min-layout .cs-dw.mn-pocket .mn-pk-it.mn-dr-lift{position:relative;z-index:20;border-radius:13px;background:#ffffff!important;box-shadow:0 12px 28px rgba(0,0,0,.14),0 2px 6px rgba(0,0,0,.06),0 0 0 .5px rgba(0,0,0,.07);transition:transform .18s cubic-bezier(.22,1,.36,1),box-shadow .2s ease,background .2s ease;will-change:transform}
+html.min-layout #device[data-theme="dark"] .cs-dw.mn-pocket .mn-pk-it.mn-dr-lift{background:#1c1c20!important;box-shadow:0 14px 32px rgba(0,0,0,.68),0 2px 8px rgba(0,0,0,.45),0 0 0 .5px rgba(255,255,255,.12)}
+html.min-layout .cs-dw.mn-pocket .mn-pk-it.mn-dr-lift.mn-dr-moving{transition:box-shadow .2s ease,background .2s ease}
+html.min-layout .cs-dw.mn-pocket .mn-pk-it.mn-dr-shift{position:relative;z-index:2;transition:transform .24s cubic-bezier(.22,1,.36,1),opacity .2s ease;will-change:transform}
+html.min-layout .cs-dw.mn-pocket.mn-pk-sorting .mn-pk-it.mn-dr-shift{opacity:.65}
+html.min-layout .cs-dw.mn-pocket .mn-pk-it.mn-dr-drop{position:relative;z-index:20;border-radius:12px;transition:transform .21s cubic-bezier(.22,1,.36,1),box-shadow .2s ease,background .2s ease;will-change:transform}
+/* [位置:phone-drawer.css·.cs-udot] [极简会话列表未读圆点] [2026-11-26：有未读消息时在时间左侧显示一个圆点，日夜随极简黑白灰主色，长按浮起行同步保留] */
+.mn-chats .cs-it.cs-unr .t .cs-udot,html.min-layout #device>.cs-ov .lift.cs-unr .t .cs-udot{display:inline-block;flex:none;width:6px;height:6px;border-radius:50%;margin-left:auto;background:#111111}
+#device[data-theme="dark"] .mn-chats .cs-it.cs-unr .t .cs-udot,html.min-layout #device[data-theme="dark"]>.cs-ov .lift.cs-unr .t .cs-udot{background:#e9e9e9}
+.mn-chats .cs-it.cs-unr .t .cs-udot+time,html.min-layout #device>.cs-ov .lift.cs-unr .t .cs-udot+time{margin-left:0}
 .mn-chats .cs-it .t .lk,html.min-layout #device>.cs-ov .lift .t .lk{background:rgba(0,0,0,.08);color:var(--ink2)}
 .mn-chats .cs-it .t .lk svg,html.min-layout #device>.cs-ov .lift .t .lk svg{stroke:var(--ink2)}
 #device[data-theme="dark"] .mn-chats .cs-it .t .lk,#device[data-theme="dark"] #device>.cs-ov .lift .t .lk{background:rgba(255,255,255,.12);color:var(--ink2)}
-.mn-chats .cs-it.cs-sel .t b{color:#111111;font-weight:600}
-#device[data-theme="dark"] .mn-chats .cs-it.cs-sel .t b{color:#fff}
+.mn-chats .cs-it.cs-sel .t b{color:#111111;font-weight:400}
+#device[data-theme="dark"] .mn-chats .cs-it.cs-sel .t b{color:#fff;font-weight:400}
 .mn-chats .cs-hint{margin-top:8px;font-size:13px;opacity:.6}
 
 /* 底部悬浮栏：左头像（设置入口） + 右侧「新聊天」胶囊，加强悬浮阴影与按压弹动 */
-.mn-foot{position:absolute;left:0;right:0;bottom:0;z-index:4;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 14px calc(var(--sab,0px) + 14px);background:linear-gradient(180deg,rgba(247,247,247,0) 0%,#f7f7f7 36%);pointer-events:none}
-#device[data-theme="dark"] .mn-foot{background:linear-gradient(180deg,rgba(25,25,25,0) 0%,#191919 36%)}
+.mn-foot{position:absolute;left:0;right:0;bottom:0;z-index:4;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 14px calc(var(--sab,0px) + 14px);background:linear-gradient(180deg,rgba(243,243,241,0) 0%,#f3f3f1 36%);pointer-events:none}
+#device[data-theme="dark"] .mn-foot{background:linear-gradient(180deg,rgba(9,9,11,0) 0%,#09090b 36%)}
 .mn-foot>*{pointer-events:auto}
 .mn-new-pill{height:40px;padding:0 19px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;gap:7px;background:#111111;color:#ffffff;font-size:15px;font-weight:500;letter-spacing:.02em;box-shadow:0 8px 22px rgba(0,0,0,.22),0 2px 6px rgba(0,0,0,.12);transition:transform .3s cubic-bezier(.22,1.5,.36,1),box-shadow .2s}
 .mn-drawer .mn-new-pill:active,.mn-drawer .mn-new-pill.pressed{transform:scale(1.07)!important;box-shadow:0 12px 28px rgba(0,0,0,.26),0 3px 10px rgba(0,0,0,.16);transition-duration:.13s;opacity:1}
-#device[data-theme="dark"] .mn-new-pill{background:#e9e9e9;color:#191919;box-shadow:0 8px 24px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.35)}
+#device[data-theme="dark"] .mn-new-pill{background:#e9e9e9;color:#09090b;box-shadow:0 8px 24px rgba(0,0,0,.6),0 2px 8px rgba(0,0,0,.4)}
 .mn-new-pill svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .mn-foot-av{width:44px;height:44px;flex:none;border-radius:50%;padding:0;overflow:hidden;border:.5px solid rgba(0,0,0,.12);box-shadow:0 8px 22px rgba(0,0,0,.20),0 2px 6px rgba(0,0,0,.10);transition:transform .3s cubic-bezier(.22,1.5,.36,1),box-shadow .2s}
 .mn-drawer .mn-foot-av:active,.mn-drawer .mn-foot-av.pressed{transform:scale(1.10)!important;box-shadow:0 12px 28px rgba(0,0,0,.26),0 3px 10px rgba(0,0,0,.18);transition-duration:.13s}
 #device[data-theme="dark"] .mn-foot-av{border-color:rgba(255,255,255,.18);box-shadow:0 8px 24px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.35)}
 .mn-foot-av .av{width:100%;height:100%;border-radius:50%}
-#device[data-theme="dark"] .mn-foot-av .av:not(.hasimg){background-color:#2c2c2c;color:#e9e9e9}
+#device[data-theme="dark"] .mn-foot-av .av:not(.hasimg){background-color:#1c1c20;color:#e9e9e9}
 
 /* 极简布局下全屏弹层（新会话/搜索/长按菜单/归档抽屉）挂在 #device 上，纯黑白灰 */
 html.min-layout #device>.ses-pop,
 html.min-layout #device>.cs-ov,
 html.min-layout #device>.cs-dw{z-index:35}
-html.min-layout #device>.ses-pop .box{background:#f7f7f7;color:#111111;border:.5px solid rgba(0,0,0,.10);box-shadow:0 16px 40px rgba(0,0,0,.14);-webkit-backdrop-filter:none;backdrop-filter:none}
-html.min-layout #device[data-theme="dark"]>.ses-pop .box{background:#222222;color:#e9e9e9;border-color:rgba(255,255,255,.10)}
+html.min-layout #device>.ses-pop .box{background:#f3f3f1;color:#111111;border:.5px solid rgba(0,0,0,.10);box-shadow:0 16px 40px rgba(0,0,0,.14);-webkit-backdrop-filter:none;backdrop-filter:none}
+html.min-layout #device[data-theme="dark"]>.ses-pop .box{background:#141417;color:#e9e9e9;border-color:rgba(255,255,255,.09)}
 html.min-layout #device>.ses-pop .nw{background:#111111;color:#ffffff}
-html.min-layout #device[data-theme="dark"]>.ses-pop .nw{background:#e9e9e9;color:#191919}
+html.min-layout #device[data-theme="dark"]>.ses-pop .nw{background:#e9e9e9;color:#09090b}
 html.min-layout #device>.ses-pop .nw.ghost{background:rgba(0,0,0,.07);color:#111111}
 html.min-layout #device[data-theme="dark"]>.ses-pop .nw.ghost{background:rgba(255,255,255,.10);color:#e9e9e9}
 html.min-layout #device>.ses-pop .btn.pri,
 html.min-layout #device>.ses-pop .pg-btn.pri{background:#111111;color:#ffffff;box-shadow:none}
 html.min-layout #device[data-theme="dark"]>.ses-pop .btn.pri,
-html.min-layout #device[data-theme="dark"]>.ses-pop .pg-btn.pri{background:#e9e9e9;color:#191919}
+html.min-layout #device[data-theme="dark"]>.ses-pop .pg-btn.pri{background:#e9e9e9;color:#09090b}
 html.min-layout #device>.ses-pop .sp-card.on{border-color:#111111;background:rgba(0,0,0,.06)}
 html.min-layout #device[data-theme="dark"]>.ses-pop .sp-card.on{border-color:#e9e9e9;background:rgba(255,255,255,.09)}
 
 /* 极简设置页：纯黑白灰纸面 + 扁平细线分组 */
-html.min-layout .win[data-win="set"]{background:#f7f7f7!important;color:#111111}
-html.min-layout #device[data-theme="dark"] .win[data-win="set"]{background:#191919!important;color:#e9e9e9}
+html.min-layout .win[data-win="set"]{background:#f3f3f1!important;color:#111111}
+html.min-layout #device[data-theme="dark"] .win[data-win="set"]{background:#09090b!important;color:#e9e9e9}
 html.min-layout .win[data-win="set"] .pg-hd{padding-bottom:4px}
 html.min-layout .win[data-win="set"] .pg-cb{background:transparent;border-color:rgba(0,0,0,.12);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
 html.min-layout #device[data-theme="dark"] .win[data-win="set"] .pg-cb{border-color:rgba(255,255,255,.14)}
 html.min-layout .win[data-win="set"] .pg-g{border-radius:18px;background:#ffffff;-webkit-backdrop-filter:none;backdrop-filter:none;border:.5px solid rgba(0,0,0,.09);box-shadow:none;overflow:hidden}
-html.min-layout #device[data-theme="dark"] .win[data-win="set"] .pg-g{background:#222222;border-color:rgba(255,255,255,.10)}
+html.min-layout #device[data-theme="dark"] .win[data-win="set"] .pg-g{background:#141417;border-color:rgba(255,255,255,.09)}
 html.min-layout .win[data-win="set"] .pg-r+.pg-r::before{background:rgba(0,0,0,.08)}
 html.min-layout #device[data-theme="dark"] .win[data-win="set"] .pg-r+.pg-r::before{background:rgba(255,255,255,.08)}
 html.min-layout .win[data-win="set"] .pg-search input{background:rgba(0,0,0,.05);border:.5px solid rgba(0,0,0,.08);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
@@ -182,7 +274,7 @@ html.min-layout #device[data-theme="dark"] .win[data-win="set"] .pg-search input
 html.min-layout .win[data-win="set"] .pg-r.tg.on .pg-sw{background:#111111}
 html.min-layout #device[data-theme="dark"] .win[data-win="set"] .pg-r.tg.on .pg-sw{background:#e9e9e9}
 html.min-layout .win[data-win="set"] .pg-btn.pri{background:#111111;color:#ffffff;box-shadow:none}
-html.min-layout #device[data-theme="dark"] .win[data-win="set"] .pg-btn.pri{background:#e9e9e9;color:#191919}
+html.min-layout #device[data-theme="dark"] .win[data-win="set"] .pg-btn.pri{background:#e9e9e9;color:#09090b}
 
 /* 设置页行：圆角卡片分组 + 中性线性图标 + 统一行高 52px */
 html.min-layout .win[data-win="set"] .pg-sc{padding:6px 16px calc(var(--sab,0px) + 48px)}
@@ -210,20 +302,20 @@ html.min-layout .win[data-win="set"] .pg-r .rv{font-size:14px}
 
 /* ==========================================================================
    极简主题全局纯黑白灰配色（第二期：仅 html.min-layout 下生效，月夜玻璃零影响）
-   日间：纯中性浅灰白 #f7f7f7 + 纯白卡片 #ffffff + 纯黑 #111111（无暖棕偏色）
-   夜间：中性深灰 #191919 + #222222 卡片 + 柔白 #e9e9e9
-   聊天页（.tkmin）保留自己的暖白/赤陶重点色，其余页面/弹层/通知条统一纯黑白灰
+   日间：云雾象牙同色相（2026-11-27 方案1：侧栏/全局 #f3f3f1 + 聊天底 #f9f9f7 + 用户气泡 #ececea + 卡片 #ffffff + 主字 #1a1a19）
+   夜间：墨黑 #09090b + #141417 卡片 + #1a1a1e 浮层 + 柔白 #e9e9e9（2026-11-26 压黑）
+   聊天页（.tkmin）与全局统一微暖象牙灰白，保留赤陶重点色，其余页面/弹层/通知条同色相衔接
    ========================================================================== */
 
-/* 1. 全局变量覆盖（日间：纯中性黑白灰；不覆盖 --wall，锁屏沿用气泡主题海蓝壁纸 [2026-11-21]） */
+/* 1. 全局变量覆盖（日间：方案1 云雾象牙；不覆盖 --wall，锁屏沿用气泡主题海蓝壁纸 [2026-11-21；2026-11-27 改]） */
 html.min-layout #device{
-  --ink:#111111;--ink2:rgba(17,17,17,.64);--ink3:rgba(17,17,17,.42);
+  --ink:#1a1a19;--ink2:rgba(26,26,25,.64);--ink3:rgba(26,26,25,.44);
   --acc:#111111;--acc2:#555555;
   --sel-bg:rgba(0,0,0,.07);--sel-ring:#111111;--sel-dim:rgba(0,0,0,.45);
   --glass:#ffffff;--glass2:#efefef;--line:rgba(0,0,0,.09);
   --shadow:0 8px 24px rgba(0,0,0,.08);
-  --sh:247,247,247;--ring:rgba(0,0,0,.11);--pill:#ffffff;--face:#ffffff;
-  --tkbg:#faf9f5;
+  --sh:243,243,241;--ring:rgba(0,0,0,.11);--pill:#ffffff;--face:#ffffff;
+  --tkbg:#f9f9f7;
   --k-2a3042:#111111;--k-344263:#222222;--k-3b4766:#333333;--k-3d5a92:#111111;
   --k-4d6fa8:#222222;--k-4e5a78:#222222;--k-4f6ea8:#222222;--k-566079:#333333;
   --k-5a6f9c:#444444;--k-5a74a8:#333333;--k-5a76ab:#333333;--k-5a78b0:#333333;
@@ -231,7 +323,7 @@ html.min-layout #device{
   --k-7480b4:#555555;--k-7f95c4:#666666;--k-8a90a6:#777777;
 }
 
-/* 2. 全局变量覆盖（夜间：#191919 中性灰 + 柔白，覆盖 .win / #toast / 挂在 #device 下的弹层） */
+/* 2. 全局变量覆盖（夜间：#09090b 墨黑 + #141417 卡片 + 柔白，覆盖 .win / #toast / 挂在 #device 下的弹层） */
 html.min-layout #device[data-theme="dark"],
 html.min-layout #device[data-theme="dark"] .win,
 html.min-layout #device[data-theme="dark"] #toast,
@@ -244,10 +336,10 @@ html.min-layout #device[data-theme="dark"] .pg-cf{
   --ink:#e9e9e9;--ink2:rgba(233,233,233,.66);--ink3:rgba(233,233,233,.44);
   --acc:#e9e9e9;--acc2:#a8a8a8;
   --sel-bg:rgba(255,255,255,.10);--sel-ring:#e9e9e9;--sel-dim:rgba(255,255,255,.45);
-  --glass:#222222;--glass2:#2a2a2a;--line:rgba(255,255,255,.10);
+  --glass:#141417;--glass2:#1c1c20;--line:rgba(255,255,255,.09);
   --shadow:none;
-  --wk:.16;--sh:34,34,34;--ring:rgba(255,255,255,.12);--pill:rgba(255,255,255,.14);--face:#222222;
-  --tkbg:#191919;
+  --wk:.16;--sh:20,20,23;--ring:rgba(255,255,255,.12);--pill:rgba(255,255,255,.14);--face:#141417;
+  --tkbg:#09090b;
   --k-2a3042:#e9e9e9;--k-344263:#d4d4d4;--k-3b4766:#c4c4c4;--k-3d5a92:#e9e9e9;
   --k-4d6fa8:#d4d4d4;--k-4e5a78:#e9e9e9;--k-4f6ea8:#d4d4d4;--k-566079:#e9e9e9;
   --k-5a6f9c:#b8b8b8;--k-5a74a8:#c4c4c4;--k-5a76ab:#c4c4c4;--k-5a78b0:#c4c4c4;
@@ -256,21 +348,26 @@ html.min-layout #device[data-theme="dark"] .pg-cf{
 }
 
 /* 3. 窗口底色：实色纸面，去掉蓝底与毛玻璃 */
-html.min-layout .win:not(.mn-cs-host):not(.mn-me-host){background:#f7f7f7!important}
-html.min-layout #device[data-theme="dark"] .win:not(.mn-cs-host):not(.mn-me-host){background:#191919!important}
-html.min-layout .win.tk-layer{background:var(--tkbg,#faf9f5)!important}
-html.min-layout #device[data-theme="dark"] .win.tk-layer{background:#191919!important}
+html.min-layout .win:not(.mn-cs-host):not(.mn-me-host){background:#f3f3f1!important}
+html.min-layout #device[data-theme="dark"] .win:not(.mn-cs-host):not(.mn-me-host){background:#09090b!important}
+html.min-layout .win.tk-layer{background:var(--tkbg,#f9f9f7)!important}
+html.min-layout #device[data-theme="dark"] .win.tk-layer{background:#09090b!important}
 
-/* 锁屏整体沿用气泡主题（毛玻璃卡片、蓝心、文字与日夜天空变量），不吃极简黑白灰覆盖 [2026-11-21] */
+/* [位置:phone-drawer.css·极简锁屏配色] [极简仰面天空锁屏文字与卡片：日间深墨蓝字+半透白卡适配中心晴蓝，夜间柔白字+深玻卡适配墨黑星穹] [2026-11-27] */
 html.min-layout #lock{
-  --ink:#2a3042;--ink2:rgba(42,48,66,.62);--ink3:rgba(42,48,66,.38);
-  --acc:#7d9ccf;--acc2:#a9bfe6;
-  --glass:rgba(255,255,255,.24);--glass2:rgba(255,255,255,.55);--line:rgba(255,255,255,.75);
-  --shadow:0 10px 30px rgba(96,120,160,.16);
+  --ink:#1a2433;--ink2:rgba(24,32,46,.68);--ink3:rgba(24,32,46,.48);
+  --clk:rgba(22,30,44,.88);--hb:rgba(26,36,51,.32);
+  --acc:#1a2433;--acc2:#4e5c70;
+  --glass:rgba(255,255,255,.62);--glass2:rgba(255,255,255,.78);--line:rgba(255,255,255,.78);
+  --shadow:0 8px 24px rgba(30,48,78,.08);
 }
-html.min-layout #device[data-night="1"] #lock{
-  --ink:#eef1ff;--ink2:rgba(238,241,255,.76);--ink3:rgba(238,241,255,.5);
-  --glass:rgba(255,255,255,.09);--glass2:rgba(255,255,255,.16);--line:rgba(255,255,255,.22);
+html.min-layout.ph-dark #lock,
+html.min-layout #device[data-theme="dark"] #lock{
+  --ink:#e9e9e9;--ink2:rgba(233,233,233,.66);--ink3:rgba(233,233,233,.44);
+  --clk:rgba(238,240,245,.92);--hb:rgba(233,233,233,.40);
+  --acc:#e9e9e9;--acc2:#a8a8a8;
+  --glass:rgba(255,255,255,.065);--glass2:rgba(255,255,255,.10);--line:rgba(255,255,255,.13);
+  --shadow:none;
 }
 
 /* 4. 通用卡片、子页、底板、确认框、返回按钮：实色纸面 + 0.5px 细线，去毛玻璃与蓝光晕 */
@@ -281,18 +378,18 @@ html.min-layout .win:not(.tk-layer) :is(.pg-g,.nt-card,.th-card,.me-card,.mc-car
   box-shadow:none;
 }
 html.min-layout #device[data-theme="dark"] .win:not(.tk-layer) :is(.pg-g,.nt-card,.th-card,.me-card,.mc-card,.mm-hero,.mm-rv,.wk2-day,.wl-run,.st2-sum,.mm-stats button,.ps-sum,.pm-sum,.tl-sum,.th-ct-row,.pm2-c,.wd-c,.ic-sq,.tc-card){
-  background:#222222;
-  border-color:rgba(255,255,255,.10);
+  background:#141417;
+  border-color:rgba(255,255,255,.09);
   box-shadow:none;
 }
 html.min-layout .pg-cb{background:transparent;border:.5px solid rgba(0,0,0,.12);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
 html.min-layout #device[data-theme="dark"] .pg-cb{background:transparent;border-color:rgba(255,255,255,.14)}
-html.min-layout .pg-sub{background:#f7f7f7;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:-12px 0 32px rgba(0,0,0,.08)}
-html.min-layout #device[data-theme="dark"] .pg-sub{background:#191919;box-shadow:-12px 0 32px rgba(0,0,0,.4)}
-html.min-layout .pg-sheet .pane{background:#f7f7f7;-webkit-backdrop-filter:none;backdrop-filter:none;border-top:.5px solid rgba(0,0,0,.09);box-shadow:0 -12px 32px rgba(0,0,0,.10)}
-html.min-layout #device[data-theme="dark"] .pg-sheet .pane{background:#222222;border-top-color:rgba(255,255,255,.10);box-shadow:0 -12px 32px rgba(0,0,0,.45)}
-html.min-layout .pg-cf .box{background:#f7f7f7;-webkit-backdrop-filter:none;backdrop-filter:none;border:.5px solid rgba(0,0,0,.09);box-shadow:0 16px 40px rgba(0,0,0,.14)}
-html.min-layout #device[data-theme="dark"] .pg-cf .box{background:#222222;border-color:rgba(255,255,255,.10);box-shadow:0 16px 40px rgba(0,0,0,.5)}
+html.min-layout .pg-sub{background:#f3f3f1;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:-12px 0 32px rgba(0,0,0,.08)}
+html.min-layout #device[data-theme="dark"] .pg-sub{background:#09090b;box-shadow:-12px 0 32px rgba(0,0,0,.55)}
+html.min-layout .pg-sheet .pane{background:#f3f3f1;-webkit-backdrop-filter:none;backdrop-filter:none;border-top:.5px solid rgba(0,0,0,.09);box-shadow:0 -12px 32px rgba(0,0,0,.10)}
+html.min-layout #device[data-theme="dark"] .pg-sheet .pane{background:#141417;border-top-color:rgba(255,255,255,.09);box-shadow:0 -12px 32px rgba(0,0,0,.55)}
+html.min-layout .pg-cf .box{background:#f3f3f1;-webkit-backdrop-filter:none;backdrop-filter:none;border:.5px solid rgba(0,0,0,.09);box-shadow:0 16px 40px rgba(0,0,0,.14)}
+html.min-layout #device[data-theme="dark"] .pg-cf .box{background:#141417;border-color:rgba(255,255,255,.09);box-shadow:0 16px 40px rgba(0,0,0,.6)}
 
 /* 5. 菜单与弹层（顶部「⋯」菜单、长按会话菜单、归档抽屉、新会话等）：实色纸面 + 0.5px 细线 */
 html.min-layout .cs-menu,
@@ -313,10 +410,10 @@ html.min-layout #device[data-theme="dark"] .mm-menu,
 html.min-layout #device[data-theme="dark"] .ps-menu,
 html.min-layout #device[data-theme="dark"] .st3-pop,
 html.min-layout #device[data-theme="dark"] .sp-bub{
-  background:#262626!important;
+  background:#1a1a1e!important;
   color:#e9e9e9;
-  border-color:rgba(255,255,255,.12)!important;
-  box-shadow:0 14px 36px rgba(0,0,0,.5)!important;
+  border-color:rgba(255,255,255,.11)!important;
+  box-shadow:0 14px 36px rgba(0,0,0,.6)!important;
 }
 html.min-layout .cs-menu{border-radius:18px!important;padding:6px!important;width:210px!important}
 html.min-layout .cs-menu button{display:flex!important;align-items:center!important;justify-content:flex-start!important;gap:11px!important;color:var(--ink);border-radius:12px!important;padding:10px 12px!important;font-size:14.5px!important;letter-spacing:.01em!important;border-top:0!important}
@@ -390,11 +487,11 @@ html.min-layout .cs-ov .lift{background:#ffffff;box-shadow:0 12px 32px rgba(0,0,
 html.min-layout .cs-ov.closing .lift{animation:none!important;transform:none!important;opacity:0}
 html.min-layout .cs-ov.closing .cs-menu{transform:scale(.88)!important;opacity:0;transition:transform .2s ease,opacity .18s ease}
 html.min-layout #device[data-theme="dark"] .cs-ov .lift,
-html.min-layout #device[data-theme="dark"] .cs-ov .lift.pin{background:#262626;box-shadow:0 14px 36px rgba(0,0,0,.5)}
-html.min-layout .cs-dw .pane{background:#f7f7f7!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;border-right:.5px solid rgba(0,0,0,.09);box-shadow:0 16px 40px rgba(0,0,0,.14)}
-html.min-layout #device[data-theme="dark"] .cs-dw .pane{background:#191919!important;border-right-color:rgba(255,255,255,.10);box-shadow:0 16px 40px rgba(0,0,0,.5)}
-html.min-layout .ses-pop.dwg .box{background:#f7f7f7;-webkit-backdrop-filter:none;backdrop-filter:none}
-html.min-layout #device[data-theme="dark"] .ses-pop.dwg .box{background:#222222}
+html.min-layout #device[data-theme="dark"] .cs-ov .lift.pin{background:#1a1a1e;box-shadow:0 14px 36px rgba(0,0,0,.6)}
+html.min-layout .cs-dw .pane{background:#f3f3f1!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;border-right:.5px solid rgba(0,0,0,.09);box-shadow:0 16px 40px rgba(0,0,0,.14)}
+html.min-layout #device[data-theme="dark"] .cs-dw .pane{background:#09090b!important;border-right-color:rgba(255,255,255,.09);box-shadow:0 16px 40px rgba(0,0,0,.6)}
+html.min-layout .ses-pop.dwg .box{background:#f3f3f1;-webkit-backdrop-filter:none;backdrop-filter:none}
+html.min-layout #device[data-theme="dark"] .ses-pop.dwg .box{background:#141417}
 
 /* 6. 顶部提示条 #toast 与通知中心 #nc：实色纸面，纯黑白灰 */
 html.min-layout #toast{
@@ -404,14 +501,14 @@ html.min-layout #toast{
   box-shadow:0 8px 24px rgba(0,0,0,.14)!important;
 }
 html.min-layout #device[data-theme="dark"] #toast{
-  background:#2a2a2a!important;color:#e9e9e9!important;
-  border-color:rgba(255,255,255,.14)!important;
-  box-shadow:0 10px 28px rgba(0,0,0,.45)!important;
+  background:#1c1c20!important;color:#e9e9e9!important;
+  border-color:rgba(255,255,255,.12)!important;
+  box-shadow:0 10px 28px rgba(0,0,0,.55)!important;
 }
-html.min-layout #nc{background:rgba(247,247,247,.96);-webkit-backdrop-filter:none;backdrop-filter:none}
-html.min-layout #device[data-theme="dark"] #nc{background:rgba(25,25,25,.96)}
+html.min-layout #nc{background:rgba(243,243,241,.96);-webkit-backdrop-filter:none;backdrop-filter:none}
+html.min-layout #device[data-theme="dark"] #nc{background:rgba(9,9,11,.96)}
 html.min-layout #nc .noti{background:#ffffff;border:.5px solid rgba(0,0,0,.09);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
-html.min-layout #device[data-theme="dark"] #nc .noti{background:#222222;border-color:rgba(255,255,255,.10)}
+html.min-layout #device[data-theme="dark"] #nc .noti{background:#141417;border-color:rgba(255,255,255,.09)}
 
 /* 7. 控件细节：开关、按钮、输入框、分段条、标签、按下态（纯黑白灰；行图标去掉方形底框） */
 html.min-layout .win:not(.tk-layer) .pg-r .ri{width:24px;height:24px;border-radius:0;background:transparent!important}
@@ -427,15 +524,15 @@ html.min-layout .pg-sw{background:rgba(0,0,0,.18)}
 html.min-layout #device[data-theme="dark"] .pg-sw{background:rgba(255,255,255,.22)}
 html.min-layout .on>.pg-sw,html.min-layout .pg-sw.on,html.min-layout .pg-r.tg.on .pg-sw{background:#111111!important}
 html.min-layout #device[data-theme="dark"] .on>.pg-sw,html.min-layout #device[data-theme="dark"] .pg-sw.on,html.min-layout #device[data-theme="dark"] .pg-r.tg.on .pg-sw{background:#e9e9e9!important}
-html.min-layout #device[data-theme="dark"] .on>.pg-sw::after,html.min-layout #device[data-theme="dark"] .pg-sw.on::after,html.min-layout #device[data-theme="dark"] .pg-r.tg.on .pg-sw::after{background:#191919}
+html.min-layout #device[data-theme="dark"] .on>.pg-sw::after,html.min-layout #device[data-theme="dark"] .pg-sw.on::after,html.min-layout #device[data-theme="dark"] .pg-r.tg.on .pg-sw::after{background:#09090b}
 html.min-layout .pg-btn{background:rgba(0,0,0,.07);color:var(--ink)}
 html.min-layout #device[data-theme="dark"] .pg-btn{background:rgba(255,255,255,.10);color:#e9e9e9}
 html.min-layout .pg-btn.pri{background:#111111;color:#ffffff;box-shadow:none}
-html.min-layout #device[data-theme="dark"] .pg-btn.pri{background:#e9e9e9;color:#191919}
+html.min-layout #device[data-theme="dark"] .pg-btn.pri{background:#e9e9e9;color:#09090b}
 html.min-layout .pg-seg{background:rgba(0,0,0,.07)}
 html.min-layout #device[data-theme="dark"] .pg-seg{background:rgba(255,255,255,.08)}
 html.min-layout .pg-seg i{background:#ffffff;box-shadow:0 1px 3px rgba(0,0,0,.10)}
-html.min-layout #device[data-theme="dark"] .pg-seg i{background:#3a3a3a;box-shadow:none}
+html.min-layout #device[data-theme="dark"] .pg-seg i{background:#26262b;box-shadow:none}
 html.min-layout .pv-tab i{background:rgba(0,0,0,.09)}
 html.min-layout #device[data-theme="dark"] .pv-tab i{background:rgba(255,255,255,.14)}
 html.min-layout .pv-tab button.on{color:var(--ink)}
@@ -455,10 +552,10 @@ html.min-layout #device[data-theme="dark"] .pg-st{background:rgba(255,255,255,.0
 html.min-layout .pg-chips button{background:transparent;border-color:rgba(0,0,0,.14)}
 html.min-layout #device[data-theme="dark"] .pg-chips button{border-color:rgba(255,255,255,.14)}
 html.min-layout .pg-chips button.on{background:#111111;color:#ffffff;border-color:#111111}
-html.min-layout #device[data-theme="dark"] .pg-chips button.on{background:#e9e9e9;color:#191919;border-color:#e9e9e9}
+html.min-layout #device[data-theme="dark"] .pg-chips button.on{background:#e9e9e9;color:#09090b;border-color:#e9e9e9}
 html.min-layout .cf-pick .pg-r .ck{border-color:rgba(0,0,0,.28)}
 html.min-layout #device[data-theme="dark"] .cf-pick .pg-r .ck{border-color:rgba(255,255,255,.28)}
-html.min-layout #device[data-theme="dark"] .cf-pick .pg-r.on .ck svg{stroke:#191919}
+html.min-layout #device[data-theme="dark"] .cf-pick .pg-r.on .ck svg{stroke:#09090b}
 html.min-layout .ses-pop .cs-pick{border-color:rgba(0,0,0,.12);background:rgba(0,0,0,.03)}
 html.min-layout #device[data-theme="dark"] .ses-pop .cs-pick{border-color:rgba(255,255,255,.12);background:rgba(255,255,255,.04)}
 html.min-layout .ses-pop .cs-pick.on{border-color:#111111;background:rgba(0,0,0,.07);box-shadow:inset 0 0 0 1px #111111}
@@ -466,57 +563,122 @@ html.min-layout #device[data-theme="dark"] .ses-pop .cs-pick.on{border-color:#e9
 html.min-layout .ses-pop .cs-xb button{background:rgba(0,0,0,.05);border-color:rgba(0,0,0,.12);color:var(--ink2)}
 html.min-layout #device[data-theme="dark"] .ses-pop .cs-xb button{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.12)}
 html.min-layout .ses-pop .cs-xb button.on{background:#111111;color:#ffffff;border-color:#111111}
-html.min-layout #device[data-theme="dark"] .ses-pop .cs-xb button.on{background:#e9e9e9;color:#191919;border-color:#e9e9e9}
+html.min-layout #device[data-theme="dark"] .ses-pop .cs-xb button.on{background:#e9e9e9;color:#09090b;border-color:#e9e9e9}
 html.min-layout .pv-tab,html.min-layout .pv-mb,html.min-layout .st2-bar,html.min-layout .mm-mbar,html.min-layout .mm-fab{
   background:#ffffff;-webkit-backdrop-filter:none;backdrop-filter:none;border:.5px solid rgba(0,0,0,.12);box-shadow:0 6px 20px rgba(0,0,0,.08);
 }
 html.min-layout #device[data-theme="dark"] .pv-tab,html.min-layout #device[data-theme="dark"] .pv-mb,html.min-layout #device[data-theme="dark"] .st2-bar,html.min-layout #device[data-theme="dark"] .mm-mbar,html.min-layout #device[data-theme="dark"] .mm-fab{
-  background:#262626;border-color:rgba(255,255,255,.12);box-shadow:0 6px 20px rgba(0,0,0,.4);
+  background:#1a1a1e;border-color:rgba(255,255,255,.11);box-shadow:0 6px 20px rgba(0,0,0,.5);
 }
-html.min-layout .lk-tabbar{background:linear-gradient(180deg,transparent 0%,rgba(247,247,247,.94) 42%);-webkit-backdrop-filter:none;backdrop-filter:none;border-top:0}
-html.min-layout #device[data-theme="dark"] .lk-tabbar{background:linear-gradient(180deg,transparent 0%,rgba(25,25,25,.94) 42%);border-top:0}
+html.min-layout .lk-tabbar{background:linear-gradient(180deg,transparent 0%,rgba(243,243,241,.94) 42%);-webkit-backdrop-filter:none;backdrop-filter:none;border-top:0}
+html.min-layout #device[data-theme="dark"] .lk-tabbar{background:linear-gradient(180deg,transparent 0%,rgba(9,9,11,.95) 42%);border-top:0}
 html.min-layout #device .lk-tabbar .pg-seg{background:#ffffff;-webkit-backdrop-filter:none;backdrop-filter:none;border:.5px solid rgba(0,0,0,.10);box-shadow:0 6px 20px rgba(0,0,0,.08)}
-html.min-layout #device[data-theme="dark"] .lk-tabbar .pg-seg{background:#262626;border:.5px solid rgba(255,255,255,.12);box-shadow:0 8px 24px rgba(0,0,0,.46)}
+html.min-layout #device[data-theme="dark"] .lk-tabbar .pg-seg{background:#1a1a1e;border:.5px solid rgba(255,255,255,.11);box-shadow:0 8px 24px rgba(0,0,0,.55)}
 html.min-layout #device .lk-tabbar .pg-seg button.on{color:#111111;background:rgba(0,0,0,.08)}
 html.min-layout #device[data-theme="dark"] .lk-tabbar .pg-seg button.on{color:#ffffff;background:rgba(255,255,255,.14)}
 /* 聊天外观极简模式细节优化：色块环、自动按钮、色轮、恢复默认 */
-html.min-layout #device[data-theme="dark"] .th-sw button:not(.aut):not(.cus){box-shadow:0 0 0 1.5px rgba(255,255,255,.22),0 2px 6px rgba(0,0,0,.35)}
-html.min-layout #device[data-theme="dark"] .th-sw button.on:not(.aut):not(.cus){box-shadow:0 0 0 2px #191919,0 0 0 4px #e9e9e9}
+html.min-layout #device[data-theme="dark"] .th-sw button:not(.aut):not(.cus){box-shadow:0 0 0 1.5px rgba(255,255,255,.22),0 2px 6px rgba(0,0,0,.45)}
+html.min-layout #device[data-theme="dark"] .th-sw button.on:not(.aut):not(.cus){box-shadow:0 0 0 2px #09090b,0 0 0 4px #e9e9e9}
 html.min-layout .th-sw .aut,html.min-layout .lk-auto,html.min-layout .lk-def{color:var(--ink2);background:rgba(0,0,0,.05);border:.5px solid rgba(0,0,0,.12)}
 html.min-layout #device[data-theme="dark"] .th-sw .aut,html.min-layout #device[data-theme="dark"] .lk-auto,html.min-layout #device[data-theme="dark"] .lk-def{color:var(--ink2);background:rgba(255,255,255,.07);border:.5px solid rgba(255,255,255,.14)}
 html.min-layout .th-sw .aut.on,html.min-layout .lk-auto.on{color:#ffffff;background:#111111;border-color:#111111}
-html.min-layout #device[data-theme="dark"] .th-sw .aut.on,html.min-layout #device[data-theme="dark"] .lk-auto.on{color:#191919;background:#e9e9e9;border-color:#e9e9e9}
+html.min-layout #device[data-theme="dark"] .th-sw .aut.on,html.min-layout #device[data-theme="dark"] .lk-auto.on{color:#09090b;background:#e9e9e9;border-color:#e9e9e9}
 html.min-layout .th-sw .cus{background:rgba(0,0,0,.04);border-color:rgba(0,0,0,.22);color:var(--ink2)}
 html.min-layout #device[data-theme="dark"] .th-sw .cus{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.24);color:var(--ink2)}
-html.min-layout #device[data-theme="dark"] .lk-pick{box-shadow:0 0 0 1.5px rgba(255,255,255,.26),0 2px 8px rgba(0,0,0,.4)}
-html.min-layout #device[data-theme="dark"] .lk-pick.on{box-shadow:0 0 0 2px #191919,0 0 0 4px #e9e9e9}
-/* 极简抽屉长按排序态 */
+html.min-layout #device[data-theme="dark"] .lk-pick{box-shadow:0 0 0 1.5px rgba(255,255,255,.26),0 2px 8px rgba(0,0,0,.5)}
+html.min-layout #device[data-theme="dark"] .lk-pick.on{box-shadow:0 0 0 2px #09090b,0 0 0 4px #e9e9e9}
+/* [位置:phone-drawer.css·极简抽屉长按排序态] [浮起卡片 + 实时让位 + 落位槽 + 顶栏内联提示 + 前 3 项分界线] [2026-11-26] */
 .mn-me-row{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
-.mn-me-row.mn-dr-lift{position:relative;z-index:10;background:rgba(255,255,255,.92)!important;box-shadow:0 10px 26px rgba(0,0,0,.16);transition:none!important}
-#device[data-theme="dark"] .mn-me-row.mn-dr-lift{background:#2d2d2d!important;box-shadow:0 10px 28px rgba(0,0,0,.55)}
-.mn-me-row.mn-dr-over{box-shadow:inset 0 2px 0 var(--ink)}
-html.min-layout .pv-picking .pv-mh{background:#f7f7f7;-webkit-backdrop-filter:none;backdrop-filter:none}
-html.min-layout #device[data-theme="dark"] .pv-picking .pv-mh{background:#191919}
+.mn-drawer.mn-dr-sorting .mn-me-extra-in,
+.mn-drawer.mn-dr-settling .mn-me-extra-in{overflow:visible}
+/* 顶栏内联排序提示：替换 Love 栏，完全不遮挡首行选项 */
+.mn-dr-bar{position:absolute;left:20px;right:16px;bottom:8px;height:36px;display:flex;align-items:center;gap:8px;pointer-events:none;opacity:0;transform:translateY(4px);transition:opacity .2s ease,transform .22s cubic-bezier(.22,1,.36,1)}
+.mn-drawer.mn-dr-sorting .mn-top .mn-brand,
+.mn-drawer.mn-dr-sorting .mn-top .mn-ib{opacity:0;transform:translateY(-4px);pointer-events:none}
+.mn-drawer.mn-dr-sorting .mn-dr-bar{opacity:1;transform:translateY(0)}
+.mn-dr-dot{width:6px;height:6px;border-radius:50%;flex:none;background:rgba(0,0,0,.32);transition:background .2s ease,transform .2s ease}
+#device[data-theme="dark"] .mn-dr-dot{background:rgba(255,255,255,.36)}
+.mn-dr-bar.in-top .mn-dr-dot{background:#111111;transform:scale(1.18)}
+#device[data-theme="dark"] .mn-dr-bar.in-top .mn-dr-dot{background:#e9e9e9}
+.mn-dr-txt{font-size:13.5px;letter-spacing:.02em;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:color .2s ease}
+.mn-dr-bar.in-top .mn-dr-txt{color:var(--ink)}
+/* 右侧极简双线抓手：平时完全隐藏，进入排序态时轻柔浮现 */
+.mn-dr-grip{width:14px;height:14px;flex:none;position:relative;opacity:0;transform:scale(.82);pointer-events:none;transition:opacity .2s ease,transform .2s ease}
+.mn-dr-grip::before,
+.mn-dr-grip::after{content:"";position:absolute;left:1px;right:1px;height:1.5px;border-radius:1px;background:currentColor}
+.mn-dr-grip::before{top:4px}
+.mn-dr-grip::after{bottom:4px}
+.mn-drawer.mn-dr-sorting .mn-me-row[data-drid] .mn-dr-grip{opacity:.28;transform:scale(1)}
+.mn-drawer.mn-dr-sorting .mn-me-row.mn-dr-lift .mn-dr-grip{opacity:.72;transform:scale(1)}
+/* 浮起拖动的卡片：清晰阴影 + 细描边；刚浮起带轻弹过渡，拖动中 1:1 零延迟跟手 */
+.mn-me-row.mn-dr-lift{position:relative;z-index:20;border-radius:13px;background:#ffffff!important;box-shadow:0 12px 28px rgba(0,0,0,.14),0 2px 6px rgba(0,0,0,.06),0 0 0 .5px rgba(0,0,0,.07);transition:transform .18s cubic-bezier(.22,1,.36,1),box-shadow .2s ease,background .2s ease;will-change:transform}
+#device[data-theme="dark"] .mn-me-row.mn-dr-lift{background:#1c1c20!important;box-shadow:0 14px 32px rgba(0,0,0,.68),0 2px 8px rgba(0,0,0,.45),0 0 0 .5px rgba(255,255,255,.12)}
+.mn-me-row.mn-dr-lift svg{opacity:.96}
+.mn-me-row.mn-dr-lift.mn-dr-moving{transition:box-shadow .2s ease,background .2s ease}
+/* 其它行实时平滑让位 + 轻微降噪突出主角 */
+.mn-me-row.mn-dr-shift{position:relative;z-index:2;transition:transform .24s cubic-bezier(.22,1,.36,1),opacity .2s ease;will-change:transform}
+.mn-drawer.mn-dr-sorting .mn-me-row.mn-dr-shift{opacity:.70}
+/* 松手平滑落位 */
+.mn-me-row.mn-dr-drop{position:relative;z-index:20;border-radius:12px;transition:transform .21s cubic-bezier(.22,1,.36,1),box-shadow .2s ease,background .2s ease;will-change:transform}
+/* 柔和落位槽（指示松手将落入的空位，柔雾凹槽无杂乱虚线） */
+.mn-dr-slot{position:absolute;left:0;right:0;border-radius:12px;pointer-events:none;z-index:1;opacity:0;background:rgba(0,0,0,.042);box-shadow:inset 0 0 0 .5px rgba(0,0,0,.07);transition:transform .24s cubic-bezier(.22,1,.36,1),opacity .18s ease;will-change:transform}
+.mn-dr-slot.show{opacity:1}
+#device[data-theme="dark"] .mn-dr-slot{background:rgba(255,255,255,.045);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.08)}
+/* 前 3 项常显区微细分割线 */
+.mn-dr-cut{position:absolute;left:12px;right:12px;height:1px;pointer-events:none;z-index:3;opacity:0;background:linear-gradient(90deg,rgba(0,0,0,0) 0%,rgba(0,0,0,.16) 14%,rgba(0,0,0,.16) 86%,rgba(0,0,0,0) 100%);transition:opacity .2s ease,background .2s ease}
+.mn-dr-cut.show{opacity:1}
+.mn-dr-cut.in-top{background:linear-gradient(90deg,rgba(0,0,0,0) 0%,rgba(0,0,0,.40) 14%,rgba(0,0,0,.40) 86%,rgba(0,0,0,0) 100%)}
+#device[data-theme="dark"] .mn-dr-cut{background:linear-gradient(90deg,rgba(255,255,255,0) 0%,rgba(255,255,255,.18) 14%,rgba(255,255,255,.18) 86%,rgba(255,255,255,0) 100%)}
+#device[data-theme="dark"] .mn-dr-cut.in-top{background:linear-gradient(90deg,rgba(255,255,255,0) 0%,rgba(255,255,255,.45) 14%,rgba(255,255,255,.45) 86%,rgba(255,255,255,0) 100%)}
+/* 排序时周围非排序区域轻轻退隐，减少干扰并避免底部按钮遮挡末尾项 */
+.mn-me-fold,.mn-chats,.mn-foot{transition:opacity .2s ease}
+.mn-drawer.mn-dr-sorting .mn-me-fold{opacity:.28;pointer-events:none}
+.mn-drawer.mn-dr-sorting .mn-chats{opacity:.32;pointer-events:none}
+.mn-drawer.mn-dr-sorting .mn-foot{opacity:.20;pointer-events:none}
+/* [位置:phone-drawer.css·.mn-pk-ghost/.mn-drop-*] [Pocket 拖出浮条与侧栏上方落位指示] [11-28：口袋抽屉长按拖出后缩小成紧凑圆角矩形浮条，侧栏顶部菜单区高亮并显示插入线；拖动快捷项到「常用」高亮提示移出] [注释时间 2026-11-28] */
+.mn-pk-ghost{position:absolute;left:0;top:0;z-index:80;pointer-events:none;display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 13px;border-radius:10px;border:.5px solid rgba(0,0,0,.14);background:rgba(255,255,255,.94);color:var(--ink);font:400 13.5px/1 var(--sans);box-shadow:0 12px 28px rgba(0,0,0,.16),0 2px 6px rgba(0,0,0,.06);opacity:0;transition:opacity .16s ease,border-color .18s ease,box-shadow .18s ease;will-change:transform,opacity}
+.mn-pk-ghost.show{opacity:1}
+.mn-pk-ghost.in-drop{border-color:rgba(0,0,0,.32);box-shadow:0 14px 32px rgba(0,0,0,.20),0 0 0 .5px rgba(0,0,0,.16)}
+.mn-pk-gic{width:16px;height:16px;flex:none;display:grid;place-items:center;opacity:.75}
+.mn-pk-gic svg{width:16px;height:16px;display:block}
+#device[data-theme="dark"] .mn-pk-ghost{background:rgba(28,28,32,.96);border-color:rgba(255,255,255,.18);box-shadow:0 14px 32px rgba(0,0,0,.70),0 2px 8px rgba(0,0,0,.45)}
+#device[data-theme="dark"] .mn-pk-ghost.in-drop{border-color:rgba(255,255,255,.38);box-shadow:0 16px 36px rgba(0,0,0,.78),0 0 0 .5px rgba(255,255,255,.22)}
+.mn-drawer.mn-drop-active .mn-top .mn-brand,
+.mn-drawer.mn-drop-active .mn-top .mn-ib{opacity:0;transform:translateY(-4px);pointer-events:none}
+.mn-drawer.mn-drop-active .mn-dr-bar{opacity:1;transform:translateY(0)}
+.mn-drawer.mn-drop-active .mn-chats{opacity:.32;pointer-events:none}
+.mn-drawer.mn-drop-active .mn-foot{opacity:.20;pointer-events:none}
+.mn-me-list.mn-drop-over{border-radius:12px;background:rgba(0,0,0,.035);box-shadow:inset 0 0 0 .5px rgba(0,0,0,.12)}
+#device[data-theme="dark"] .mn-me-list.mn-drop-over{background:rgba(255,255,255,.045);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.14)}
+.mn-drop-ind{position:absolute;left:10px;right:10px;height:1.5px;border-radius:1px;background:#111111;pointer-events:none;z-index:25;opacity:0;transition:top .16s cubic-bezier(.22,1,.36,1),opacity .14s ease}
+.mn-drop-ind.show{opacity:.78}
+.mn-drop-ind::before{content:"";position:absolute;left:-3px;top:50%;width:5px;height:5px;border-radius:50%;background:inherit;transform:translateY(-50%)}
+#device[data-theme="dark"] .mn-drop-ind{background:#e9e9e9}
+#mnPocketBtn.mn-unpin-hit{background:rgba(0,0,0,.08)!important;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.18)}
+#device[data-theme="dark"] #mnPocketBtn.mn-unpin-hit{background:rgba(255,255,255,.10)!important;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.22)}
+@keyframes mnPinIn{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
+.mn-me-row.mn-pin-new{animation:mnPinIn .26s cubic-bezier(.22,1,.36,1)}
+html.min-layout .pv-picking .pv-mh{background:#f3f3f1;-webkit-backdrop-filter:none;backdrop-filter:none}
+html.min-layout #device[data-theme="dark"] .pv-picking .pv-mh{background:#09090b}
 html.min-layout .win[data-win="set"] .pg-r .ri{background:transparent!important}
 
 /* 8. 补漏：重试按钮、月历今天圆环、笔记本搜索框、痕迹页、工具集/提示词里的浅蓝底与蓝光晕 */
 html.min-layout .pd-retry{background:rgba(0,0,0,.08);border-color:rgba(0,0,0,.16);color:var(--ink)}
 html.min-layout #device[data-theme="dark"] .pd-retry{background:rgba(255,255,255,.10);border-color:rgba(255,255,255,.16);color:#e9e9e9}
 html.min-layout .cl-d.today b{background:#111111;color:#ffffff;box-shadow:none}
-html.min-layout #device[data-theme="dark"] .cl-d.today b{background:#e9e9e9;color:#191919;box-shadow:none}
-html.min-layout .tc .topbar{background:rgba(247,247,247,.94);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:0 .5px 0 rgba(0,0,0,.08)}
-html.min-layout #device[data-theme="dark"] .tc .topbar{background:rgba(25,25,25,.94);box-shadow:0 .5px 0 rgba(255,255,255,.08)}
+html.min-layout #device[data-theme="dark"] .cl-d.today b{background:#e9e9e9;color:#09090b;box-shadow:none}
+html.min-layout .tc .topbar{background:rgba(243,243,241,.94);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:0 .5px 0 rgba(0,0,0,.08)}
+html.min-layout #device[data-theme="dark"] .tc .topbar{background:rgba(9,9,11,.94);box-shadow:0 .5px 0 rgba(255,255,255,.08)}
 html.min-layout .tc .topbar .back{background:transparent;border:.5px solid rgba(0,0,0,.12);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
 html.min-layout #device[data-theme="dark"] .tc .topbar .back{border-color:rgba(255,255,255,.14)}
 html.min-layout .tc-seg{background:rgba(0,0,0,.06);-webkit-backdrop-filter:none;backdrop-filter:none;border-color:rgba(0,0,0,.08)}
 html.min-layout #device[data-theme="dark"] .tc-seg{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.10)}
 html.min-layout .tc-seg button.on{background:#ffffff;color:#111111;box-shadow:0 1px 3px rgba(0,0,0,.10)}
-html.min-layout #device[data-theme="dark"] .tc-seg button.on{background:#333333;color:#e9e9e9;box-shadow:none}
+html.min-layout #device[data-theme="dark"] .tc-seg button.on{background:#26262b;color:#e9e9e9;box-shadow:none}
 html.min-layout .tc-grams i,html.min-layout .tc-badge,html.min-layout .tc-hit .src{background:rgba(0,0,0,.07)!important;border-color:rgba(0,0,0,.10)!important;color:var(--ink2)!important}
 html.min-layout #device[data-theme="dark"] .tc-grams i,html.min-layout #device[data-theme="dark"] .tc-badge,html.min-layout #device[data-theme="dark"] .tc-hit .src{background:rgba(255,255,255,.10)!important;border-color:rgba(255,255,255,.12)!important;color:var(--ink2)!important}
 html.min-layout .tc-m.hit{background:rgba(0,0,0,.06);box-shadow:inset 2px 0 0 #111111}
 html.min-layout #device[data-theme="dark"] .tc-m.hit{background:rgba(255,255,255,.08);box-shadow:inset 2px 0 0 #e9e9e9}
-html.min-layout .cl-row .ic,
 html.min-layout .td-tag,
 html.min-layout .cp-r .ic,
 html.min-layout .tl-c em,
@@ -533,7 +695,6 @@ html.min-layout .mp .dots,
 html.min-layout .mp .cm,
 html.min-layout .cf-models span,
 html.min-layout .pm-it .mv button{background:rgba(0,0,0,.07);color:var(--ink2)}
-html.min-layout #device[data-theme="dark"] .cl-row .ic,
 html.min-layout #device[data-theme="dark"] .td-tag,
 html.min-layout #device[data-theme="dark"] .cp-r .ic,
 html.min-layout #device[data-theme="dark"] .tl-c em,
@@ -562,11 +723,11 @@ html.min-layout .ps-row,
 html.min-layout .ps-list .pg-grp{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 html.min-layout .ps-row.def{background:transparent}
 html.min-layout .ps-dt{background:#111111;color:#ffffff;font-weight:500;letter-spacing:.04em}
-html.min-layout #device[data-theme="dark"] .ps-dt{background:#e9e9e9;color:#191919}
+html.min-layout #device[data-theme="dark"] .ps-dt{background:#e9e9e9;color:#09090b}
 html.min-layout .ps-row.lp{background:rgba(0,0,0,.05)}
 html.min-layout #device[data-theme="dark"] .ps-row.lp{background:rgba(255,255,255,.07)}
 html.min-layout .ps-menu{background:#ffffff;-webkit-backdrop-filter:none;backdrop-filter:none;border:.5px solid rgba(0,0,0,.10);box-shadow:0 10px 28px rgba(0,0,0,.12)}
-html.min-layout #device[data-theme="dark"] .ps-menu{background:#262626;border-color:rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.45)}
+html.min-layout #device[data-theme="dark"] .ps-menu{background:#1a1a1e;border-color:rgba(255,255,255,.11);box-shadow:0 10px 28px rgba(0,0,0,.55)}
 html.min-layout .ps-menu button+button{border-top-color:rgba(0,0,0,.08)}
 html.min-layout #device[data-theme="dark"] .ps-menu button+button{border-top-color:rgba(255,255,255,.08)}
 html.min-layout .ps-menu button:active{background:rgba(0,0,0,.05)}
@@ -585,7 +746,7 @@ html.min-layout #device[data-theme="dark"] .ses-pop .cs-xq-st{background:rgba(25
 html.min-layout .th-us{padding-top:14px}
 html.min-layout .ct-act{color:#111111;background:rgba(0,0,0,.08)}
 html.min-layout #device[data-theme="dark"] .ct-act{color:#e9e9e9;background:rgba(255,255,255,.12)}
-html.min-layout #device[data-theme="dark"] .ct-dots i{border-color:#262626}
+html.min-layout #device[data-theme="dark"] .ct-dots i{border-color:#1a1a1e}
 html.min-layout .ct-more:active{background:rgba(0,0,0,.06)}
 html.min-layout #device[data-theme="dark"] .ct-more:active{background:rgba(255,255,255,.10)}
 
@@ -605,7 +766,7 @@ html.min-layout #device[data-theme="dark"] .qk-ta:focus{border-color:rgba(255,25
 html.min-layout .tk-ad .adt:focus{background:rgba(0,0,0,.06);box-shadow:0 0 0 1.5px var(--acc)}
 html.min-layout #device[data-theme="dark"] .tk-ad .adt:focus{background:rgba(255,255,255,.08)}
 html.min-layout .tkmin .composer .field:focus-within{background:rgba(255,255,255,.95);box-shadow:0 2px 8px rgba(31,30,29,.08)}
-html.min-layout #device[data-theme="dark"] .tkmin .composer .field:focus-within{background:rgba(255,255,255,.09);box-shadow:none}
+html.min-layout #device[data-theme="dark"] .tkmin .composer .field:focus-within{background:#1c1c20;box-shadow:none}
 
 /* 极简全局选字高亮去蓝 */
 html.min-layout ::selection{background:rgba(0,0,0,.14);color:inherit}

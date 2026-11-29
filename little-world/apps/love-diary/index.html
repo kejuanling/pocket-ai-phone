@@ -351,9 +351,10 @@ html[data-theme="night"] .card:hover{box-shadow:0 8px 26px rgba(0,0,0,.35)}
   transition:background .2s ease;
 }
 .toc-row:active{background:rgba(216,160,138,.14)}
-.toc-row .t-d{font-weight:600;color:var(--accent)}
-.toc-row .t-w{font-size:.68rem;color:var(--ink3)}
-.toc-row .t-n{margin-left:auto;font-size:.62rem;color:var(--faint)}
+.toc-row .t-d{flex:none;font-weight:600;color:var(--accent)}
+.toc-row .t-w{flex:none;font-size:.68rem;color:var(--ink3)}
+.toc-row .t-ids{flex:1;min-width:0;font-size:.68rem;color:var(--ink3);opacity:.82;letter-spacing:.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
+.toc-row .t-n{flex:none;font-size:.62rem;color:var(--faint);white-space:nowrap}
 @media (max-width:1019px){ #tocBtn{display:inline-flex} }
 
 /* ── 悬浮按钮 / toast ── */
@@ -614,13 +615,14 @@ function daysOf(months){
   months.forEach(function(g){
     var seen={};
     g.items.forEach(function(d){
+      if(!d||d.id==null||d.id==='') return;
       var key=d.date||'0000-00';
-      if(seen[key]){ seen[key].n++; return; }
-      seen[key]={key:key,date:d.date,n:1};
+      if(seen[key]){ seen[key].n++; seen[key].ids.push(String(d.id)); return; }
+      seen[key]={key:key,date:d.date,n:1,ids:[String(d.id)]};
       out.push(seen[key]);
     });
   });
-  return out;
+  return out.filter(function(day){ return day.n>0 && day.ids.length>0; });
 }
 
 /* ── 卡片 HTML ── */
@@ -806,12 +808,14 @@ function renderToc(){
   if(g.pins.length) html+='<div class="toc-row" data-goto="pin"><span class="t-d">置顶</span><span class="t-n">'+g.pins.length+' 篇</span></div>';
   var curMonth='';
   days.forEach(function(day){
+    if(!day.n||!day.ids||!day.ids.length) return;
     var mo=day.key.slice(0,7);
     if(mo!==curMonth){ curMonth=mo; var lb=monthLabel(mo); html+='<div class="toc-month">'+lb.y+' · '+lb.m+'</div>'; }
     html+='<div class="toc-row" data-goto="'+esc(day.key)+'">'
       +'<span class="t-d">'+(day.key==='0000-00'?'未标注':day.date.slice(5))+'</span>'
       +'<span class="t-w">'+esc(weekday(day.date))+'</span>'
-      +'<span class="t-n">'+(day.n>1?day.n+' 篇':'')+'</span></div>';
+      +'<span class="t-ids">'+esc(day.ids.join('、'))+'</span>'
+      +'<span class="t-n">'+day.n+' 篇</span></div>';
   });
   if(g.hid.length) html+='<div class="toc-month">—</div><div class="toc-row" data-goto="hidden"><span class="t-d">已隐藏</span><span class="t-n">'+g.hid.length+' 篇</span></div>';
   $('#tocList').innerHTML=html||'<div style="padding:1rem;text-align:center;color:var(--faint);font-size:.74rem">暂无内容</div>';

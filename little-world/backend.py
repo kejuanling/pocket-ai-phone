@@ -551,12 +551,13 @@ def monthly_get_periods():
 @monthly_bp.route('/monthly/api/markers')
 def monthly_get_markers():
     d = monthly_load()
-    finance_dates = set(); period_dates = set(); summary_dates = set()
+    finance_dates = set(); period_dates = set(); summary_dates = set(); schedule_dates = set()
     for date, content in d.items():
         if date == "2026-07-05": continue
-        if not isinstance(content, dict): continue
+        if not _date_ok(date) or not isinstance(content, dict): continue
         if content.get("finance") and len(content["finance"]) > 0: finance_dates.add(date)
         if content.get("summary") and content["summary"].get("text"): summary_dates.add(date)
+        if content.get("schedule") and len(content["schedule"]) > 0: schedule_dates.add(date)
     today_iso = datetime.datetime.now().strftime("%Y-%m-%d")
     # 2026-09-19 批6 D3：月历只显示最近一次经期（历史记录不再全部撒点）
     plist = [p for p in (d.get("periods") or []) if p.get("start")]
@@ -575,7 +576,7 @@ def monthly_get_markers():
                 v = content["mood"].get(side)
                 if v and (v.get("ids") or v.get("custom")): m[side] = {"ids": v.get("ids") or [], "custom": v.get("custom") or ""}
             if m: mood_map[date] = m
-    return jsonify({"finance": sorted(list(finance_dates)), "period": sorted(list(period_dates)), "summary": sorted(list(summary_dates)), "mood": mood_map})
+    return jsonify({"finance": sorted(list(finance_dates)), "period": sorted(list(period_dates)), "summary": sorted(list(summary_dates)), "schedule": sorted(list(schedule_dates)), "mood": mood_map})
 
 @monthly_bp.route('/monthly/api/summary/<date>', methods=['GET', 'POST'])
 def monthly_handle_summary(date):
@@ -667,9 +668,117 @@ def monthly_mood_delete(date):
     if isinstance(e, dict) and isinstance(e.get("mood"), dict) and side in e["mood"]:
         del e["mood"][side]
         if not e["mood"]: del e["mood"]
-        if not e.get("finance") and not e.get("period") and not e.get("summary") and not e.get("mood"): d.pop(date, None)
+        if not e.get("finance") and not e.get("period") and not e.get("summary") and not e.get("mood") and not e.get("schedule"): d.pop(date, None)
         monthly_save(d)
     return jsonify({"ok": True})
+
+# [位置:backend.py·用户痕迹/行程] [月历用户快捷行程：快捷键增删改排 + 每日时间线记录 + 3秒防误触去重] [11-28：替代每日总结，存每月日历 data.json 的 schedule_shortcuts 与 日期.schedule；供前端月历和 AI phone_state(her_schedule) 共用] [注释时间 2026-11-28]
+DEFAULT_SCHEDULE_SHORTCUTS = ["起床", "吃饭", "玩手机", "优化项目", "睡觉"]
+
+def _clean_shortcuts(items):
+    out = []; seen = set()
+    for x in (items or []):
+        s = " ".join(str(x or "").split())[:20]
+        if s and s not in seen:
+            seen.add(s); out.append(s)
+    return out
+
+def _sort_schedule(items):
+    return sorted(items, key=lambda x: (str(x.get("time") or ""), str(x.get("created_at") or ""), int(x.get("id") or 0)))
+
+@monthly_bp.route('/monthly/api/schedule/shortcuts', methods=['GET', 'PUT'])
+def monthly_schedule_shortcuts():
+    d = monthly_load()
+    if request.method == 'GET':
+        cur = d.get("schedule_shortcuts")
+        if not isinstance(cur, list) or not cur:
+            cur = list(DEFAULT_SCHEDULE_SHORTCUTS)
+        return jsonify({"ok": True, "shortcuts": cur})
+    body = request.json or {}
+    raw = body.get("shortcuts")
+    if not isinstance(raw, list):
+        return jsonify({"error": "shortcuts 必须是数组"}), 400
+    cleaned = _clean_shortcuts(raw)
+    if not cleaned:
+        return jsonify({"error": "至少保留一个快捷项"}), 400
+    d["schedule_shortcuts"] = cleaned[:30]
+    monthly_save(d)
+    return jsonify({"ok": True, "shortcuts": d["schedule_shortcuts"]})
+
+@monthly_bp.route('/monthly/api/schedule/<date>', methods=['GET', 'POST'])
+def monthly_schedule_day(date):
+    if not _date_ok(date): return jsonify({"error": "日期格式应为 YYYY-MM-DD"}), 400
+    d = monthly_load()
+    if request.method == 'GET':
+        items = _sort_schedule(list((d.get(date) or {}).get("schedule") or []))
+        return jsonify({"ok": True, "date": date, "items": items})
+    body = request.json or {}
+    text = " ".join(str(body.get("text") or "").split())[:40]
+    if not text: return jsonify({"error": "内容不能为空"}), 400
+    note = " ".join(str(body.get("note") or "").split())[:120]
+    now = datetime.datetime.now()
+    tm = str(body.get("time") or "").strip()
+    if not re.match(r'^([01]\d|2[0-3]):[0-5]\d$', tm):
+        tm = now.strftime("%H:%M")
+    if date not in d or not isinstance(d[date], dict):
+        d[date] = {"finance": [], "period": None}
+    items = d[date].setdefault("schedule", [])
+    # 3 秒内同文案防误触去重（双保险，配合前端按钮冷却）
+    for prev in reversed(items):
+        if prev.get("text") == text and prev.get("created_at"):
+            try:
+                gap = (now - datetime.datetime.fromisoformat(prev["created_at"])).total_seconds()
+                if 0 <= gap < 3.0:
+                    return jsonify({"ok": True, "dedup": True, "item": prev, "items": _sort_schedule(items)})
+            except Exception:
+                pass
+            break
+    nid = max([int(x.get("id") or 0) for x in items] + [0]) + 1
+    item = {"id": nid, "time": tm, "text": text, "note": note, "created_at": now.isoformat()}
+    items.append(item)
+    d[date]["schedule"] = _sort_schedule(items)
+    monthly_save(d)
+    return jsonify({"ok": True, "item": item, "items": d[date]["schedule"]})
+
+@monthly_bp.route('/monthly/api/schedule/<date>/<int:sid>', methods=['PUT', 'DELETE'])
+def monthly_schedule_item(date, sid):
+    if not _date_ok(date): return jsonify({"error": "日期格式应为 YYYY-MM-DD"}), 400
+    d = monthly_load()
+    e = d.get(date)
+    if not isinstance(e, dict) or not isinstance(e.get("schedule"), list):
+        return jsonify({"error": "记录不存在"}), 404
+    items = e["schedule"]
+    if request.method == 'DELETE':
+        new_items = [x for x in items if int(x.get("id") or 0) != sid]
+        if len(new_items) == len(items):
+            return jsonify({"error": "记录不存在"}), 404
+        e["schedule"] = new_items
+        if not e["schedule"]:
+            e.pop("schedule", None)
+        if not e.get("finance") and not e.get("period") and not e.get("summary") and not e.get("mood") and not e.get("schedule"):
+            d.pop(date, None)
+        monthly_save(d)
+        return jsonify({"ok": True, "items": new_items})
+    body = request.json or {}
+    target = None
+    for x in items:
+        if int(x.get("id") or 0) == sid:
+            target = x; break
+    if not target:
+        return jsonify({"error": "记录不存在"}), 404
+    if "text" in body:
+        tx = " ".join(str(body.get("text") or "").split())[:40]
+        if not tx: return jsonify({"error": "内容不能为空"}), 400
+        target["text"] = tx
+    if "note" in body:
+        target["note"] = " ".join(str(body.get("note") or "").split())[:120]
+    if "time" in body:
+        tm = str(body.get("time") or "").strip()
+        if re.match(r'^([01]\d|2[0-3]):[0-5]\d$', tm):
+            target["time"] = tm
+    e["schedule"] = _sort_schedule(items)
+    monthly_save(d)
+    return jsonify({"ok": True, "item": target, "items": e["schedule"]})
 
 # ============================================================
 # 5. 待办/心动/记忆桶 Blueprint
@@ -772,24 +881,72 @@ def todo_delete_todo():
 
 @todo_bp.route('/todo/api/todos/add', methods=['POST'])
 def todo_add_todo_han():
-    body = request.json
-    text = body.get("text", "").strip()
-    text_han = body.get("text_han", "").strip()
-    text_xie = body.get("text_xie", "").strip()
+    """[位置:backend.py·todo_add_todo_han] [用户新建待办支持指定日期/时间与到点 WebPush 提醒] [涵 11-28：支持 due_date/due_time/remind，开启提醒时复用现有 gateway 每 15s 扫描推送 WebPush 通道] [注释时间 2026-11-28]"""
+    body = request.get_json(silent=True) or {}
+    text = str(body.get("text") or "").strip()
+    text_han = str(body.get("text_han") or "").strip()
+    text_xie = str(body.get("text_xie") or "").strip()
     if not text and (text_han or text_xie):
         parts = []
         if text_han: parts.append("用户：" + text_han)
         if text_xie: parts.append("我：" + text_xie)
         text = "\n".join(parts)
-    if not text: return jsonify({"error": "empty"}), 400
-    d = todo_load()
+    if not text: return jsonify({"error": "内容不能为空"}), 400
+
     today = datetime.date.today().isoformat()
-    if today not in d["todos"]: d["todos"][today] = []
+    due_date = str(body.get("due_date") or "").strip()
+    due_time = str(body.get("due_time") or "").strip()
+    remind = bool(body.get("remind"))
+    remind_at = str(body.get("remind_at") or "").strip()
+
+    if due_date and not _date_ok(due_date):
+        return jsonify({"error": "日期格式应为 YYYY-MM-DD"}), 400
+    if due_time and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", due_time):
+        return jsonify({"error": "时间格式应为 HH:mm"}), 400
+    if remind and not remind_at:
+        if not due_time:
+            return jsonify({"error": "开启提醒需要填写具体时间"}), 400
+        remind_at = (due_date or today) + " " + due_time
+
+    remind_epoch_ms = None
+    if remind_at:
+        try:
+            from zoneinfo import ZoneInfo
+        except ImportError:
+            from backports.zoneinfo import ZoneInfo
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", remind_at):
+            return jsonify({"error": "提醒时间格式应为 YYYY-MM-DD HH:mm"}), 400
+        try:
+            tz_name = _env_get('TIME_ZONE') or 'Asia/Shanghai'
+            tz = ZoneInfo(tz_name)
+            wall = datetime.datetime.strptime(remind_at, "%Y-%m-%d %H:%M").replace(tzinfo=tz)
+            if wall.strftime("%Y-%m-%d %H:%M") != remind_at:
+                raise ValueError("invalid date")
+            remind_epoch_ms = int(wall.timestamp() * 1000)
+            if remind_epoch_ms <= int(datetime.datetime.now(datetime.timezone.utc).timestamp() * 1000):
+                return jsonify({"error": "提醒时间必须是未来时间"}), 400
+        except Exception as exc:
+            return jsonify({"error": "提醒时间无效，请确认日期与时间", "detail": str(exc)}), 400
+        if not due_date: due_date = remind_at[:10]
+        if not due_time: due_time = remind_at[11:16]
+
+    d = todo_load()
+    bucket_date = due_date or today
+    if bucket_date not in d["todos"]: d["todos"][bucket_date] = []
     tid = max((t['id'] for day in d['todos'].values() for t in day), default=0) + 1
     now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
-    d["todos"][today].append({"id": tid, "text": f"{text} {now}", "done": False, "by": "han"})
+    item = {"id": tid, "text": f"{text} {now}", "done": False, "by": "han"}
+    if due_date:
+        item["due_date"] = due_date
+    if due_time:
+        item["due_time"] = due_time
+    if remind_at:
+        item["remind_at"] = remind_at
+        item["remind_at_ms"] = remind_epoch_ms
+        item["reminder_status"] = "pending"
+    d["todos"][bucket_date].append(item)
     todo_save(d)
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "id": tid, "due_date": due_date or today, "due_time": due_time or None, "remind_at": remind_at or None})
 
 @todo_bp.route('/todo/api/todos/xie', methods=['POST'])
 def todo_xie_todo():

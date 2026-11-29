@@ -21,11 +21,74 @@ function normST(j){ var o=Object.assign({},DEF); if(j&&typeof j==='object') Obje
 var ST=(function(){ var o=null; try{ var o1=P.chatTheme.read(); o=o1?o1.bubble:null; }catch(e){} return normST(o); })();   /* [2026-11-14 收拢] bubble 段从统一存储读（旧键读时迁移） */
 /* [位置:phone-bubble.js·drafting] [月夜玻璃子页是否在编辑草稿] [phone-pages.js 子页开着时把 P.lookDraftEl 指向子页元素；元素还在 DOM 里=草稿期，set/setBgImage 不落盘；元素没了自动恢复落盘] [注释时间 2026-11-05] */
 function drafting(){ return !!(P.lookDraftEl&&P.lookDraftEl.isConnected); }
-/* 底色偏浅就用深色字，偏深就用白字 */
-function inkOf(hex,th){
-  var m=/^#?([0-9a-f]{6})$/i.exec(hex||''); if(!m) return '';
-  var n=parseInt(m[1],16), L=(0.299*(n>>16&255)+0.587*(n>>8&255)+0.114*(n&255))/255;
-  return L>(th==null?0.75:th)?'var(--ink)':'#fff';
+/* [位置:phone-bubble.js·rgbTintToHex/bgAvgHex/effSurfaceHex/smartInkList/inkOf] [纯规则高对比文字配色引擎] [2026-11-26：不写死颜色表，根据气泡实际可见底面色（含透明度与背景混合）+ WCAG 相对亮度/对比度规则，动态派生同色深墨/柔光自动字色与 4 颗高对比推荐文字色] */
+function rgbTintToHex(s){
+  var a=String(s||'').split(','); if(a.length<3) return '';
+  function hx(x){ var t=Math.max(0,Math.min(255,Math.round(+x||0))).toString(16); return t.length<2?'0'+t:t; }
+  return '#'+hx(a[0])+hx(a[1])+hx(a[2]);
+}
+function bgAvgHex(){
+  var t=bgTint();
+  if(t){ var a=rgbTintToHex(t.top), b=rgbTintToHex(t.bot); if(a&&b) return hexMix(a,b,0.5); if(a) return a; }
+  return darkBg()?'#161923':'#eef2f9';
+}
+function effSurfaceHex(side){
+  var bg=bgAvgHex();
+  if(lookBG(side)==='pat'){
+    var pb=patBg(side);
+    var pOp=1;
+    try{ var F=lookPF(side); if(F.id==='gen'&&F.g){ var gg=genParse(F.g); if(gg&&gg.op!=null) pOp=gg.op/100; } }catch(e){}
+    if(pb) return hexMix(bg,pb,Math.max(0.2,Math.min(1,pOp)));
+  }
+  var col=side==='me'?ST.me:eff('ai');
+  var a=bubbleAlpha(side);
+  return hexMix(bg,col,a);
+}
+function fitInkL(h,s,l0,needDark,surfRgb,minCR){
+  var l=l0, step=needDark?-0.04:0.04, best=hslToHex(h,s,l), bestCR=0, i;
+  for(i=0;i<22;i++){
+    var hex=hslToHex(h,s,l), rgb=parseHex(hex), cr=rgb?contrastRatio(rgb,surfRgb):1;
+    if(cr>bestCR){ bestCR=cr; best=hex; }
+    if(cr>=minCR) return hex;
+    l+=step;
+    if(l<=0.04||l>=0.98){
+      var fb=hslToHex(h,Math.min(s,0.12),needDark?0.06:0.98), fr=parseHex(fb);
+      if(fr&&contrastRatio(fr,surfRgb)>=bestCR) best=fb;
+      break;
+    }
+  }
+  return best;
+}
+function hexDist(a,b){
+  var ra=parseHex(a), rb=parseHex(b); if(!ra||!rb) return 999;
+  var dr=ra.r-rb.r, dg=ra.g-rb.g, db=ra.b-rb.b;
+  return Math.sqrt(dr*dr+dg*dg+db*db);
+}
+function smartInkList(surfaceHex,bgHue){
+  var rgb=parseHex(surfaceHex)||parseHex(bgAvgHex())||{r:240,g:244,b:250};
+  var lum=relLum(rgb), hsl=rgbToHsl(rgb.r,rgb.g,rgb.b), needDark=lum>0.34;
+  var bgRgb=parseHex(bgAvgHex()), bgHsl=bgRgb?rgbToHsl(bgRgb.r,bgRgb.g,bgRgb.b):{h:215,s:0.1,l:0.5};
+  var hasChroma=hsl.s>0.09, baseH=hasChroma?hsl.h:(bgHue!=null?bgHue:(bgHsl.s>0.08?bgHsl.h:218));
+  var altH=(bgHue!=null&&Math.abs(((bgHue-baseH+540)%360)-180)<162)?bgHue:((baseH+34)%360);
+  if(Math.min(Math.abs(altH-baseH),360-Math.abs(altH-baseH))<22) altH=(baseH+34)%360;
+  var sMain=hasChroma?Math.max(0.14,Math.min(0.38,hsl.s*0.62)):Math.max(0.06,Math.min(0.22,bgHsl.s*0.55));
+  var sAlt=Math.max(0.20,Math.min(0.46,(hasChroma?hsl.s:bgHsl.s)*0.75+0.12));
+  var c1=needDark?fitInkL(baseH,sMain,0.22,true,rgb,6.2):fitInkL(baseH,Math.min(0.24,sMain*0.7),0.93,false,rgb,6.2);
+  var c2=needDark?fitInkL(altH,sAlt,0.28,true,rgb,4.8):fitInkL(altH,Math.min(0.42,sAlt*0.85),0.86,false,rgb,4.8);
+  var c3=needDark?fitInkL(baseH,0.06,0.32,true,rgb,5.0):fitInkL(36,0.12,0.88,false,rgb,5.0);
+  var c4=needDark?'#171920':'#ffffff';
+  var out=[c1];
+  [c2,c3,c4].forEach(function(cand,idx){
+    if(out.every(function(x){ return hexDist(x,cand)>=24; })) out.push(cand);
+    else {
+      var shift=needDark?fitInkL((baseH+180+idx*40)%360,0.28,0.26,true,rgb,4.8):fitInkL((baseH+180+idx*40)%360,0.30,0.86,false,rgb,4.8);
+      out.push(out.every(function(x){ return hexDist(x,shift)>=18; })?shift:cand);
+    }
+  });
+  return out.slice(0,4);
+}
+function inkOf(hex){
+  return smartInkList(hex)[0];
 }
 /* [位置:phone-bubble.js·eff] [夜间模式下的气泡底色] [对方气泡没自定义过颜色（还是默认浅蓝白）时，夜间换成深色；用户自己选过的颜色照用] [注释时间 2026-10-22] */
 function isDark(){ return !!(P.D&&P.D.getAttribute('data-theme')==='dark'); }
@@ -115,16 +178,15 @@ function applyVars(){
   var _meb=patBg('me'), _aib=patBg('ai');
   rs.setProperty('--bme',ST.me); rs.setProperty('--bai',eff('ai'));
   /* [2026-11-06 图案背景] 图案模式：底色＝图案自带底色（铺满），文字黑白按它判；实色模式仍按气泡色 */
-  var _mePat=lookBG('me')==='pat', _aiPat=lookBG('ai')==='pat', _aic=eff('ai');
-  rs.setProperty('--bme-ink',(_mePat&&_meb)?inkOf(_meb,.6):inkOf(ST.me));
-  rs.setProperty('--bai-ink',(_aiPat&&_aib)?inkOf(_aib,.6):((isDark()&&_aic!==ST.ai&&!_aib)?'#e8e6df':inkOf(_aic)));
-  rs.setProperty('--brai',ST.aiR+'px'); rs.setProperty('--brme',ST.meR+'px'); rs.setProperty('--hsq-ai',lookHsq('ai')+'px'); rs.setProperty('--hsq-me',lookHsq('me')+'px');   /* [位置:phone-bubble.js·applyVars hsq 方角变量] [两方两圆方角固定值供 CSS 取] [11-17 方角改可调；lookLoadSaved/恢复主题走的是 lookApply 侧同名变量，两边同源双写不冲突] [注释时间 2026-11-17] */ rs.setProperty('--ba',String(ST.a)); rs.setProperty('--bblur',ST.blur+'px');
+  rs.setProperty('--bme-ink',inkOf(effSurfaceHex('me')));
+  rs.setProperty('--bai-ink',inkOf(effSurfaceHex('ai')));
+  rs.setProperty('--brai',ST.aiR+'px'); rs.setProperty('--brme',ST.meR+'px'); rs.setProperty('--sms-ai',lookSmsR('ai')+'px'); rs.setProperty('--sms-me',lookSmsR('me')+'px');   /* [位置:phone-bubble.js·applyVars sms 方角变量] [经典收角连发内角半径] [2026-11-26：删两方两圆，方角改为控制经典收角连发内角，与 lookApply 同源双写] */ rs.setProperty('--ba',String(ST.a)); rs.setProperty('--bblur',ST.blur+'px');
   rs.setProperty('--cbg',bgCss()); rs.setProperty('--cbg-blur',((100-ST.clear)*.24).toFixed(1)+'px'); rs.setProperty('--cbg-veil',String(ST.veil/100));
   var _tint=bgTint(); if(_tint){ rs.setProperty('--cbg-tint-top',_tint.top); rs.setProperty('--cbg-tint-bot',_tint.bot); } else { rs.removeProperty('--cbg-tint-top'); rs.removeProperty('--cbg-tint-bot'); }   /* 2026-11-01：顶/底渐隐层各自跟背景上/下缘同色 */
   if(P.D){ P.D.classList.toggle('bnoshadow',!ST.shadow); P.D.classList.toggle('bblur',ST.blur>0); P.D.classList.toggle('hascbg',ST.bg!==''); P.D.classList.toggle('cbgdark',darkBg()); P.D.classList.toggle('bme-custom',ST.me!==DEF.me); P.D.classList.toggle('bai-custom',String(ST.ai).toLowerCase()!==DEF.ai); }   /* bai-custom：AI 气泡配过色→按键图标跟 AI 气泡色（2026-11-03） */   /* bme-custom：气泡色配过（≠默认 #7298d6）→ phone-talk.css 的 --tk-btnink 按钮图标跟气泡色走（2026-11-02） */
   applyCardVars();
+  if(typeof applyIbVars==='function') applyIbVars();
 }
-applyVars();
 
 /* ---------- 小尾巴·SVG（2026-11-02 形状选择器回归） ---------- */
 /* [位置:phone-bubble.js·shapePath] [iMessage 弯尾巴路径] [fc24b78 版原样移植：画的是「尾巴在左下」的形状（对方气泡），自己的气泡靠 CSS 镜像思路——SVG 直接按右侧尾巴重算（me 侧 tx 取正值）；圆角跟设置里的 --brai/--brme；单行时尾巴不超过半高] [注释时间 2026-11-02] */
@@ -134,15 +196,16 @@ function sf(n){ return Math.round(n*100)/100; }
 function lkRaw(){ try{ var o=P.chatTheme&&P.chatTheme.read(); return (o&&o.look)||null; }catch(e){ return null; } }   /* [2026-11-14 收拢] 兜底直读统一出口：phone-kit 最先加载，read() 一定在；旧键已由 read() 迁移 */
 function lkGet(k){ try{ if(P.lookV&&P.lookV[k]!=null) return P.lookV[k]; var j=lkRaw(); return j?j[k]:undefined; }catch(e){ return undefined; } }
 /* [2026-11-06 形状分边] 形状档从「全局一份」拆成 aiBs/meBs，每边一套（公共也要分两边，只是各自的公共）。带 side 读该边；不带 side 时给 phone-talk.js·bsHold 用——任一边是尾巴档就按尾巴档处理。老数据只有 bs，两边取它 */
+function normBS(v){ if(v==='hsq') return 'sms'; return (v==='def'||v==='sms'||v==='tailsvg')?v:null; }
 function lookBS(side){
-  var a=lkGet('aiBs'), m=lkGet('meBs');
-  if(side){ var v=lkGet(side+'Bs'); if(v!=null) return v; }
-  if(a==null&&m==null) return lkGet('bs')||'def';
+  var a=normBS(lkGet('aiBs')), m=normBS(lkGet('meBs'));
+  if(side){ var v=normBS(lkGet(side+'Bs')); if(v!=null) return v; }
+  if(a==null&&m==null) return normBS(lkGet('bs'))||'def';
   if(a==='tailsvg'||m==='tailsvg') return 'tailsvg';
   return a||m||'def';
 }
-/* [位置:phone-bubble.js·lookHsq] [两方两圆的方角半径] [11-17：批5 固定公式 min(6,圆角×30%) 真机仍嫌方，改用户可调——look 段 aiHsqR/meHsqR（phone-kit SCHEMA 缺省 11），设置页仅 hsq 档显示「方角」滑杆；这里做 0~16 兜底，cssRadii 与 applyVars（--hsq-ai/--hsq-me）都从它走] [注释时间 2026-11-17] */
-function lookHsq(side){ var v=lkGet(side+'HsqR'); if(v==null) return 11; v=+v; return isNaN(v)?11:Math.max(0,Math.min(16,v)); }
+/* [位置:phone-bubble.js·lookSmsR] [经典收角（sms）连发内角方角半径] [2026-11-26：删两方两圆，方角滑杆专供经典收角；缺省 5px，范围 0~16] */
+function lookSmsR(side){ var v=lkGet(side+'SmsR'); if(v==null) return 5; v=+v; return isNaN(v)?5:Math.max(0,Math.min(16,v)); }
 /* [位置:phone-bubble.js·lookBG] [这一边的背景类型] [实色 solid / 图案 pat，二选一；老数据没有该字段时按有没有图案推断] [注释时间 2026-11-06] */
 function lookBG(side){ var v=lkGet(side+'BgType'); if(v==='pat'||v==='solid') return v; var p=lkGet(side+'Pat'); return (p&&p!=='none')?'pat':'solid'; }
 /* [位置:phone-bubble.js·ldK] [线条疏密系数] [11-03：线框加「疏密」滑杆（ph.look.v2 的 side+Ld，10~100，缺省 50=原样）；k=2^((Ld-50)/50)：50→1，100→2（更密：虚线段/间隔减半、波长减半），10→0.57（更疏）；虚线段长=5/k、间隔=4/k，波浪每段长=22/k] [注释时间 2026-11-03] */
@@ -181,16 +244,19 @@ function bubbleAlpha(side){
 function smsLink(b){
   if(!b||!b.parentNode) return 0;
   var s=b.classList.contains('me')?'me':'ai';
-  var pr=b.previousElementSibling, nx=b.nextElementSibling;
-  var hp=!!(pr&&pr.classList&&pr.classList.contains('b')&&pr.classList.contains(s));
-  var hn=!!(nx&&nx.classList&&nx.classList.contains('b')&&nx.classList.contains(s));
-  return (hp?1:0)|(hn?2:0);
+  var host=(b.parentNode.classList&&b.parentNode.classList.contains('tk-brow'))?b.parentNode:b;
+  function isSame(el){
+    if(!el||!el.classList) return false;
+    if(el.classList.contains('b')) return el.classList.contains(s);
+    if(el.classList.contains('tk-brow')){ var bb=el.querySelector('.b'); return !!(bb&&bb.classList.contains(s)); }
+    return false;
+  }
+  return (isSame(host.previousElementSibling)?1:0)|(isSame(host.nextElementSibling)?2:0);
 }
-/* [位置:phone-bubble.js·cssRadii] [SVG 轮廓四角半径（body 坐标）] [按 CSS 规范算四角实际半径，供 bubbleOutline 画 SVG 轮廓用（线框/图案/尾巴都从它走）；注意坐标约定=镜像前的 body 坐标——bubbleOutline 的三个消费方（drawFrame/drawPat/svgShape）对 me 侧整幅水平镜像，所以「经典收角档（data-bs=sms）」在 body 坐标里按 sms 位收内侧角（tl=内上、bl=内下），me 镜像后翻到屏幕右侧，与 phone-bubble.css·经典收角的 border-radius 对齐。②任一边上两角半径之和超过边长时，四角同比缩小（CSS Backgrounds 3 规则）] [注释时间 2026-11-05；2026-11-16 批2 E6 改 body 坐标约定；2026-11-23 升级 sms 连发分组收角] */
+/* [位置:phone-bubble.js·cssRadii] [SVG 轮廓四角半径（body 坐标）] [按 CSS 规范算四角实际半径，供 bubbleOutline 画 SVG 轮廓用；经典收角档按 sms 位收内侧角，半径走 lookSmsR（缺省 5px）；两方两圆已于 2026-11-26 删除] */
 function cssRadii(w,h,r,side,sms){
   var tl=r,tr=r,br=r,bl=r;
-  if(lookBS(side)==='sms'){ if(sms&1) tl=5; if(sms&2) bl=5; }   /* body 坐标：相邻前一条收内上(tl=5)，相邻后一条收内下(bl=5)，单条四角保持 r；me 侧镜像后=屏幕右侧内角 */
-  if(lookBS(side)==='hsq'){ var sq=lookHsq(side); tl=sq; bl=sq; }   /* [位置:phone-bubble.js·cssRadii 两方两圆] [11-16 批2 E4：新形状档 hsq——AI 侧左上下角方、右两角圆；me 侧镜像。同样走 body 坐标：两边都是左角方，me 镜像后=屏幕右角方；CSS 对应规则在 phone-bubble.css·两方两圆（屏幕坐标，AI 左方/我右方），SVG 弧与 CSS 同形。11-17 批5 柔化公式 min(6,圆角×30%) 用户真机仍嫌方，11-17 晚改用户可调：方角=lookHsq（look 段 aiHsqR/meHsqR 缺省 11），设置页「方角」滑杆直调，CSS 侧 var(--hsq-ai/--hsq-me) 同源] [注释时间 2026-11-16；2026-11-17 批5 柔化；2026-11-17 晚改可调] */
+  if(lookBS(side)==='sms'){ var sr=lookSmsR(side); if(sms&1) tl=sr; if(sms&2) bl=sr; }
   var f=1;
   function edge(e,s){ if(s>e&&s>0) f=Math.min(f,e/s); }
   edge(w,tl+tr); edge(w,br+bl); edge(h,tl+bl); edge(h,tr+br);
@@ -208,8 +274,7 @@ function bubbleOutline(side,w,h,tail,ls,lw,ld,sms){
   return 'M'+sf(R[0])+' 0H'+sf(w-R[1])+'A'+sf(R[1])+' '+sf(R[1])+' 0 0 1 '+sf(w)+' '+sf(R[1])+'V'+sf(h-R[2])+'A'+sf(R[2])+' '+sf(R[2])+' 0 0 1 '+sf(w-R[2])+' '+sf(h)+'H'+sf(R[3])+'A'+sf(R[3])+' '+sf(R[3])+' 0 0 1 0 '+sf(h-R[3])+'V'+sf(R[0])+'A'+sf(R[0])+' '+sf(R[0])+' 0 0 1 '+sf(R[0])+' 0Z';
 }
 /* [位置:phone-bubble.js·isColLast] [组内最后一个气泡] [尾巴只画在一条组里最后那个 .b 上（旧版渲染时标 .tail，新版不动渲染链，直接看 DOM 位置：同 .col 里最后一个 .b）] [注释时间 2026-11-02] */
-function isColLast(b){ var c=b.parentNode; if(!c) return false; var n=c.lastElementChild;
-  while(n&&!(n.classList&&n.classList.contains('b'))) n=n.previousElementSibling; return n===b; }
+function isColLast(b){ var c=(b&&b.closest)?(b.closest('.col,.lk-col,.lk-ms')||b.parentNode):(b&&b.parentNode); if(!c) return false; var bs=c.querySelectorAll('.b:not(.na)'); return bs.length>0&&bs[bs.length-1]===b; }
 /* [位置:phone-bubble.js·svgShape] [SVG 形状绘制] [只对「小尾巴·SVG」档生效；key 缓存（边+宽高+是否组尾）尺寸没变不重画；SVG 作为 dataURI 写进 --shape，由 CSS 垫在 .b.shaped::before 上；透明度/阴影不进图（CSS 变量挂伪元素，见 phone-bubble.css）]
    [2026-11-05 轮廓统一] 形状 path 改用 bubbleOutline（与线框、图案同一条轮廓）；图案不再画进形状 SVG 的 <pattern>（图案独立成 drawPat 那一层，浓度只由图案透明度控制，不再跟气泡透明度串联）] [注释时间 2026-11-02] */
 function svgShape(b){
@@ -306,7 +371,7 @@ function drawFrame(b){
   var isWave=F.ls==='wave';
   var tail=!typing&&(b.classList.contains('tail')||isColLast(b));   /* 尾巴档：线框也要有尾巴 */
   var sms=lookBS(side)==='sms'?smsLink(b):0;
-  var key=FVER+side+w+'x'+h+F.ls+F.lw+F.lc+'d'+F.ld+'o'+F.lo+(tail?'t':'')+(sms?'s'+sms:''); if(b._frKey===key) return; b._frKey=key;   /* key 带 lo/sms：透明度或连发位置变了要重画 */
+  var key=FVER+side+w+'x'+h+F.ls+F.lw+F.lc+'d'+F.ld+'o'+F.lo+(tail?'t':'')+(sms?'s'+sms+'r'+lookSmsR(side):''); if(b._frKey===key) return; b._frKey=key;   /* key 带 lo/sms：透明度或连发位置变了要重画 */
   var W=w+SM*2, H=h+SM*2;
   var d=bubbleOutline(side,w,h,tail,isWave?'wave':'',F.lw,F.ld,sms);
   /* [2026-11-05 轮廓统一] me 侧整幅镜像（尾巴方向跟着翻），跟 svgShape 同一套处理 */
@@ -496,7 +561,7 @@ function drawPat(b){
   var T=F.id==='gen'?Math.max(10,Math.min(44,F.sz)):(F.id==='stripe'?Math.min(44,Math.round(F.sz*1.5)):F.sz);
   var tail=!typing&&(b.classList.contains('tail')||isColLast(b));   /* 尾巴档：图案也要进尾巴 */
   var sms=lookBS(side)==='sms'?smsLink(b):0;
-  var key=PVER+side+F.id+F.sz+F.lc+F.g+'o'+F.po+w+'x'+h+(tail?'t':'')+(sms?'s'+sms:''); if(b._patKey===key) return; b._patKey=key;
+  var key=PVER+side+F.id+F.sz+F.lc+F.g+'o'+F.po+w+'x'+h+(tail?'t':'')+(sms?'s'+sms+'r'+lookSmsR(side):''); if(b._patKey===key) return; b._patKey=key;
   /* [2026-11-06 图案背景] 图案自成背景：有自带底色就由它铺满（genTile 里不透明），没有就用气泡色垫一层 */
   var gg=F.id==='gen'?genParse(F.g):null, bcol=(side==='me'?ST.me:eff('ai'));
   var tile=((gg&&gg.bg)?'':'<rect width="'+T+'" height="'+T+'" fill="'+bcol+'"/>')+(F.id==='gen'?genTile(F.g,T,pbase):patTile(F.id,T,pbase,F.po/100));
@@ -511,7 +576,7 @@ function drawPat(b){
   b.style.setProperty('--pat-sz',W+'px '+H+'px');   /* 整块铺满（含 SM 外扩，尾巴不裁掉） */
   b.classList.add('patted'); }
 /* [位置:phone-bubble.js·redraw] [形状+线框+图案一起画] [三个绘制函数各自 key 独立，都跑一遍成本=三次 key 比对] [注释时间 2026-11-02] */
-function redraw(b){ var _s=b.classList.contains('me')?'me':'ai', _bs=lookBS(_s); if(b.getAttribute('data-bs')!==_bs) b.setAttribute('data-bs',_bs); drawPat(b); drawFrame(b); svgShape(b); }   /* [2026-11-06 形状分边] 形状档挂到气泡自己身上（data-bs），CSS 从 #device[data-bs] 改成 .b[data-bs]，两边各按自己的档出规则 */
+function redraw(b){ var _s=b.classList.contains('me')?'me':'ai', _bs=lookBS(_s); if(b.getAttribute('data-bs')!==_bs) b.setAttribute('data-bs',_bs); if(_bs==='sms'){ var _sm=String(smsLink(b)); if(b.getAttribute('data-sms')!==_sm) b.setAttribute('data-sms',_sm); } else if(b.hasAttribute('data-sms')) b.removeAttribute('data-sms'); drawPat(b); drawFrame(b); svgShape(b); }   /* [2026-11-06 形状分边] 形状档挂到气泡自己身上（data-bs），CSS 从 #device[data-bs] 改成 .b[data-bs]，两边各按自己的档出规则 */
 /* [位置:phone-bubble.js·retail] [组内重标尾巴+整组重画] [组内增删后组尾会换人：与 phone-talk.js·render 标组尾同口径——.col 里最后一个非 na 的 .b 标 .tail；MutationObserver 回调是微任务异步派发，这里同步改完类，回调里按最终态判 key，不会闪] [注释时间 2026-11-02] */
 function retail(col){ var bs=col.querySelectorAll('.b');
   Array.prototype.forEach.call(bs,function(x){ x.classList.remove('tail'); });
@@ -520,6 +585,256 @@ function retail(col){ var bs=col.querySelectorAll('.b');
 /* [位置:phone-bubble.js·bubbleRO] [气泡尺寸监听] [流式打字气泡渐高、换行时 RO 触发重画；key 缓存保证同尺寸不重复换图] [注释时间 2026-11-02] */
 var bubbleRO=window.ResizeObserver?new ResizeObserver(function(es){ es.forEach(function(e){ redraw(e.target); }); }):null;
 function adoptB(b){ if(!b||b.nodeType!==1||!b.classList.contains('b')) return; if(b.closest('.tkmin')) return; if(bubbleRO) bubbleRO.observe(b); redraw(b); }
+
+/* ---------- 输入框 DIY 渲染引擎（2026-11-26：删旧三选预设，默认跟随 AI 气泡底色/透明度/模糊度/字体色；支持全包边/笔直短下划线/上下线 × 单线/虚线/波浪/双线、粗细/疏密/透明度/颜色、实色/20款图案/透明度/模糊度、文字与按钮色自适应，左侧按钮与输入框统一底色材质，真机与预览完全同源） ---------- */
+var IBVER=0, IBSM=8;
+function lookIb(){
+  function g(k,d){ var v=lkGet(k); return v==null?d:v; }
+  var custom=!!g('ibCustom',0);
+  var r=+g('ibr',21); if(isNaN(r)) r=21; r=Math.max(0,Math.min(32,r));
+  var h=+g('ibh',44); if(isNaN(h)) h=44; h=Math.max(38,Math.min(64,h));
+  var sh=+g('ibSh',8); if(isNaN(sh)) sh=8; sh=Math.max(0,Math.min(60,sh));
+  if(!custom){
+    var aiA=+g('aiA',100); if(isNaN(aiA)) aiA=100; aiA=Math.max(0,Math.min(100,aiA));
+    var aiBl=+g('aiBl',0); if(isNaN(aiBl)) aiBl=0; aiBl=Math.max(0,Math.min(28,aiBl));
+    var aiSh=+g('aiSh',16); if(isNaN(aiSh)) aiSh=16;
+    var aiLs=String(g('aiLs','none'));
+    var hasF=(aiLs==='solid'||aiLs==='dash'||aiLs==='wave');
+    var bm='full', ls=hasF?aiLs:'solid';
+    var lw=hasF?Math.max(0.5,Math.min(4,+g('aiLw',1)||1)):0.5;
+    var ld=Math.max(10,Math.min(100,+g('aiLd',50)||50));
+    var lo=hasF?Math.max(0,Math.min(100,+g('aiLo',100))):18;
+    var lc=hasF?String(g('aiLc','')||''):'';
+    var bt=lookBG('ai'), pat=String(g('aiPat','none'));
+    var patG=String(g('aiPatG','')||''), patS=Math.max(10,Math.min(44,+g('aiPatS',16)||16));
+    var patO=Math.max(0,Math.min(100,+g('aiPatO',100)));
+    var patC=String(g('aiPatC','')||'');
+    return {
+      custom:false, r:r, h:h, sh:Math.min(40,Math.round(aiSh*0.6)), plus:'sync',
+      bm:bm, ls:ls, lw:lw, ld:ld, lo:lo, lc:lc,
+      bgType:bt, bg:eff('ai'), a:aiA, bl:aiBl,
+      pat:pat, patG:patG, patS:patS, patO:patO, patC:patC,
+      ink:String(g('ibInk','')||''), btnInk:String(g('ibBtnInk','')||'')
+    };
+  }
+  var bm2=String(g('ibBm','full')), ls2=String(g('ibLs','solid')), bt2=String(g('ibBgType','')), pat2=String(g('ibPat','none'));
+  if(!/^(none|full|line|tb)$/.test(bm2)) bm2='full';
+  if(!/^(solid|dash|wave|double)$/.test(ls2)) ls2='solid';
+  if(bt2!=='pat'&&bt2!=='solid') bt2=(pat2&&pat2!=='none')?'pat':'solid';
+  var lw2=+g('ibLw',0.5); if(isNaN(lw2)) lw2=0.5; lw2=Math.max(0.5,Math.min(4,lw2));
+  var ld2=+g('ibLd',50); if(isNaN(ld2)) ld2=50; ld2=Math.max(10,Math.min(100,ld2));
+  var lo2=+g('ibLo',14); if(isNaN(lo2)) lo2=14; lo2=Math.max(0,Math.min(100,lo2));
+  var a2=+g('ibA',62); if(isNaN(a2)) a2=62; a2=Math.max(0,Math.min(100,a2));
+  var bl2=+g('ibBl',0); if(isNaN(bl2)) bl2=0; bl2=Math.max(0,Math.min(28,bl2));
+  var ps2=+g('ibPatS',22); if(isNaN(ps2)) ps2=22; ps2=Math.max(10,Math.min(44,ps2));
+  var po2=+g('ibPatO',100); if(isNaN(po2)) po2=100; po2=Math.max(0,Math.min(100,po2));
+  return {
+    custom:true, r:r, h:h, sh:sh, plus:'sync',
+    bm:bm2, ls:ls2, lw:lw2, ld:ld2, lo:lo2, lc:String(g('ibLc','')||''),
+    bgType:bt2, bg:String(g('ibBg','')||''), a:a2, bl:bl2,
+    pat:pat2, patG:String(g('ibPatG','')||''), patS:ps2, patO:po2, patC:String(g('ibPatC','')||''),
+    ink:String(g('ibInk','')||''), btnInk:String(g('ibBtnInk','')||'')
+  };
+}
+function ibUnderHex(){
+  var t=bgTint();
+  if(t&&t.bot){ var b=rgbTintToHex(t.bot); if(b) return b; }
+  return darkBg()?'#151925':'#eef2f9';
+}
+function ibBaseCol(I){
+  if(I.bg&&parseHex(I.bg)) return I.bg;
+  return eff('ai');
+}
+function ibEffSurfaceHex(){
+  var I=lookIb(), under=ibUnderHex(), base=ibBaseCol(I);
+  if(I.bgType==='pat'&&I.pat!=='none'){
+    if(I.pat==='gen'&&I.patG){
+      var gg=genParse(I.patG), pbg=(gg&&gg.bg)||base, pop=(gg&&gg.op!=null)?(gg.op/100):1;
+      return hexMix(under,pbg,Math.max(0.25,Math.min(1,pop)));
+    }
+    return hexMix(under,base,0.85);
+  }
+  return hexMix(under,base,I.a/100);
+}
+function ibBorderHex(I,surfHex){
+  if(I.lc&&parseHex(I.lc)) return I.lc;
+  if(I.bg&&parseHex(I.bg)&&(I.bgType==='pat'||I.a>18)) return frameInk(I.bg);
+  var rgb=parseHex(surfHex);
+  return (rgb&&relLum(rgb)<=0.36)?'#eef2ff':'#2a3042';
+}
+function ibAutoBtnHex(surfHex){
+  var aiInk=String(lkGet('aiInk')||'');
+  if(aiInk&&parseHex(aiInk)) return aiInk;
+  return inkOf(effSurfaceHex('ai'));
+}
+function ibPlusIsBare(I){
+  return true;
+}
+function ibRectPath(x0,y0,x1,y1,r,ls,lw,ld){
+  var w=Math.max(2,x1-x0), h=Math.max(2,y1-y0);
+  var cr=Math.max(0,Math.min(w/2,h/2,r));
+  if(ls==='wave'){
+    var k=ldK(ld||50), step=Math.max(8,20/k), amp=1.15+lw*0.58;
+    var rc=Math.max(3,Math.min(w/2-1,h/2-1,cr));
+    var corner='A'+sf(rc)+' '+sf(rc)+' 0 0 1 ';
+    var wT=Math.max(0,w-2*rc), hS=Math.max(0,h-2*rc);
+    var nT=wT>4?Math.max(2,Math.round(wT/step)):0, nS=hS>4?Math.max(1,Math.round(hS/step)):0;
+    return 'M'+sf(x0+rc)+' '+sf(y0)
+      +(nT?waveSeg(x0+rc,y0,x1-rc,y0,amp,nT):'H'+sf(x1-rc))
+      +corner+sf(x1)+' '+sf(y0+rc)
+      +(nS?waveSeg(x1,y0+rc,x1,y1-rc,amp,nS):'V'+sf(y1-rc))
+      +corner+sf(x1-rc)+' '+sf(y1)
+      +(nT?waveSeg(x1-rc,y1,x0+rc,y1,amp,nT):'H'+sf(x0+rc))
+      +corner+sf(x0)+' '+sf(y1-rc)
+      +(nS?waveSeg(x0,y1-rc,x0,y0+rc,amp,nS):'V'+sf(y0+rc))
+      +corner+sf(x0+rc)+' '+sf(y0)+'Z';
+  }
+  if(cr<=0.2) return 'M'+sf(x0)+' '+sf(y0)+'H'+sf(x1)+'V'+sf(y1)+'H'+sf(x0)+'Z';
+  var c2='A'+sf(cr)+' '+sf(cr)+' 0 0 1 ';
+  return 'M'+sf(x0+cr)+' '+sf(y0)+'H'+sf(x1-cr)+c2+sf(x1)+' '+sf(y0+cr)+'V'+sf(y1-cr)+c2+sf(x1-cr)+' '+sf(y1)+'H'+sf(x0+cr)+c2+sf(x0)+' '+sf(y1-cr)+'V'+sf(y0+cr)+c2+sf(x0+cr)+' '+sf(y0)+'Z';
+}
+function drawIbEl(el){
+  if(!el||el.nodeType!==1) return;
+  if(el.closest&&el.closest('.tkmin')) return;
+  var I=lookIb();
+  var isPlus=el.classList.contains('plus')||el.classList.contains('lk-plus');
+  var inMulti=isPlus&&!!(el.closest&&el.closest('.field.multi'));
+  var needSvg=I.bm==='full'&&I.lo>0&&(I.ls==='dash'||I.ls==='wave'||I.ls==='double')&&!(isPlus&&(inMulti||ibPlusIsBare(I)));
+  if(!needSvg){
+    if(el._ibKey){ el._ibKey=null; el.style.removeProperty('--ib-fr'); el.classList.remove('ib-framed'); el.classList.remove('ib-wave'); }
+    return;
+  }
+  var w=el.offsetWidth, h=el.offsetHeight; if(!w||!h) return;
+  var surf=ibEffSurfaceHex(), bcol=ibBorderHex(I,surf), base=ibBaseCol(I);
+  var r=isPlus?Math.min(w,h)/2:Math.min(w/2,h/2,I.r);
+  var patOn=I.bgType==='pat'&&I.pat!=='none';
+  var key=IBVER+'|'+(isPlus?'p':'f')+w+'x'+h+'r'+r+'ls'+I.ls+'lw'+I.lw+'ld'+I.ld+'lo'+I.lo+'c'+bcol+(I.ls==='wave'?(patOn?'P'+I.pat+I.patS+I.patG+I.patO+I.patC:'S'+base+'a'+I.a):'');
+  if(el._ibKey===key) return;
+  el._ibKey=key;
+  var W=w+IBSM*2, H=h+IBSM*2;
+  var x0=IBSM+I.lw/2+0.2, y0=IBSM+I.lw/2+0.2, x1=IBSM+w-I.lw/2-0.2, y1=IBSM+h-I.lw/2-0.2;
+  var rc=Math.max(0,r-I.lw/2);
+  var svg='';
+  if(I.ls==='wave'){
+    var dW=ibRectPath(x0,y0,x1,y1,rc,'wave',I.lw,I.ld);
+    var defs='', fillAttr=' fill="'+base+'" fill-opacity="'+(I.a/100)+'"';
+    if(patOn){
+      var T=I.pat==='gen'?Math.max(10,Math.min(44,I.patS)):(I.pat==='stripe'?Math.min(44,Math.round(I.patS*1.5)):I.patS);
+      var gg=I.pat==='gen'?genParse(I.patG):null, pbase=I.patC||base;
+      var tile=((gg&&gg.bg)?'':'<rect width="'+T+'" height="'+T+'" fill="'+base+'"/>')+(I.pat==='gen'?genTile(I.patG,T,pbase):patTile(I.pat,T,pbase,I.patO/100));
+      defs='<defs><pattern id="ibp" width="'+T+'" height="'+T+'" patternUnits="userSpaceOnUse">'+tile+'</pattern></defs>';
+      fillAttr=' fill="url(#ibp)"';
+    }
+    svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+W+'" height="'+H+'" viewBox="0 0 '+W+' '+H+'">'+defs+'<path d="'+dW+'"'+fillAttr+' stroke="'+bcol+'" stroke-width="'+I.lw+'" stroke-opacity="'+(I.lo/100)+'"/></svg>';
+    el.style.setProperty('--ib-fr','url("data:image/svg+xml,'+encodeURIComponent(svg)+'")');
+    el.classList.add('ib-framed'); el.classList.add('ib-wave');
+    return;
+  }
+  el.classList.remove('ib-wave');
+  if(I.ls==='double'){
+    var lw2=Math.max(0.75,sf(I.lw*0.72)), gap=Math.max(2.4,sf(lw2*2.3));
+    var d1=ibRectPath(IBSM+lw2/2+0.2,IBSM+lw2/2+0.2,IBSM+w-lw2/2-0.2,IBSM+h-lw2/2-0.2,Math.max(0,r-lw2/2),'solid',lw2,I.ld);
+    var d2=ibRectPath(IBSM+lw2/2+0.2+gap,IBSM+lw2/2+0.2+gap,IBSM+w-lw2/2-0.2-gap,IBSM+h-lw2/2-0.2-gap,Math.max(0,r-lw2/2-gap),'solid',lw2,I.ld);
+    svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+W+'" height="'+H+'" viewBox="0 0 '+W+' '+H+'"><path d="'+d1+' '+d2+'" fill="none" stroke="'+bcol+'" stroke-width="'+lw2+'" stroke-opacity="'+(I.lo/100)+'"/></svg>';
+  } else {
+    var dD=ibRectPath(x0,y0,x1,y1,rc,'solid',I.lw,I.ld);
+    var dk=ldK(I.ld), da=sf(Math.max(1.8,5.5/dk))+' '+sf(Math.max(1.4,4.2/dk));
+    svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+W+'" height="'+H+'" viewBox="0 0 '+W+' '+H+'"><path d="'+dD+'" fill="none" stroke="'+bcol+'" stroke-width="'+I.lw+'" stroke-opacity="'+(I.lo/100)+'" stroke-dasharray="'+da+'" stroke-linecap="round"/></svg>';
+  }
+  el.style.setProperty('--ib-fr','url("data:image/svg+xml,'+encodeURIComponent(svg)+'")');
+  el.classList.add('ib-framed');
+}
+var ibRO=window.ResizeObserver?new ResizeObserver(function(es){ es.forEach(function(e){ drawIbEl(e.target); }); }):null;
+function adoptIb(el){
+  if(!el||el.nodeType!==1||el._ibWatched) return;
+  el._ibWatched=1;
+  if(ibRO) ibRO.observe(el);
+  if(window.MutationObserver&&el.classList.contains('field')){
+    new MutationObserver(function(){
+      drawIbEl(el);
+      var p=el.parentNode&&el.parentNode.querySelector('.plus');
+      if(p) drawIbEl(p);
+    }).observe(el,{attributes:true,attributeFilter:['class']});
+  }
+  drawIbEl(el);
+}
+function ibWatch(root){
+  var scope=root||document;
+  var els=scope.querySelectorAll('.tk:not(.tkmin) .composer .field,.tk:not(.tkmin) .composer .plus,.lk-pv .lk-ibw .field,.lk-pv .lk-ibw .lk-plus');
+  Array.prototype.forEach.call(els,adoptIb);
+}
+function ibRedrawAll(){
+  var els=document.querySelectorAll('.tk:not(.tkmin) .composer .field,.tk:not(.tkmin) .composer .plus,.lk-pv .lk-ibw .field,.lk-pv .lk-ibw .lk-plus');
+  Array.prototype.forEach.call(els,function(el){ adoptIb(el); drawIbEl(el); });
+}
+function applyIbVars(){
+  var I=lookIb(), rs=document.documentElement.style;
+  var under=ibUnderHex(), base=ibBaseCol(I), surf=ibEffSurfaceHex();
+  var bcol=ibBorderHex(I,surf), barePlus=ibPlusIsBare(I);
+  var effInk=I.ink||(I.custom?inkOf(surf):ibAutoBtnHex(surf));
+  var effSendInk=I.btnInk||ibAutoBtnHex(surf);
+  var effPlusInk=I.btnInk||ibAutoBtnHex(surf);
+  var pureLine=(I.bm!=='full'&&I.bgType==='solid'&&I.a===0);
+  var effSh=pureLine?0:(I.sh/100);
+  rs.setProperty('--ibr',I.r+'px');
+  rs.setProperty('--ibh',I.h+'px');
+  rs.setProperty('--ib-c',base);
+  rs.setProperty('--ib-a',String(I.bgType==='pat'&&I.pat!=='none'?0:I.a));
+  rs.setProperty('--ib-cat-a',String(I.bgType==='pat'&&I.pat!=='none'?I.patO:I.a));
+  rs.setProperty('--ib-bl',I.bl+'px');
+  rs.setProperty('--ib-sh',String(effSh));
+  rs.setProperty('--ib-ink',effInk);
+  rs.setProperty('--ib-sendink',effSendInk);
+  rs.setProperty('--ib-plusink',effPlusInk);
+  rs.setProperty('--ib-lw',I.lw+'px');
+  rs.setProperty('--ib-lc',bcol);
+  rs.setProperty('--ib-lo',String(I.lo));
+  if(I.bgType==='pat'&&I.pat!=='none'){
+    var T=I.pat==='gen'?Math.max(10,Math.min(44,I.patS)):(I.pat==='stripe'?Math.min(44,Math.round(I.patS*1.5)):I.patS);
+    var gg=I.pat==='gen'?genParse(I.patG):null, pbase=I.patC||base;
+    var tile=((gg&&gg.bg)?'':'<rect width="'+T+'" height="'+T+'" fill="'+base+'"/>')+(I.pat==='gen'?genTile(I.patG,T,pbase):patTile(I.pat,T,pbase,I.patO/100));
+    var psvg='<svg xmlns="http://www.w3.org/2000/svg" width="'+T+'" height="'+T+'" viewBox="0 0 '+T+' '+T+'">'+tile+'</svg>';
+    rs.setProperty('--ib-pat','url("data:image/svg+xml,'+encodeURIComponent(psvg)+'")');
+    rs.setProperty('--ib-pat-sz',T+'px '+T+'px');
+  } else {
+    rs.removeProperty('--ib-pat');
+    rs.removeProperty('--ib-pat-sz');
+  }
+  if((I.bm==='line'||I.bm==='tb')&&(I.ls==='dash'||I.ls==='wave')){
+    var lsvg='', tw=12, th=6, op=I.lo/100;
+    if(I.ls==='dash'){
+      var dk2=ldK(I.ld), d1=Math.max(2.5,sf(6/dk2)), g1=Math.max(2.2,sf(4.6/dk2));
+      tw=sf(d1+g1); th=Math.max(4,Math.ceil(I.lw+2));
+      var cy=sf(th/2), xA=sf(I.lw/2+0.2), xB=sf(Math.max(xA+0.8,d1-I.lw/2));
+      lsvg='<svg xmlns="http://www.w3.org/2000/svg" width="'+tw+'" height="'+th+'" viewBox="0 0 '+tw+' '+th+'"><line x1="'+xA+'" y1="'+cy+'" x2="'+xB+'" y2="'+cy+'" stroke="'+bcol+'" stroke-opacity="'+op+'" stroke-width="'+I.lw+'" stroke-linecap="round"/></svg>';
+    } else {
+      var dk3=ldK(I.ld), amp2=1.1+I.lw*0.52;
+      tw=Math.max(8,Math.round(20/dk3)); th=Math.max(6,Math.ceil(amp2*2+I.lw*2+2));
+      var cy2=sf(th/2);
+      lsvg='<svg xmlns="http://www.w3.org/2000/svg" width="'+tw+'" height="'+th+'" viewBox="0 0 '+tw+' '+th+'"><path d="M0 '+cy2+' Q'+sf(tw*0.25)+' '+sf(cy2-amp2)+' '+sf(tw*0.5)+' '+cy2+' Q'+sf(tw*0.75)+' '+sf(cy2+amp2)+' '+tw+' '+cy2+'" fill="none" stroke="'+bcol+'" stroke-opacity="'+op+'" stroke-width="'+I.lw+'" stroke-linecap="round"/></svg>';
+    }
+    rs.setProperty('--ib-line-svg','url("data:image/svg+xml,'+encodeURIComponent(lsvg)+'")');
+    rs.setProperty('--ib-line-sz',tw+'px '+th+'px');
+    rs.setProperty('--ib-line-h',th+'px');
+  } else {
+    rs.removeProperty('--ib-line-svg');
+    rs.removeProperty('--ib-line-sz');
+    rs.removeProperty('--ib-line-h');
+  }
+  var D=P.D||document.getElementById('device');
+  if(D){
+    var waveBox=(I.bm==='full'&&I.ls==='wave'&&I.lo>0);
+    D.classList.toggle('ibbl',I.bl>0&&!waveBox);
+    D.classList.toggle('ibpat',I.bgType==='pat'&&I.pat!=='none'&&!waveBox);
+    D.setAttribute('data-ib-bm',I.bm);
+    D.setAttribute('data-ib-ls',I.ls);
+    D.setAttribute('data-ib-plus',barePlus?'bare':'sync');
+    D.removeAttribute('data-ib');
+  }
+  IBVER++;
+  ibRedrawAll();
+}
+applyVars();
 
 P.bubble={
   DEF:DEF,
@@ -538,7 +853,7 @@ P.bubble={
   /* [位置:phone-bubble.js·palOf] [背景预设的配套气泡色] [选背景时 phone-pages.js·bgPick 取来一起设；空串=默认色；自己的照片/未知返回 null=不动] [注释时间 2026-10-30；10-31 改指 bgPick] */
   palOf:function(k){ if(k==='') return {me:DEF.me,ai:DEF.ai}; return BG[k]&&BG[k][2]?{me:BG[k][2].me,ai:BG[k][2].ai}:null; },
   /* [位置:phone-bubble.js·bsOf] [背景预设的配套形状档] [批5 E3：BG 表某款 [2] 里显式配了 bs（def/sms/hsq/tailsvg）才返回该档，没配返回 null＝切背景不碰形状（用户自己调的形状档保留，不能因为换背景被打回默认）。phone-pages.js·bgPick 取来一起设；配了档的背景切过去形状跟着换（用户当初报的「切背景形状没跟着变」就是给配了档的背景准备的）。11-17 产品确定搭配表先全不配（四款四样被她否了，该她定），要配就在该款 [2] 加 bs:'档名' 一处即可] [注释时间 2026-11-17] */
-  bsOf:function(k){ var o=BG[k]&&BG[k][2], b=o&&o.bs; return (b==='def'||b==='sms'||b==='hsq'||b==='tailsvg')?b:null; },
+  bsOf:function(k){ var o=BG[k]&&BG[k][2], b=o&&o.bs; return (b==='def'||b==='sms'||b==='tailsvg')?b:null; },
   /* 自己的照片当背景：调用方（sticker-cropper 裁剪输出，原 phone-pages.js shrink 已删）已缩到长边 1280 的 JPEG；优先传服务器存 URL，传不上才存 dataURL，太大存不下就报错 */
   setBgImage:function(url){
     if(!drafting()){ try{ P.chatTheme.bgimgSet(url); }catch(e){ throw new Error('照片太大，存不下'); } }   /* [2026-11-14 收拢] 背景照片写统一存储 bgimg 段，配额不足照旧报「照片太大」 */
@@ -571,7 +886,7 @@ P.bubble={
     }); }).observe(list,{childList:true,attributes:true,attributeFilter:['class'],subtree:true});
   },
   /* [位置:phone-bubble.js·lookBS] [形状档判定出口] [phone-talk.js·bsHold 要按当前档分流输出方式（SVG尾档=三点憋到收尾），判定逻辑收拢在本文件一份，talk 侧经 P.bubble.lookBS 调] [注释时间 2026-11-02] */
-  lookBS:lookBS, lookBG:lookBG,
+  lookBS:lookBS, lookBG:lookBG, smartInk:inkOf, smartInkList:smartInkList, effSurface:effSurfaceHex,
   /* [位置:phone-bubble.js·P.bubble.lookAlphaChanged] [气泡透明度变了要重画] [2026-11-05：尾巴档底色的 alpha 烘在形状 SVG 里（fill-opacity），CSS 变量改了不会自动重画 SVG，所以透明度滑杆变化时要显式重画。def/sms 档底色走 CSS color-mix 不用重画，但重画也无害（key 不变就零成本）] [注释时间 2026-11-05] */
   lookAlphaChanged:function(){ var all=document.querySelectorAll('.b'); Array.prototype.forEach.call(all,function(b){ b._shapeKey=null; svgShape(b); }); },
   /* [位置:phone-bubble.js·P.bubble 底图接口] [成品底图给设置页用] [GEN=20 款清单、genParse/genStr=参数串读写、genDef=按 id 取默认、genTile/patURI=画 tile 与缩略图；设置页只经这里拿，不自己拼 SVG] [注释时间 2026-11-05] */
@@ -582,7 +897,8 @@ P.bubble={
   lookFrameChanged:function(){ FVER++; var all=document.querySelectorAll('.b'); Array.prototype.forEach.call(all,drawFrame); },
   /* [位置:phone-bubble.js·lookPatChanged] [图案参数变更重画] [密度/样式/颜色：PVER++ 全量 redraw——def 档 --pat key 含 PVER、tailsvg 形状图 key 含 PVER+图案参数，都失效重画；线框 key 不含 PVER 零成本] [注释时间 2026-11-02] */
   lookPatChanged:function(){ PVER++; applyVars(); var all=document.querySelectorAll('.b'); Array.prototype.forEach.call(all,redraw); },
-  /* [位置:phone-bubble.js·pvShape] [设置页预览气泡绘制] [预览不在聊天页 watch 里（子页随时重渲染），外观页 paint 时手动跑一遍] [注释时间 2026-11-02] */
-  pvShape:function(host){ if(host) Array.prototype.forEach.call(host.querySelectorAll('.lk-pv .b'),redraw); }
+  ibRefresh:function(){ applyIbVars(); }, ibWatch:ibWatch, ibEffSurface:ibEffSurfaceHex, ibUnderSurface:ibUnderHex, ibAutoBtnHex:ibAutoBtnHex,
+  /* [位置:phone-bubble.js·pvShape] [设置页预览气泡与输入框同步绘制] [预览不在聊天页 watch 里（子页随时重渲染），外观页 paint 时手动跑一遍] [注释时间 2026-11-02；2026-11-26 补输入框 ibWatch] */
+  pvShape:function(host){ if(host){ Array.prototype.forEach.call(host.querySelectorAll('.lk-pv .b'),redraw); ibWatch(host); Array.prototype.forEach.call(host.querySelectorAll('.lk-pv .lk-ibw .field,.lk-pv .lk-ibw .lk-plus'),drawIbEl); } }
 };
 })();

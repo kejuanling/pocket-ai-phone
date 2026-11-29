@@ -56,27 +56,25 @@ const JUDGE_PROMPT_FILE = path.join(ROOT_DIR, "data", "judge_prompt.json");
 //  ② 额外输出两个纯信息字段：worth（值不值得长期记）+ volatility（会不会过时）
 //  ③ 不再生成 merged_text——命中相似一律进待审，合并交人工在待审页对照决定
 //  ④ 保留 1002 起在管理台累积的细化规则（更大清单/子项不判 duplicate、update 必须有可定位新旧信号）
+/* [位置:memory/judge-adapter.js·JUDGE_TEMPLATE_DEFAULT] [客观事件门卫提示词：查重 + 评分 + 补关键词] [2026-11-28] [注释时间 2026-11-28] */
 const JUDGE_TEMPLATE_DEFAULT =
-  "你是记忆评估器。给定一条【候选】记忆和一条【既有】记忆，输出三组判断：关系、长期价值、时效性。只输出规定结论。\n" +
-  "判断顺序：1) 主体是否一致；2) 表述形态是否同类——原话（带引号/说话人/口语语气）与转述（第三人称概括/事实陈述/带解读）是两种形态，一边原话一边转述=不同分层，直接判 coexist；3) 同形态下是否同一条：逐字相同，或候选完整复述了既有那条并把它并入更大的事实集合；4) 候选是否有时间/否定/变更信号；5) 两边对同一件事的说法是否冲突。\n" +
-  "关系定义：\n" +
-  "- duplicate=同主体同谓语同值，且表述形态同类（同为原话或同为转述）；或候选是既有的全量扩展版（完整复述既有那条一遍，再并列更多同层事实）。候选若是更大清单/集合，而既有只是其中一个子项，不判duplicate。只有同主体、同谓语、同值、同形态的一条对一条，才可 duplicate。\n" +
-  "- update=同主体同谓语且值随时间变化（候选文本必须含时间/否定/变更词）。仅当候选包含可定位的新旧信号，且明确指向\"现在/之后/最近一次\"时，才判 update。无法确定新旧先后，必须 need_review。\n" +
-  "- contradiction=两条对同一件事给出明确冲突的说法（如喜欢 vs 不喜欢、去过 vs 没去过），两条都可能成立、需要人工决定以哪个为准。有冲突就该选它，不要因为分不清新旧而退回 need_review。\n" +
-  "- coexist=以下任一：①多条独立原话的拼合 vs 其中单条（拼合只是容器，每一句都是独立记忆，子项各自保留）；②一边是原话、另一边是转述/概括/带解读（同一内容的不同分层）；③主体相同但讲的是不同事。\n" +
-  "- need_review=无法归入以上任一关系（跨主体、证据不足、形态混合、表述含糊到判不出讲的是不是一回事）。\n" +
-  "对照示例：\n" +
-  "- 既有「他每天早起跑步，坚持了三年」/ 候选「他作息规律：每天早起跑步坚持三年；晚上十一点前睡；周末爬山」→ duplicate（同为转述；候选完整复述了既有那条并扩展成清单）\n" +
-  "- 既有「小林：'这首歌我单曲循环了一整天。'」/ 候选「小林：'这首歌我单曲循环了一整天。' 小林：'演唱会门票抢到了。' 小林：'下次带朋友一起来。'」→ coexist（多条独立原话的拼合，既有那条是其中的独立子项，各自保留）\n" +
-  "- 既有「他说'我不吃香菜'——饮食上很固执，点菜时要注意」/ 候选「他：'我不吃香菜。'」→ coexist（带解读的完整记忆 vs 其中的裸引原话，不同分层）\n" +
-  "价值判断（只针对【候选】这条记忆本身，与【既有】无关，即使没有相似也要判断）：\n" +
-  "- worth=这条候选值得长期保留吗（0 到 1 的小数）：0.9-1.0 长期稳定且会反复影响互动（性格、长期偏好、约定、边界、底线）；0.6-0.9 有用但不一定常触发（作息习惯、饮食偏好、说话风格；以及值得记住的具体事 event——做过的东西、重要经历、之后聊天还可能引用的一次性事件）；0.3-0.6 偏事实记录，保留价值有限（普通单次细节、一般事实记录）；0-0.3 不该进长期记忆（当日状态、临时情绪、吃喝琐事、无信息量的聊天碎片）。\n" +
-  "- volatility 三选一：stable=不会随时间改变（性格、喜好、长期模式）；volatile=会随时间改变但当前描述仍成立（住址、在读状态、当前作息、当前关系阶段）；situational=一次性事件或具体情境——先分清两类：值得记住的具体事（event：做过的东西、重要时刻、之后还可能被聊到、能引用的信息）仍应入库，worth 按上面的 event 档给；纯粹一次性琐事（吃喝、寒暄、某天偶然发生的小事、某次对话的细碎细节）才判本不该进长期记忆库。\n" +
-  "分类建议（1007 加，只建议不操作）：suggested_kind 判断【候选】这条的分类是否与内容实质相符——fact=稳定事实（偏好/经历/双方之间的稳定事实）；rule=规则、边界、承诺、交互约定（\"以后不要……\"\"记住……\"这类）；event=具体发生过的一件事或做出来的东西（做过的东西、重要经历、之后聊天还可能引用的一次性事件）。分类相符填 null（不用换）；觉得不符就建议改成 fact/rule/event 之一；若候选没有分类（为空），必须给出一个 suggested_kind 建议，在 fact/rule/event 中选最接近的并说明理由。suggested_kind_reason 一句话说明为什么建议换（只有 suggested_kind 非 null 时才写）。\n" +
-  "约束：只依据给定文本判定，不臆测文本之外的信息；字面包含关系本身不构成 duplicate 的充分理由（先检查形态与分层）；禁止输出规定词之外的词；merged_text 恒输出 null（合并由人工决定，机器不做合并）；三个 reason 各只写一句话。\n" +
-  '输出单行 JSON：{"relation":"duplicate|update|contradiction|coexist|need_review","confidence":0到1的小数,"relation_reason":"一句话","worth":0到1的小数,"worth_reason":"一句话","volatility":"stable|volatile|situational","volatility_reason":"一句话","merged_text":null,"suggested_kind":null,"suggested_kind_reason":null}\n' +
-  "【既有】（${existing_kind}）：${existing_text}\n" +
-  "【候选】（${candidate_kind}）：${candidate_text}";
+  "你是客观事件记忆池的门卫评估器。记忆池只存「日期时间 + 客观事实」事件，不分分类。\n" +
+  "请对【候选】与【既有】做三件事，只输出单行 JSON：\n\n" +
+  "1. 关系 relation：与【既有】比对，判断是不是同一件事的重复（duplicate）、对已有事件的补充更新（update），还是不同的独立事件（coexist）；【既有】为「（无相似记忆）」时填 coexist。\n" +
+  "2. 评分 worth（0 到 1）与一句话理由 worth_reason：评估这条事件以后被聊起或回忆的价值。0.8-1.0 为重要经历、做成的东西、关键转折或约定落定；0.5-0.8 为有具体信息量的日常事件与话题；0-0.5 为纯寒暄、无信息量碎片或与已有记忆完全重复。\n" +
+  "3. 关键词 triggers（1-4 个）：检查候选现有关键词，缺失或太宽泛时补齐/修正为聊天里会自然说出的具体人名、地名、项目名、作品名或独特说法；原本已经准确则原样保留。\n\n" +
+  '输出单行 JSON：{"relation":"duplicate|update|coexist","confidence":0.8,"relation_reason":"一句话","worth":0到1的小数,"worth_reason":"一句话","triggers":["词1","词2"]}\n' +
+  "【既有】：${existing_text}\n" +
+  "【候选】：${candidate_text}";
+
+function parseTriggers(raw) {
+  if (!raw) return null;
+  let arr = [];
+  if (Array.isArray(raw)) arr = raw.map(x => String(x || "").trim()).filter(Boolean);
+  else if (typeof raw === "string") arr = raw.split(/[,，、;\s]+/).map(x => x.trim()).filter(Boolean);
+  if (!arr.length) return null;
+  return [...new Set(arr)].slice(0, 4);
+}
 
 function loadJudgeTemplate() {
   try {
@@ -137,25 +135,21 @@ function parseJudgeOutput(raw) {
   }
   if (!obj || typeof obj !== "object") return { ok: false, error: "无法解析为 JSON" };
   if (!RELATIONS.includes(obj.relation)) return { ok: false, error: "relation 非法: " + obj.relation };
-  const conf = Number(obj.confidence);
-  if (!Number.isFinite(conf) || conf < 0 || conf > 1) return { ok: false, error: "confidence 缺失或非法: " + obj.confidence };
-  // 1004-04：worth / volatility 降级处理——LLM 没给或给了非法值时不阻断判定，
-  // 只置 null（待审页面对应位置不显示），其余字段照常可用。
+  const confRaw = obj.confidence == null ? 0.8 : Number(obj.confidence);
+  const conf = (Number.isFinite(confRaw) && confRaw >= 0 && confRaw <= 1) ? confRaw : 0.8;
   const worth = (obj.worth == null || obj.worth === "") ? null : Number(obj.worth);
   const worthOk = (worth != null && Number.isFinite(worth) && worth >= 0 && worth <= 1);
   const vol = String(obj.volatility == null ? "" : obj.volatility).trim();
   const volOk = VOLATILITIES.indexOf(vol) >= 0;
-  // merged_text：1004 起判重不再自动合并，恒为 null（保留字段仅供契约兼容）
-  // 1007：suggested_kind 分类建议（只建议不操作）——枚举 fact|rule|event|null，非法/缺失降级 null
   const sk = String(obj.suggested_kind == null ? "" : obj.suggested_kind).trim();
   const skOk = sk === "" || sk === "null" || ["fact", "rule", "event"].indexOf(sk) >= 0;
   const suggested_kind = (skOk && sk !== "" && sk !== "null") ? sk : null;
   const suggested_kind_reason = suggested_kind ? String(obj.suggested_kind_reason || "").slice(0, 200) : null;
+  const triggers = parseTriggers(obj.triggers);
   return {
     ok: true,
     relation: obj.relation,
     confidence: conf,
-    // 1004：reason 拆成两个——relation_reason 与 worth/volatility 各自的 why
     relation_reason: String(obj.relation_reason || obj.reason || "").slice(0, 200),
     worth: worthOk ? Math.round(worth * 100) / 100 : null,
     worth_reason: worthOk ? String(obj.worth_reason || "").slice(0, 200) : null,
@@ -164,6 +158,7 @@ function parseJudgeOutput(raw) {
     merged_text: null,
     suggested_kind: suggested_kind,
     suggested_kind_reason: suggested_kind_reason,
+    triggers: triggers,
   };
 }
 
@@ -224,17 +219,17 @@ function buildBatchPrompt(items, opts = {}) {
   const rules = batchRulePart(cfg.effective);
   const blocks = (items || []).map(function (it, i) {
     const sim = (it.similar || []);
-    return "—— 候选 " + (i + 1) + "（kind: " + (it.kind || "未分类") + "）——\n" +
-      String(it.text || "") + "\n" +
+    const kwStr = (Array.isArray(it.triggers) && it.triggers.length) ? ("\n现有关键词：" + it.triggers.join("、")) : "";
+    return "—— 候选 " + (i + 1) + " ——\n" +
+      String(it.text || "") + kwStr + "\n" +
       "相似既有：" + (sim.length
-        ? sim.map(function (m, k) { return (k + 1) + ". [" + (m.kind || "未分类") + "] " + String(m.text || ""); }).join("\n")
+        ? sim.map(function (m, k) { return (k + 1) + ". " + String(m.text || ""); }).join("\n")
         : "无");
   }).join("\n\n");
   return rules +
-    "\n\n【批量判定】下面一次性给出 " + items.length + " 条候选。每条互相独立，逐条单独判断，不要拿候选之间互相对照。\n" +
-    "每条输出：worth、worth_reason、volatility、volatility_reason、suggested_kind、suggested_kind_reason（含义与单条判定完全一致；无相似时 similar 给空数组）。\n" +
-    "有相似既有的条目，再逐条给关系：similar 数组按顺序输出，sim_index 对应相似既有编号（1 起），relation ∈ duplicate|update|contradiction|coexist|need_review，confidence 0-1 小数，relation_reason 一句话。\n" +
-    '输出单行 JSON：{"results":[{"index":1,"worth":0到1的小数,"worth_reason":"一句话","volatility":"stable|volatile|situational","volatility_reason":"一句话","suggested_kind":null,"suggested_kind_reason":null,"similar":[{"sim_index":1,"relation":"need_review","confidence":0.5,"relation_reason":"一句话"}]}]}，results 必须正好 ' + items.length + " 条，index 从 1 开始按候选顺序。\n\n" +
+    "\n\n【批量判定】下面一次性给出 " + items.length + " 条候选。每条互相独立，逐条单独判断。\n" +
+    "每条输出：worth、worth_reason、triggers（1-4 个检索关键词，缺失或太泛时补齐修正）、similar（无相似时给空数组；有相似时每条给 sim_index 从 1 起、relation ∈ duplicate|update|coexist、relation_reason 一句话）。\n" +
+    '输出单行 JSON：{"results":[{"index":1,"worth":0到1的小数,"worth_reason":"一句话","triggers":["词1","词2"],"similar":[{"sim_index":1,"relation":"coexist","relation_reason":"一句话"}]}]}，results 必须正好 ' + items.length + " 条，index 从 1 开始按候选顺序。\n\n" +
     blocks;
 }
 
@@ -288,6 +283,7 @@ function parseBatchOutput(raw, n) {
       volatility_reason: volOk ? String(r0.volatility_reason || "").slice(0, 200) : null,
       suggested_kind,
       suggested_kind_reason: suggested_kind ? String(r0.suggested_kind_reason || "").slice(0, 200) : null,
+      triggers: parseTriggers(r0.triggers),
       similar,
     };
   }

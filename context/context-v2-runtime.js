@@ -396,15 +396,18 @@ async function assembleAndApply(opts) {
     if (_frozenCap) _frozenCap.diaryIds = (built.members && built.members.conversation_continuity) || [];
 
     // relevant_memories 不受多选控制（独立总闸）。
-    // 其余块 key 与多选 key 一一对应（system_instructions / core_identity / long_term_understanding /
-    // conversation_continuity / starred_dialog）。
+    /* [位置:context/context-v2-runtime.js·selected] [notebook 开关展开为目录+置顶笔记，停用两块总结与记忆池关键词] [2026-11-28] [注释时间 2026-11-28] */
     let selected = wantBlocks
       ? built.blocks.filter(function (b) {
           if (!b || !b.key) return true;
           if (b.key === 'relevant_memories') return true;
+          if (b.key === 'core_identity' || b.key === 'long_term_understanding' || b.key === 'memory_keywords') return false;
+          if (b.key === 'notebook_index' || b.key === 'pinned_notes') return wantBlocks.has('notebook') || wantBlocks.has(b.key);
           return wantBlocks.has(b.key);
         })
-      : built.blocks;
+      : built.blocks.filter(function (b) {
+          return !(b && (b.key === 'core_identity' || b.key === 'long_term_understanding' || b.key === 'memory_keywords'));
+        });
     // 1018：首次出现的日记/标星/笔记本登记成员（之后重建只按成员渲染）
     selected = frozenBlocks.finalize(opts.baseDir, opts.sessionId, selected, wantBlocks, _frozenCap, false);
 
@@ -485,7 +488,10 @@ async function assembleAndApply(opts) {
     let keepPresetPinned = false;
     try {
       const _ps = createSessionCfg(opts.baseDir).readPinnedScope(opts.sessionId);
-      if (_ps && _ps.scope && _ps.scope.startsWith('preset:') && _ps.enabled !== false) keepPresetPinned = true;
+      if (_ps && _ps.scope && _ps.scope.startsWith('preset:')) {
+        const presetPinned = require('../lib/preset-pinned');
+        keepPresetPinned = presetPinned.resolveEnabled(opts.baseDir, _ps.scope, _ps.enabled);
+      }
     } catch (e) {}
     blocks = blocks.filter(function (b) {
       return b && (b.key === 'relevant_memories' || (keepPresetPinned && b.key === 'system_instructions'));

@@ -198,10 +198,9 @@ function readSummaryBlocks(dataDir) {
   } catch (e) { return null; }
 }
 
-/* [位置:context/context-v2-shadow.js·readPinnedEntries] [按会话作用域读永久上下文] [11-25：支持预设独立永久上下文与独立开关；preset:<id> 严格只读 data/preset_pinned/<id>.json，空不回退全局；pinned_enabled===false 返回空] [注释时间 2026-11-25] */
+/* [位置:context/context-v2-shadow.js·readPinnedEntries] [按会话作用域读永久上下文] [11-29：取消全局默认 data/pinned.json，且预设会话动态跟随预设最新 perm_on 开关与永久上下文内容，重建快照即生效；未绑定预设或开关关闭返回空] [注释时间 2026-11-29] */
 function readPinnedEntries(dataDir, opts) {
   let pinnedEntries = [];
-  let shadowMap = null;
   try {
     const baseDir = (opts && opts.baseDir) || path.dirname(dataDir);
     let scope = opts && typeof opts.pinnedScope === 'string' ? opts.pinnedScope.trim() : '';
@@ -212,29 +211,15 @@ function readPinnedEntries(dataDir, opts) {
         if (sc) { scope = sc.scope || ''; enabled = sc.enabled; }
       } catch (e) {}
     }
-    if (enabled === false) {
-      return { pinnedEntries: [], map: null };
-    }
     if (scope && scope.startsWith('preset:')) {
       const presetPinned = require('../lib/preset-pinned');
+      const liveEnabled = presetPinned.resolveEnabled(baseDir, scope, enabled);
+      if (!liveEnabled) return { pinnedEntries: [], map: null };
       pinnedEntries = presetPinned.toPinnedEntries(baseDir, scope);
       return { pinnedEntries, map: null };
     }
-    const pinned = JSON.parse(fs.readFileSync(path.join(dataDir, 'pinned.json'), 'utf8'));
-    try {
-      shadowMap = JSON.parse(fs.readFileSync(path.join(dataDir, 'context_v2_pinned_map.json'), 'utf8'));
-      if (!shadowMap || !Array.isArray(shadowMap.entries)) shadowMap = null;
-    } catch (e) { shadowMap = null; }
-    const byId = new Map((shadowMap && Array.isArray(shadowMap.entries) ? shadowMap.entries : []).map(e => [e.pinnedId, e.target]));
-    pinnedEntries = (Array.isArray(pinned) ? pinned : []).map(p => ({
-      id: p && p.id, title: p && p.title, content: p && p.content,
-      order: p && p.order,
-      target: byId.get(p && p.id) || 'retire',
-    }));
-    // 1002-14：按 pinned.order 升序（与 memory-engine.getPinnedMemories 同口径），缺省 0
-    pinnedEntries.sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
   } catch (e) {}
-  return { pinnedEntries, map: shadowMap };
+  return { pinnedEntries: [], map: null };
 }
 
 // 1005-17：相关注入参数从 memory_v2_config.json 的 relevant 段读（管理台可调），塞进 input.config 供 builder 浅覆盖

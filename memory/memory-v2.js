@@ -167,7 +167,8 @@ function _buildEntry(input, cfg) {
   if (!text) throw new Error("text 必填");
   if (text.length > TEXT_MAX) throw new Error(`text 超长（>${TEXT_MAX} 字符）`);
 
-  const kind = input.kind;
+  /* [位置:memory/memory-v2.js·_buildEntry kind默认] [去分类默认event] [2026-11-28：记忆池收口为单一事件池，未传 kind 时默认 event] [注释时间 2026-11-28] */
+  const kind = input.kind || "event";
   if (!KINDS.includes(kind)) throw new Error(`kind 非法: ${kind}（允许 ${KINDS.join("/")}）`);
   // 1007：subject 字段删除——传入值宽容忽略，不再写入新条目
   void input.subject;
@@ -416,11 +417,21 @@ function createStore(opts = {}) {
     if (!fs.existsSync(queuePath)) atomicWriteJson(queuePath, []);
   }
 
+  /* [位置:memory/memory-v2.js·nextSeq/create/get] [记忆自增数字序号 seq] [2026-11-28：记忆字段保留直观序号 id（seq 自增整数），get 同时兼容数字序号与旧 mv2_ id] [注释时间 2026-11-28] */
+  function nextSeq(arr) {
+    let max = 0;
+    for (const e of arr) {
+      if (e && Number.isInteger(e.seq) && e.seq > max) max = e.seq;
+    }
+    return max + 1;
+  }
+
   function create(input) {
     if (readonly) return fail("readonly 模式拒绝写入");
     const v = validateEntry(input, cfg);
     if (!v.ok) return v;
     const rows2 = load();
+    v.entry.seq = nextSeq(rows2);
     rows2.push(v.entry);
     flush(); // 写穿透：V2 数据量小（个位数/天），安全优先于批量
     scheduleVector(v.entry.id); // 2026-09-28：新增即算向量（异步，不阻塞写入）
@@ -431,7 +442,13 @@ function createStore(opts = {}) {
     const idStr = strOrNull(id);
     if (!idStr) return null;
     const r = load();
-    return r.find((e) => e.id === idStr) || null;
+    const byId = r.find((e) => e.id === idStr);
+    if (byId) return byId;
+    if (/^#?\d+$/.test(idStr)) {
+      const seqNum = Number(idStr.replace(/^#/, ""));
+      return r.find((e) => e.seq === seqNum) || null;
+    }
+    return null;
   }
 
   // 过滤项全部可选；排序恒为「最新在前」（数组倒序=插入序倒序，同秒创建也稳定）

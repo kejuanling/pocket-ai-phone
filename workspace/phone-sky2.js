@@ -48,7 +48,7 @@ function loadWx(){
 /* ---------- DOM ---------- */
 var sky=document.createElement('div'); sky.id='sky';
 sky.innerHTML='<i class="sk sk-dawn"></i><i class="sk sk-dusk"></i><i class="sk sk-night"></i><i class="sk sk-wash"></i><i class="sk sk-fog"></i>'+
-  '<i class="sk-breath"></i><i class="sk-sun"><b></b></i><canvas class="sk-lune" width="640" height="640"></canvas><canvas id="skyc"></canvas><i class="sk-flash"></i>';
+  '<i class="sk-breath"></i><i class="sk-sun"><b></b></i><i class="sk-mbg"></i><i class="sk-mbg2"></i><i class="sk-mrim"></i><canvas class="sk-lune" width="640" height="640"></canvas><canvas id="skyc"></canvas><i class="sk-mfade"></i><i class="sk-flash"></i>';
 var anchor=document.getElementById('grain'); D.insertBefore(sky,anchor||D.firstChild);
 /* 有时候有云：几团软软的灰白云慢慢从月亮前面飘过，跟着月亮走（预览版新加） */
 var LC=null, CLOUD=Math.random()<.45;
@@ -61,7 +61,64 @@ if(CLOUD){ LC=document.createElement('i'); LC.className='sk-lcloud'; LC.innerHTM
     '.sk-lcloud b:nth-child(3){width:240px;height:66px;top:104px;--d:150s;--dl:-120s;opacity:.65}'+
     '@keyframes skCloud{0%{transform:translateX(-260px)}100%{transform:translateX(360px)}}#sky.nofx .sk-lcloud{transition:none!important}';
   document.head.appendChild(cs); }
-var L={dawn:sky.querySelector('.sk-dawn'),dusk:sky.querySelector('.sk-dusk'),night:sky.querySelector('.sk-night'),wash:sky.querySelector('.sk-wash'),fog:sky.querySelector('.sk-fog'),sun:sky.querySelector('.sk-sun'),moon:sky.querySelector('.sk-lune'),flash:sky.querySelector('.sk-flash')};
+var L={dawn:sky.querySelector('.sk-dawn'),dusk:sky.querySelector('.sk-dusk'),night:sky.querySelector('.sk-night'),wash:sky.querySelector('.sk-wash'),fog:sky.querySelector('.sk-fog'),sun:sky.querySelector('.sk-sun'),moon:sky.querySelector('.sk-lune'),flash:sky.querySelector('.sk-flash'),mbg:sky.querySelector('.sk-mbg'),mbg2:sky.querySelector('.sk-mbg2'),mrim:sky.querySelector('.sk-mrim'),mfade:sky.querySelector('.sk-mfade')};
+/* [位置:phone-sky2.js·极简仰面天空] [极简主题专属仰视穹顶锁屏：接入实时天气与真实月相，白天中心晴蓝向外柔散、夜晚墨黑展开深靛星穹，氛围参数每次受控随机，前四种天气无块状云，顶部始终无缝融回状态栏原色] [2026-11-27] */
+function isMin(){ return document.documentElement.classList.contains('min-layout'); }
+function isMinDark(){ return document.documentElement.classList.contains('ph-dark')||D.getAttribute('data-theme')==='dark'||(P.appear&&P.appear.isDark?P.appear.isDark():cur.night>.5); }
+var MIN_PAL={
+  clear:  {n:['#09090b','#131a2f','#223258'],d:['#86b8ea','#bad7f3','#f3f3f1']},
+  cloud:  {n:['#09090b','#141824','#232b3e'],d:['#9dbcd9','#c9dceb','#f3f3f1']},
+  drizzle:{n:['#09090b','#111724','#1d283e'],d:['#94b0cd','#c2d3e3','#f3f3f1']},
+  rain:   {n:['#09090b','#0f1522','#1a253b'],d:['#84a0c0','#b5c8dc','#f3f3f1']},
+  thunder:{n:['#09090b','#0e121c','#192136'],d:['#788fae','#aebed0','#f3f3f1']},
+  snow:   {n:['#09090b','#131b2e','#243252'],d:['#9bc0e4','#c9def2','#f3f3f1']},
+  fog:    {n:['#09090b','#151822','#242a38'],d:['#aec6de','#d5e2ee','#f3f3f1']}
+};
+var minAtm={depth:1,fade:20,cel:.85,fx:.85,cx:50,cy:52,wind:1,mDx:-10,mDy:48}, minTgt=null, minBgSlot=0, minDriftAt=20, minDawn=0, minDusk=0, minWx='clear', minInit=false;
+var minStars=[], minRains=[], minBlooms=[], minSnows=[], minFogs=[], minMeteor={on:false,x:0,y:0,vx:0,vy:0,life:0,next:3.5}, minTh={flash:0,x:0,y:0,next:4};
+function mixHex(a,b,t){
+  var ah=a.slice(1), bh=b.slice(1), k=Math.max(0,Math.min(1,t)), out='#';
+  for(var i=0;i<6;i+=2){
+    var av=parseInt(ah.slice(i,i+2),16), bv=parseInt(bh.slice(i,i+2),16);
+    var v=Math.round(av+(bv-av)*k);
+    out+=(v<16?'0':'')+v.toString(16);
+  }
+  return out;
+}
+function minWxKind(e){
+  if(e.thunder>0) return 'thunder';
+  if(e.rain>=.55) return 'rain';
+  if(e.rain>0) return 'drizzle';
+  if(e.snow>0) return 'snow';
+  if(e.fog>=.3) return 'fog';
+  if(e.cloud>=.4) return 'cloud';
+  return 'clear';
+}
+function rollMinAtm(instant){
+  var nx={
+    depth:.80+Math.random()*.40,
+    fade:14+Math.round(Math.random()*12),
+    cel:.62+Math.random()*.38,
+    fx:.62+Math.random()*.50,
+    cx:42+Math.round(Math.random()*16),
+    cy:45+Math.round(Math.random()*14),
+    wind:Math.random()>.5?1:-1,
+    mDx:-36+Math.round(Math.random()*46),
+    mDy:24+Math.round(Math.random()*54)
+  };
+  minTgt=nx;
+  if(instant||!minAtm) minAtm={depth:nx.depth,fade:nx.fade,cel:nx.cel,fx:nx.fx,cx:nx.cx,cy:nx.cy,wind:nx.wind,mDx:nx.mDx,mDy:nx.mDy};
+  else minAtm.wind=nx.wind;
+}
+function ensureMinParts(){
+  if(minInit) return; minInit=true;
+  for(var i=0;i<68;i++) minStars.push({x:Math.random(),y:.10+Math.random()*.74,r:.65+Math.random()*1.45,p:Math.random()*6.28,sp:.6+Math.random()*1.4,c:Math.random()>.72?'210,226,255':'245,246,252'});
+  for(var j=0;j<76;j++) minRains.push({ang:Math.random()*6.283,z:Math.random(),sp:.42+Math.random()*.56,len:.05+Math.random()*.07});
+  for(var k=0;k<6;k++) minBlooms.push({x:.1+Math.random()*.8,y:.18+Math.random()*.72,life:Math.random(),sp:.22+Math.random()*.22,maxR:10+Math.random()*14});
+  for(var m=0;m<56;m++) minSnows.push({ang:Math.random()*6.283,z:Math.random(),sp:.09+Math.random()*.13,wob:Math.random()*6.283,baseR:1.1+Math.random()*2.0});
+  for(var f=0;f<5;f++) minFogs.push({x:Math.random(),y:.22+f*.15,rx:.42+Math.random()*.26,ry:.07+Math.random()*.05,vx:(f%2?1:-1)*(.012+Math.random()*.014)});
+}
+rollMinAtm(true);
 var cv=document.getElementById('skyc'), g=cv.getContext('2d'), W=0,H=0,dpr=1;
 function resize(){ W=D.clientWidth; H=D.clientHeight; dpr=Math.min(2,window.devicePixelRatio||1); cv.width=Math.round(W*dpr); cv.height=Math.round(H*dpr); cv.style.width=W+'px'; cv.style.height=H+'px'; g.setTransform(dpr,0,0,dpr,0,0); }
 resize(); addEventListener('resize',function(){ resize(); seed(); });
@@ -150,8 +207,48 @@ function update(first){
   if(!isN&&night>.55) D.setAttribute('data-night','1'); else if(isN&&night<.42) D.removeAttribute('data-night');
   P.skyReady=true; if(P.appear) P.appear.sync(); /* 小手机外观「跟随时间」读 data-night，见 phone-set.js P.appear */
   D.setAttribute('data-wx',e.rain?'rain':e.snow?'snow':e.fog?'fog':'clear');
+  if(isMin()) applyMinSky(e,dawn,dusk,!first);
   if(first) requestAnimationFrame(function(){ requestAnimationFrame(function(){ sky.classList.remove('nofx'); }); });
   seed();
+}
+var minLastBg='';
+function applyMinSky(e,dawn,dusk,crossfade){
+  ensureMinParts();
+  minWx=minWxKind(e); minDawn=dawn||0; minDusk=dusk||0;
+  var tg=minTgt||minAtm, dk=isMinDark(), pal=MIN_PAL[minWx]||MIN_PAL.clear, k=tg.depth;
+  var newBg, newFade;
+  if(dk){
+    var nMid=mixHex('#09090b',pal.n[1],k), nBot=mixHex('#09090b',pal.n[2],k);
+    newBg='radial-gradient(125% 86% at '+tg.cx+'% 104%,'+nBot+' 0%,'+nMid+' 54%,#09090b 94%)';
+    newFade='linear-gradient(180deg,#09090b 0%,#09090b 3%,transparent '+tg.fade+'%)';
+  } else {
+    var dCen=mixHex('#f3f3f1',pal.d[0],k), dMid=mixHex('#f3f3f1',pal.d[1],k);
+    newBg='radial-gradient(88% 58% at '+tg.cx+'% '+tg.cy+'%,'+dCen+' 0%,'+dMid+' 48%,#f3f3f1 96%)';
+    newFade='linear-gradient(180deg,#f3f3f1 0%,#f3f3f1 3%,transparent '+tg.fade+'%)';
+  }
+  if(newBg!==minLastBg){
+    minLastBg=newBg;
+    if(crossfade&&L.mbg2){
+      if(minBgSlot===0){ L.mbg2.style.background=newBg; void L.mbg2.offsetWidth; L.mbg2.style.opacity='1'; minBgSlot=1; }
+      else { L.mbg.style.background=newBg; void L.mbg.offsetWidth; L.mbg2.style.opacity='0'; minBgSlot=0; }
+    } else {
+      L.mbg.style.background=newBg;
+      if(L.mbg2){ L.mbg2.style.opacity='0'; }
+      minBgSlot=0;
+    }
+  }
+  L.mfade.style.background=newFade;
+  if(dusk>.15){
+    L.mrim.style.background=dk?'radial-gradient(115% 44% at 50% 104%,rgba(196,120,104,'+(dusk*.30).toFixed(3)+'),rgba(112,92,158,'+(dusk*.15).toFixed(3)+') 45%,transparent 74%)':'radial-gradient(115% 44% at 50% 104%,rgba(226,158,136,'+(dusk*.36).toFixed(3)+'),rgba(164,154,202,'+(dusk*.18).toFixed(3)+') 48%,transparent 74%)';
+  } else if(dawn>.15){
+    L.mrim.style.background=dk?'radial-gradient(110% 42% at 50% 104%,rgba(214,152,126,'+(dawn*.22).toFixed(3)+'),transparent 72%)':'radial-gradient(115% 44% at 50% 104%,rgba(246,196,162,'+(dawn*.42).toFixed(3)+'),transparent 72%)';
+  } else {
+    L.mrim.style.background='none';
+  }
+  var moonVis=minWx==='clear'?1:minWx==='cloud'?.65:minWx==='fog'?.45:minWx==='snow'?.42:.14;
+  var mx=Math.max(W*.62,Math.min(W-56,W-70+tg.mDx)), my=Math.max(115,H*.20+tg.mDy);
+  L.moon.style.transform='translate3d('+mx.toFixed(0)+'px,'+my.toFixed(0)+'px,0) scale(.62)';
+  L.moon.style.opacity=dk?(tg.cel*moonVis).toFixed(3):'0';
 }
 
 /* ---------- 粒子：星星 / 雨 / 雪 / 涟漪 ---------- */
@@ -185,7 +282,132 @@ D.addEventListener('pointerdown',function(e){ if(reduce||D.querySelector('.win,.
 D.addEventListener('pointermove',function(e){ return; if(reduce||!e.buttons&&e.pointerType==='mouse') return; if(D.querySelector('.win,.tl-ov')) return; var q=pt(e), now=performance.now(); if(now-lastTR<110||Math.hypot(q.x-lastTX,q.y-lastTY)<22) return; lastTR=now; lastTX=q.x; lastTY=q.y; touchRips.push({x:q.x,y:q.y,t:0,d:1.5,R:rnd(34,52)}); if(touchRips.length>14) touchRips.shift(); },{passive:true,capture:true});
 var T0=performance.now(), last=0;
 var SKYRUN=false;
-function canSky(){ return !document.hidden && !D.classList.contains('app-open'); }
+function canSky(){ return !document.hidden && !D.classList.contains('app-open') && !(isMin()&&document.documentElement.classList.contains('ph-unlocked')); }
+/* [位置:phone-sky2.js·drawMinFrame] [极简仰面天空动画帧：晴夜银河/星穹/流星、日间柔和天顶光晕、细雨大雨放射雨丝与水珠、雷雨云腹微闪、下雪迎面景深雪花、大雾轻纱；前四种天气无块状云] [2026-11-27] */
+function drawMinFrame(dt,tt){
+  ensureMinParts();
+  /* [位置:phone-sky2.js·极简锁屏呼吸缓变] [停留锁屏时每隔 18~25 秒自动换一组新氛围目标值，双层渐变 3.2s 淡入淡出 + 画布参数平滑插值，打开首帧即新不额外等待] [2026-11-27] */
+  if(tt>minDriftAt){
+    minDriftAt=tt+18+Math.random()*7;
+    rollMinAtm(false);
+    applyMinSky(env(),minDawn,minDusk,true);
+  }
+  if(minTgt){
+    var lp=Math.min(1,dt*.42);
+    minAtm.cel+=(minTgt.cel-minAtm.cel)*lp;
+    minAtm.fx+=(minTgt.fx-minAtm.fx)*lp;
+    minAtm.cx+=(minTgt.cx-minAtm.cx)*lp;
+    minAtm.cy+=(minTgt.cy-minAtm.cy)*lp;
+  }
+  var dk=isMinDark(), wk=minWx, cel=minAtm.cel, fx=minAtm.fx, wd=minAtm.wind;
+  var cx=W*(minAtm.cx/100), cy=H*.30;
+  if(dk){
+    var starVis=wk==='clear'?1:wk==='cloud'?.42:wk==='fog'?.22:wk==='snow'?.35:.12;
+    if(wk==='clear'&&cel>0){
+      g.save(); g.translate(W*.5,H*.52); g.rotate(-.55);
+      var mw=g.createRadialGradient(0,0,12,0,0,W*.68);
+      mw.addColorStop(0,'rgba(175,196,245,'+(0.09*cel).toFixed(3)+')');
+      mw.addColorStop(.5,'rgba(130,152,210,'+(0.036*cel).toFixed(3)+')');
+      mw.addColorStop(1,'rgba(130,152,210,0)');
+      g.scale(.36,1.5); g.fillStyle=mw; g.beginPath(); g.arc(0,0,W*.68,0,6.283); g.fill(); g.restore();
+    }
+    if(cel>0&&starVis>0){
+      for(var i=0;i<minStars.length;i++){
+        var s=minStars[i], sy=s.y*H, mask=Math.min(1,Math.max(0,(sy-H*.09)/(H*.13)));
+        var tw=.35+.65*(.5+.5*Math.sin(tt*s.sp+s.p));
+        g.fillStyle='rgba('+s.c+','+(tw*cel*starVis*.88*mask).toFixed(3)+')';
+        g.beginPath(); g.arc(s.x*W,sy,s.r,0,6.283); g.fill();
+      }
+    }
+    if(wk==='clear'&&cel>.2){
+      if(!minMeteor.on&&tt>minMeteor.next){
+        minMeteor={on:true,x:W*(.2+Math.random()*.55),y:H*(.18+Math.random()*.22),vx:155*wd,vy:102,life:1,next:tt+5.5+Math.random()*6.5};
+      }
+      if(minMeteor.on){
+        minMeteor.x+=minMeteor.vx*dt; minMeteor.y+=minMeteor.vy*dt; minMeteor.life-=dt*1.45;
+        if(minMeteor.life<=0) minMeteor.on=false;
+        else {
+          var tx=minMeteor.x-minMeteor.vx*.26, ty=minMeteor.y-minMeteor.vy*.26;
+          var mg=g.createLinearGradient(minMeteor.x,minMeteor.y,tx,ty);
+          mg.addColorStop(0,'rgba(245,248,255,'+(minMeteor.life*.75*cel).toFixed(3)+')');
+          mg.addColorStop(1,'rgba(245,248,255,0)');
+          g.strokeStyle=mg; g.lineWidth=1.3; g.beginPath(); g.moveTo(minMeteor.x,minMeteor.y); g.lineTo(tx,ty); g.stroke();
+        }
+      }
+    }
+  } else if(wk==='clear'&&cel>0){
+    var sx=W*(minAtm.cx/100+.14), sy2=H*.36, sr2=W*.42;
+    var sg=g.createRadialGradient(sx,sy2,8,sx,sy2,sr2);
+    sg.addColorStop(0,'rgba(255,254,248,'+(0.52*cel).toFixed(3)+')');
+    sg.addColorStop(.55,'rgba(255,250,242,'+(0.18*cel).toFixed(3)+')');
+    sg.addColorStop(1,'rgba(255,250,242,0)');
+    g.fillStyle=sg; g.fillRect(0,0,W,H);
+  }
+  if(wk==='thunder'){
+    if(minTh.flash<=0&&tt>minTh.next){
+      minTh={flash:.95,x:W*(.22+Math.random()*.56),y:H*(.30+Math.random()*.32),next:tt+3.8+Math.random()*5.2};
+    }
+    if(minTh.flash>0){
+      var fl=minTh.flash, tc=dk?'195,212,255':'255,255,255';
+      var tg=g.createRadialGradient(minTh.x,minTh.y,8,minTh.x,minTh.y,W*.58);
+      tg.addColorStop(0,'rgba('+tc+','+(fl*(dk?.24:.44)).toFixed(3)+')');
+      tg.addColorStop(.55,'rgba('+tc+','+(fl*(dk?.08:.16)).toFixed(3)+')');
+      tg.addColorStop(1,'rgba('+tc+',0)');
+      g.fillStyle=tg; g.fillRect(0,0,W,H);
+      minTh.flash=Math.max(0,minTh.flash-dt*2.4);
+    }
+  }
+  if(wk==='drizzle'||wk==='rain'||wk==='thunder'){
+    var rc=wk==='drizzle'?Math.round(28*fx):wk==='thunder'?Math.round(74*fx):Math.round(56*fx);
+    var sm=wk==='drizzle'?.62:wk==='thunder'?1.35:1, maxRad=Math.hypot(W,H)*.72;
+    g.lineCap='round';
+    for(var rj=0;rj<Math.min(minRains.length,rc);rj++){
+      var r=minRains[rj]; r.z+=r.sp*sm*dt;
+      if(r.z>1){ r.z=.04+Math.random()*.1; r.ang=Math.random()*6.283; }
+      var rd1=Math.pow(r.z,1.9)*maxRad, rd2=Math.pow(Math.max(0,r.z-r.len*sm),1.9)*maxRad;
+      var x1=cx+Math.cos(r.ang)*rd1, y1=cy+Math.sin(r.ang)*rd1, x2=cx+Math.cos(r.ang)*rd2, y2=cy+Math.sin(r.ang)*rd2;
+      if(y1<H*.10&&y2<H*.10) continue;
+      var ra=Math.sin(r.z*Math.PI)*(dk?.36:.30)*Math.min(1.1,fx);
+      g.strokeStyle=(dk?'rgba(195,212,245,':'rgba(68,92,124,')+ra.toFixed(3)+')';
+      g.lineWidth=.65+r.z*1.1; g.beginPath(); g.moveTo(x2,y2); g.lineTo(x1,y1); g.stroke();
+    }
+    var bc=wk==='drizzle'?3:6;
+    for(var bi=0;bi<bc;bi++){
+      var b=minBlooms[bi]; b.life+=b.sp*dt;
+      if(b.life>1){ b.life=0; b.x=.12+Math.random()*.76; b.y=.18+Math.random()*.72; }
+      var br=3+b.life*b.maxR, ba=(1-b.life)*.16*fx;
+      g.strokeStyle=(dk?'rgba(215,228,255,':'rgba(80,105,138,')+ba.toFixed(3)+')';
+      g.lineWidth=.9; g.beginPath(); g.arc(b.x*W,b.y*H,br,0,6.283); g.stroke();
+    }
+  }
+  if(wk==='snow'){
+    var sc=Math.min(minSnows.length,Math.round(48*fx)), sRad=Math.hypot(W,H)*.62;
+    for(var si=0;si<sc;si++){
+      var sn=minSnows[si]; sn.z+=sn.sp*dt;
+      if(sn.z>1){ sn.z=.03; sn.ang=Math.random()*6.283; }
+      var dst=Math.pow(sn.z,1.55)*sRad, wx2=Math.sin(tt*.9+sn.wob)*(10+sn.z*18)*wd, wy2=Math.cos(tt*.75+sn.wob)*(6+sn.z*12);
+      var sx3=cx+Math.cos(sn.ang)*dst+wx2, sy3=cy+Math.sin(sn.ang)*dst+wy2;
+      if(sy3<H*.10) continue;
+      var rad3=sn.baseR*(.4+sn.z*2.0), sa3=Math.sin(sn.z*Math.PI)*(dk?.72:.85);
+      var sgg=g.createRadialGradient(sx3,sy3,0,sx3,sy3,rad3*1.7);
+      sgg.addColorStop(0,(dk?'rgba(238,244,255,':'rgba(255,255,255,')+sa3.toFixed(3)+')');
+      sgg.addColorStop(1,(dk?'rgba(238,244,255,0)':'rgba(255,255,255,0)'));
+      g.fillStyle=sgg; g.beginPath(); g.arc(sx3,sy3,rad3*1.7,0,6.283); g.fill();
+    }
+  }
+  if(wk==='fog'){
+    for(var fi=0;fi<minFogs.length;fi++){
+      var fg=minFogs[fi]; fg.x+=fg.vx*wd*dt;
+      if(fg.x>1+fg.rx) fg.x=-fg.rx; if(fg.x<-fg.rx) fg.x=1+fg.rx;
+      var fx2=fg.x*W, fy2=fg.y*H, frx=fg.rx*W, fry=fg.ry*H, fc=dk?'190,202,224':'255,255,255';
+      var fgg=g.createRadialGradient(fx2,fy2,6,fx2,fy2,frx);
+      fgg.addColorStop(0,'rgba('+fc+','+((dk?.13:.48)*fx).toFixed(3)+')');
+      fgg.addColorStop(1,'rgba('+fc+',0)');
+      g.save(); g.translate(fx2,fy2); g.scale(1,fry/frx); g.translate(-fx2,-fy2);
+      g.fillStyle=fgg; g.beginPath(); g.arc(fx2,fy2,frx,0,6.283); g.fill(); g.restore();
+    }
+  }
+}
 /* [位置:phone-sky2.js·天空帧循环] [app 打开/后台停帧] [2026-11-01 性能批 1：原来无论 app 开没开都一直 60fps 调度 rAF（app 里只是提前 return）；现在 app-open/后台直接不排帧。2026-11-01 二改：去掉 800ms 恢复轮询——关 app 由 closeApp 发 ph:appclose 事件恢复，回到前台由 visibilitychange 恢复，保证没有一个自己醒来的后台定时器] [注释时间 2026-11-01] */
 function skyStart(){ if(SKYRUN||reduce) return; if(!canSky()) return; SKYRUN=true; last=0; requestAnimationFrame(frame); }
 function frame(now){
@@ -194,33 +416,38 @@ function frame(now){
   if(now-last<33) return; var dt=Math.min(.1,(now-last)/1000); last=now;
   if(D.querySelector('.tl-ov')) return;                    /* 时间线/全屏覆盖层打开时也停笔 */
   g.clearRect(0,0,W,H); var tt=(now-T0)/1000;
-  /* 水面波纹线（很淡，慢慢漂） */
+  if(isMin()){ drawMinFrame(dt,tt); return; }
+  /* 水面波纹线（很淡，慢慢漂；2026-11-28 开启 WebGL 动态水波时让位，避免双层叠加） */
+  var waterOn=!!(P.water&&P.water.active&&P.water.active());
+  if(!waterOn){
   var wa=1+cur.rain*.6, wc=cur.night>.5?'176,194,255':'255,255,255', WV=[[.60,7,.0105,.34,.11],[.69,9,.0078,.27,.085],[.78,6,.0135,.42,.125],[.88,10,.0062,.22,.08]];
   g.lineWidth=1.2; g.lineCap='round';
   for(var w=0;w<WV.length;w++){ var V=WV[w], by=H*V[0]; g.beginPath();
     for(var xx=0;xx<=W+3;xx+=3){ var yy=by+Math.sin(xx*V[2]+tt*V[3])*V[1]*wa+Math.sin(xx*V[2]*2.3+tt*V[3]*.7)*V[1]*.4; xx===0?g.moveTo(xx,yy):g.lineTo(xx,yy); }
     g.strokeStyle='rgba('+wc+','+(V[4]*(cur.night>.5?.8:1)).toFixed(3)+')'; g.stroke(); }
-  /* 月前的雾：天气有雾（或云层较厚）才有，几缕横向的雾慢慢从月亮前飘过；没雾就没有 */
+  }
+  /* 月前的雾：开启 WebGL 动态水波时由着色器流云倒影接管，避免扁平椭圆叠加 */
   var mA=mist*Math.min(1,cur.night*1.4);
-  if(mA>.04){ var MW=[[0,.6,1.0,.16,.95,9],[.37,1.15,.75,.12,.7,6],[.71,-.35,.85,.1,.55,7.5]];
+  if(!waterOn&&mA>.04){ var MW=[[0,.6,1.0,.16,.95,9],[.37,1.15,.75,.12,.7,6],[.71,-.35,.85,.1,.55,7.5]];
     for(var mi=0;mi<MW.length;mi++){ var mw=MW[mi], len=W*mw[2], u=((mw[0]+tt/(mw[5]*10))%1), cx=moonX+90-u*(len+180), cy=moonY+mw[1]*40, ry=len*mw[3];
       g.save(); g.translate(cx,cy); g.scale(1,ry/(len/2)); var mg2=g.createRadialGradient(0,0,0,0,0,len/2);
       mg2.addColorStop(0,'rgba(206,208,238,'+(mA*.6*mw[4]).toFixed(3)+')'); mg2.addColorStop(.55,'rgba(196,200,234,'+(mA*.3*mw[4]).toFixed(3)+')'); mg2.addColorStop(1,'rgba(196,200,234,0)');
       g.fillStyle=mg2; g.beginPath(); g.arc(0,0,len/2,0,6.283); g.fill(); g.restore(); } }
-  /* 月光倒影：月亮正下方的水面上，几段银色短线轻轻闪 */
-  if(moonA>.05&&cur.night>.3){ g.lineCap='round';
+  /* 月光倒影：开启 WebGL 动态水波时由着色器月亮像素折射接管 */
+  if(!waterOn&&moonA>.05&&cur.night>.3){ g.lineCap='round';
     for(var k=0;k<26;k++){ var ky=H*(.6+k*.0135), kw=(3+k*.9)*(.5+.5*Math.sin(tt*.9+k*1.7)), kx=moonX+Math.sin(tt*.5+k*2.3)*(2+k*.4);
       g.strokeStyle='rgba(226,226,255,'+(moonA*.2*(1-k/30)*(.4+.6*Math.sin(tt*1.3+k*2.1))).toFixed(3)+')'; g.lineWidth=.8;
       g.beginPath(); g.moveTo(kx-kw,ky); g.lineTo(kx+kw,ky); g.stroke(); } }
-  /* 手指点出的涟漪 */
+  /* 手指点出的涟漪（开启 WebGL 动态水波时由着色器物理涟漪接管，不再叠画 2D 圆环） */
   for(var m=touchRips.length-1;m>=0;m--){ var tr=touchRips[m]; tr.t+=dt/tr.d; if(tr.t>=1){ touchRips.splice(m,1); continue; }
+    if(waterOn) continue;
     var ez=1-Math.pow(1-tr.t,3), rc=cur.night>.5?'200,214,255':'255,255,255';
     for(var ri=0;ri<1;ri++){ var u=Math.max(0,Math.min(1,(tr.t-ri*.1)/(1-ri*.1))); if(u<=0) continue; var ue=1-Math.pow(1-u,3), rr=tr.R*ue*(1-ri*.22);
       g.strokeStyle='rgba('+rc+','+(Math.pow(1-u,1.6)*.3).toFixed(3)+')'; g.lineWidth=(1.9-ri*.5)*(1-u*.5); g.beginPath(); g.arc(tr.x,tr.y,rr,0,6.283); g.stroke(); }
     var gg=g.createRadialGradient(tr.x,tr.y,0,tr.x,tr.y,tr.R*ez*.8+1); gg.addColorStop(0,'rgba('+rc+','+((1-tr.t)*.07).toFixed(3)+')'); gg.addColorStop(1,'rgba('+rc+',0)'); g.fillStyle=gg; g.beginPath(); g.arc(tr.x,tr.y,tr.R*ez*.8+1,0,6.283); g.fill(); }
-  /* 顶部的小光点：白天像水面反光，夜里是星星；数量随夜色增加 */
+  /* 顶部的小光点：白天像水面反光，夜里是星星；开启 WebGL 动态水波时由着色器接管做水波折射倒影 */
   var sn=Math.round(3+6*cur.night), sa=Math.max(cur.star,cur.glint*.7);
-  if(sa>.03){
+  if(!waterOn&&sa>.03){
     for(var i=0;i<sn&&i<stars.length;i++){ var s=stars[i], tw=.5-.5*Math.cos(s.ph+tt*s.sp), a=sa*(.2+.8*tw), x=s.x*W, y=s.y*H;
       g.globalAlpha=a; g.fillStyle='rgba('+SC[s.c]+',1)'; g.beginPath(); g.arc(x,y,s.r,0,6.283); g.fill(); }
     g.globalAlpha=1;
@@ -244,11 +471,11 @@ function frame(now){
   if(flash>0){ flash=Math.max(0,flash-dt*3.2); L.flash.style.opacity=(flash>.5?flash*.5:flash*.2).toFixed(2); } else if(L.flash.style.opacity!=='0') L.flash.style.opacity='0';
 }
 skyStart();
-document.addEventListener('visibilitychange',function(){ if(!document.hidden){ seed(); skyStart(); } else { SKYRUN=false; } });   /* 11-04：回前台顺手检查日期，跨零点换星空 */
+document.addEventListener('visibilitychange',function(){ if(!document.hidden){ if(isMin()&&!document.documentElement.classList.contains('ph-unlocked')){ rollMinAtm(true); update(); } seed(); skyStart(); } else { SKYRUN=false; } });   /* 11-04：回前台顺手检查日期，跨零点换星空；11-27：极简锁屏回前台直接换新氛围 */
 document.addEventListener('ph:appclose',skyStart);   /* 2026-11-01：关 app 恢复天空（不再轮询） */
 
 update(true); loadWx();
 /* [位置:phone-sky2.js·定时器] [后台/开 app 不空转] [hidden 时跳过天空重绘和天气拉取；2026-11-01 性能批 1 起 app 打开时也跳过（桌面不可见，回来下一拍重算就准）] [注释时间 2026-10-26；2026-11-01 加 app-open 守卫] */
 setInterval(function(){ if(document.hidden||D.classList.contains('app-open')) return; update(); },15000); setInterval(function(){ if(document.hidden||D.classList.contains('app-open')) return; loadWx(); },TTL+30000);
-P.sky={update:update,force:function(o){ force=o||{}; update(); },state:function(){ return {wx:wx,cur:cur}; }};
+P.sky={update:update,force:function(o){ force=o||{}; update(); },roll:function(){ rollMinAtm(false); if(isMin()) applyMinSky(env(),minDawn,minDusk,true); },state:function(){ return {wx:wx,cur:cur}; },reflect:function(){ return {moonCanvas:L.moon,moonPhase:lunePhase,moonX:moonX,moonY:moonY,moonA:moonA,W:W,H:H,stars:stars,starN:Math.round(3+6*cur.night),starA:Math.max(cur.star,cur.glint*.7),t0:T0}; }};
 })();

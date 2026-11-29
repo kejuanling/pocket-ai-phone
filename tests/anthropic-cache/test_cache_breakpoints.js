@@ -20,7 +20,7 @@ function cc(r) {
 const CHAT = [
   { role: "user", content: "你好\n<current_time>t1</current_time>" },
   { role: "assistant", content: "嗨" },
-  { role: "user", content: "在吗\n<current_time>t2</current_time>\n[elapsed:3min]" },
+  { role: "user", content: "在吗\n<current_time>t2</current_time>\n[3min ago]" },
 ];
 
 test("默认 5 分钟：不写 ttl；加强 1 小时：全部 ttl=1h", () => {
@@ -53,10 +53,26 @@ test("状态块在消息里：B3 打在它上面", () => {
   assert.ok(cc(r).length <= 4);
 });
 
-test("尾巴断点：她这一轮带 [elapsed] 的话跳过，打在上一条 AI 消息上", () => {
-  const r = req(PERSONA + "\n\n" + INJ, CHAT, { oauthIdentity: "id" });
-  const ms = cc(r).filter((x) => x.where.indexOf("msg") === 0);
-  assert.equal(ms[ms.length - 1].role, "assistant");
+test("尾巴断点：她这一轮带时间差标签（新格式 [just now]/[3min ago]/[2h3min ago] 与旧 [elapsed:]）均跳过，打在上一条 AI 消息上", () => {
+  for (const tag of ["[just now]", "[3min ago]", "[2h3min ago]", "[3d2h ago]", "[elapsed:3min]"]) {
+    const chat = [
+      { role: "user", content: "你好" },
+      { role: "assistant", content: "嗨" },
+      { role: "user", content: "在吗\n" + tag },
+    ];
+    const r = req(PERSONA + "\n\n" + INJ, chat, { oauthIdentity: "id" });
+    const ms = cc(r).filter((x) => x.where.indexOf("msg") === 0);
+    assert.equal(ms[ms.length - 1].role, "assistant", "应跳过 " + tag);
+  }
+  // 没带时间差标签的普通 user 消息照常打在尾巴上
+  const plain = [
+    { role: "user", content: "你好" },
+    { role: "assistant", content: "嗨" },
+    { role: "user", content: "刚刚 3min ago 看到的" },
+  ];
+  const rPlain = req(PERSONA + "\n\n" + INJ, plain, { oauthIdentity: "id" });
+  const msPlain = cc(rPlain).filter((x) => x.where.indexOf("msg") === 0);
+  assert.equal(msPlain[msPlain.length - 1].role, "user");
 });
 
 test("API Key 供应商（无身份行）system 同样分块带断点", () => {
