@@ -8,13 +8,7 @@ const os = require("os");
 const path = require("path");
 
 const REPO = path.join(__dirname, "..", "..");
-const src = fs.readFileSync(path.join(REPO, "server.js"), "utf8");
-const a = src.indexOf("function appendRequestMessages(");
-const b = src.indexOf("// 2026-10-08 方案A：清尾（重生成截断/尾部对齐）后的 v2 快照处理。");
-assert(a > 0 && b > a, "找不到 appendRequestMessages 的范围");
-// 带上它依赖的同级纯函数（isToolNoteMessage / stripFrontendToolNote 都在 appendRequestMessages 之前），原文照抽不做桩
-const pre = src.slice(src.lastIndexOf("function isToolNoteMessage(", a), a);
-const fnSrc = pre + src.slice(a, b);
+const { createTimeline } = require(path.join(REPO, "lib", "timeline"));
 
 let n = 0;
 function t(name, fn) { fn(); n++; console.log("ok  " + name); }
@@ -22,21 +16,20 @@ function t(name, fn) { fn(); n++; console.log("ok  " + name); }
 function harness(opts) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "arq-"));
   const state = { tl: opts.tl, saved: 0, snapCalls: [], saveOk: opts.saveOk !== false, ranges: opts.ranges || [] };
-  const env = {
-    loadTimeline: () => state.tl.map((m) => Object.assign({}, m)),
-    saveTimeline: (m) => { if (!state.saveOk) return false; state.tl = m.map((x) => Object.assign({}, x)); state.saved++; return true; },
-    cardCanon: (x) => x, normalizeContentToText: (c) => (typeof c === "string" ? c : JSON.stringify(c)),
-    isSpecialEvent: () => false, unarchiveSession: () => {}, sseNotify: () => {},
-    handleSnapshotAfterTailCut: (sid, tl, idx) => { state.snapCalls.push(idx); },
-    contextReplacements: { locateEnabledRanges: () => state.ranges },
-    resolveSessionSystemPrompt: undefined, sessionPromptBackupId: () => "", crypto: require("crypto"),
-    require: (p) => require(p.startsWith("./") ? path.join(REPO, p) : p),
-    __dirname: base, console: { log() {}, warn() {}, error() {} },
-  };
-  // handleSnapshotAfterTailCut 在 server.js 里是 appendRequestMessages 同级函数，这里用桩
-  const fn = new Function(...Object.keys(env), fnSrc + "\nreturn appendRequestMessages;")(...Object.values(env));
+  const tlMod = createTimeline({
+    baseDir: base,
+    _loadTimeline: () => state.tl.map((m) => Object.assign({}, m)),
+    _saveTimeline: (m) => { if (!state.saveOk) return false; state.tl = m.map((x) => Object.assign({}, x)); state.saved++; return true; },
+    _handleSnapshotAfterTailCut: (sid, tl, idx) => { state.snapCalls.push(idx); },
+    normalizeContentToText: (c) => (typeof c === "string" ? c : JSON.stringify(c)),
+    unarchiveSession: () => {},
+    sseNotify: () => {},
+    contextReplacements: { isSpecialEvent: () => false, locateEnabledRanges: () => state.ranges },
+    resolveSessionSystemPrompt: undefined,
+    sessionPromptBackupId: () => "",
+  });
   const tv = require(path.join(REPO, "lib", "timeline-versions"));
-  return { run: (sid, req, o) => fn(sid, req, o), state, base, store: (sid) => tv.load(base, sid), clean: () => fs.rmSync(base, { recursive: true, force: true }) };
+  return { run: (sid, req, o) => tlMod.appendRequestMessages(sid, req, o), state, base, store: (sid) => tv.load(base, sid), clean: () => fs.rmSync(base, { recursive: true, force: true }) };
 }
 const M = (id, role, content, pos) => ({ id, role, content, position: pos, time: "2026-11-10T00:00:00Z" });
 const baseTl = () => [M("u1", "user", "你好", 1), M("a1", "assistant", "嗨", 2), M("u2", "user", "讲个故事", 3), M("a2", "assistant", "故事一", 4), M("a2b", "assistant", "补充一", 5)];

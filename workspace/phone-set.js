@@ -18,6 +18,37 @@ P.appLayout={LIST:[{id:'phone',name:'小手机布局',desc:'锁屏 · 桌面图�
   get:function(){ var v=''; try{ var o=P.chatTheme.read(); if(o&&o.layout) v=String(o.layout); else { var st=(o?String(o.style||''):(localStorage.getItem(CS_KEY)||'')); v=(st==='min'?'min':'phone'); } }catch(e){} return v==='min'?'min':'phone'; },
   set:function(id,silent){ var v=(id==='min'?'min':'phone'); try{ P.chatTheme.save({layout:v}); }catch(e){} if(!silent&&P.themeSync) P.themeSync.touch(); },
   nameOf:function(id){ var v=id||P.appLayout.get(); return v==='min'?'极简布局':'小手机布局'; }};
+/* [位置:phone-set.js·P.lockWall] [锁屏/桌面壁纸注册表：海面水波 vs 仰面天空] [2026-12-01：与整体布局彻底解绑，放进主题页自由选择；存本机 ph.lockwall.v1，未手动选过时按当前整体布局无感兼容（小手机→sea、极简→sky）；同步写 html[data-lockwall] 供 CSS/phone-sky2/phone-water 消费] [注释时间 2026-12-01] */
+var LW_KEY='ph.lockwall.v1';
+P.lockWall={
+  LIST:[
+    {id:'sea',name:'海面水波',desc:'动态水波 · 焦散光网 · 星月倒影'},
+    {id:'sky',name:'仰面天空',desc:'仰视穹顶 · 银河流星 · 氛围缓变'}
+  ],
+  get:function(){
+    var v='';
+    try{ v=localStorage.getItem(LW_KEY)||''; }catch(e){}
+    if(v==='sea'||v==='sky') return v;
+    return (P.appLayout&&P.appLayout.get()==='min')?'sky':'sea';
+  },
+  apply:function(){
+    var v=P.lockWall.get();
+    document.documentElement.setAttribute('data-lockwall',v);
+    if(P.appear&&P.appear.syncBar) P.appear.syncBar();
+    if(P.sky&&P.sky.update) P.sky.update(true);
+    if(P.water&&P.water.sync) P.water.sync();
+  },
+  set:function(id){
+    var v=(id==='sky'?'sky':'sea');
+    try{ localStorage.setItem(LW_KEY,v); }catch(e){}
+    P.lockWall.apply();
+  },
+  nameOf:function(id){
+    var v=id||P.lockWall.get();
+    return v==='sky'?'仰面天空':'海面水波';
+  }
+};
+P.lockWall.apply();
 P.chatStyle={LIST:[{id:'bubble',name:'气泡',desc:'默认 · 蓝色气泡，头像和名字在气泡上方'},{id:'min',name:'极简',desc:'暖白 · Claude 风：无气泡，思考与工具穿插，逐字打字机'}],
   get:function(){ var v='bubble'; try{ var o=P.chatTheme.read(); v=(o?String(o.style||''):(localStorage.getItem(CS_KEY)||''))||'bubble'; }catch(e){} return P.chatStyle.LIST.some(function(x){ return x.id===v; })?v:'bubble'; },   /* [2026-11-14 收拢] 读统一存储 style 段（未迁移时兜底旧键），空值回 bubble，LIST 校验不变 */
   set:function(id,silent){ try{ P.chatTheme.save({style:id}); }catch(e){} if(!silent&&P.themeSync) P.themeSync.touch(); },   /* [2026-11-05 主题页自动保存：改了停手约 1 秒上云；silent=云端拉下来写本机时不回传] [2026-11-14 收拢] 写统一存储 style 段 */
@@ -213,7 +244,9 @@ function apWant(){ if(apMode==='night') return true; if(apMode==='day') return f
 var _lastBarC='';
 function apSyncBar(){ var d=!!apDark, root=document.documentElement; root.classList.toggle('ph-dark',d);
   var isMinLay=root.classList.contains('min-layout')||(!root.classList.contains('wide')&&(P.appLayout?P.appLayout.get()==='min':(P.chatStyle&&P.chatStyle.get()==='min')));
-  var c=d?(isMinLay?'#09090b':'#0f121b'):(isMinLay?'#f3f3f1':'#e6eef8');
+  var isLocked=!root.classList.contains('ph-unlocked')&&!root.classList.contains('wide');
+  var useSkyBar=isLocked?(P.lockWall?P.lockWall.get()==='sky':root.getAttribute('data-lockwall')==='sky'):isMinLay;
+  var c=d?(useSkyBar?'#09090b':'#0f121b'):(useSkyBar?'#f3f3f1':'#e6eef8');
   if(c!==_lastBarC){
     _lastBarC=c;
     var oldM=document.querySelector('meta[name="theme-color"]');

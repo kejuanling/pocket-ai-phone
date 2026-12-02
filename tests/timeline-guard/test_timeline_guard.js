@@ -13,109 +13,8 @@ const os = require("os");
 const nodePath = require("path");
 const crypto = require("crypto");
 
-// 2026-11-15：可用 TLG_SERVER_JS 指向 server.js 的隔离副本（负向验证/排查用），缺省仍是仓库里的真文件
-const SERVER_JS = process.env.TLG_SERVER_JS || nodePath.join(__dirname, "..", "..", "server.js");
-
-// ---- 源码提取器：取 function 声明（括号配对，跳过引号内花括号）与单行 const 声明 ----
-function extractFunction(src, name) {
-  const m = src.match(new RegExp("(?:^|\\n)((?:async )?function " + name + "\\s*\\()"));
-  assert.ok(m, "server.js 中找不到 function " + name);
-  let i = src.indexOf(m[1], m.index);
-  let depth = 0, started = false;
-  for (; i < src.length; i++) {
-    const ch = src[i];
-    if (ch === "\"" || ch === "'" || ch === "`") { // 跳过字符串字面量
-      const q = ch; i++;
-      while (i < src.length && src[i] !== q) { if (src[i] === "\\") i++; i++; }
-      continue;
-    }
-    if (ch === "{") { depth++; started = true; }
-    else if (ch === "}") { depth--; if (started && depth === 0) return src.slice(src.indexOf(m[1], m.index), i + 1); }
-  }
-  assert.fail("function " + name + " 大括号未闭合");
-}
-function extractLine(src, prefix) {
-  const m = src.match(new RegExp("^" + prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ".*$", "m"));
-  assert.ok(m, "server.js 中找不到声明: " + prefix);
-  return m[0];
-}
-
-const src = nodeFs.readFileSync(SERVER_JS, "utf8");
-// 2026-09-21 R20 起 safeSessionToken 收敛到共享模块 lib/session-token.js（server.js 内已无副本），提取源跟随
-const sessionTokenSrc = nodeFs.readFileSync(nodePath.join(__dirname, "..", "..", "lib", "session-token.js"), "utf8");
-// 2026-09-30 V10 起 atomicWriteJsonSync 委托 json_atomic.writeJsonAtomic（server.js 内已无实现体），提取源跟随
-const jsonAtomicSrc = nodeFs.readFileSync(nodePath.join(__dirname, "..", "..", "utils", "json_atomic.js"), "utf8");
-const parts = [
-  extractLine(src, "const TIMELINE_DIR_NAME"),
-  extractLine(src, "const TIMELINE_FILE"),
-  extractLine(src, "const _timelineCache"),
-  extractLine(src, "const _TIMELINE_CACHE_MAX"),
-  /* [位置:tests/timeline-guard·parts 缓存符号] [补齐 11-11 内存治理的模块级符号] [2011-11 给 loadTimeline 加了 _timelineCachePut/_timelineCacheDrop/_TIMELINE_CACHE_MAX_BYTES（含 _timelineCacheBytes 声明），parts 清单没同步 → 抽出来的 loadTimeline 一执行就 ReferenceError，被它自己的 catch 吞成 return []，三条用例全红、过期快照拒写护栏自 11-11 起零覆盖。缺一个符号就等于整个 loadTimeline 没被测] [注释时间 2026-11-15] */
-  extractLine(src, "const _TIMELINE_CACHE_MAX_BYTES"),
-  extractLine(src, "let _timelineCacheBytes"),
-  extractFunction(src, "_timelineCacheDrop"),
-  extractFunction(src, "_timelineCachePut"),
-  extractLine(src, "const _corruptBackupDone"),
-  extractLine(src, "const TOMBSTONE_FILE"),
-  extractLine(src, "const SESSION_TOMBSTONE_TTL_MS"),
-  // Guard files must stay inside each test's temporary cwd; avoid inheriting production __dirname.
-  'const TIMELINE_GUARD_DIR = path.join(process.cwd(), "data", "timeline_guard");',
-  'const TIMELINE_GUARD_KEEP = 3;',
-  extractFunction(src, "guardTimelineCopy"),
-  extractFunction(sessionTokenSrc, "safeSessionToken"),
-  extractFunction(jsonAtomicSrc, "writeJsonAtomic"),
-  "const _writeJsonAtomicBase = writeJsonAtomic; // server.js 委托名的沙盒内对应",
-  extractFunction(src, "notifyTimelineWriteRejected"),
-  extractFunction(src, "hasSameCorruptBackup"),
-  extractFunction(src, "timelineFileFor"),
-  extractFunction(src, "timelineFingerprint"),
-  extractFunction(src, "cloneTimeline"),
-  extractFunction(src, "tagTimelineSnapshot"),
-  extractFunction(src, "loadTimeline"),
-  extractFunction(src, "readDeletedSessionsMap"),
-  extractFunction(src, "writeDeletedSessionsMap"),
-  extractFunction(src, "pruneDeletedSessions"),
-  extractFunction(src, "isSessionTombstoned"),
-  extractFunction(src, "markSessionDeleted"),
-  extractFunction(src, "atomicWriteJsonSync"),
-  extractFunction(src, "backfillMissingTimes"),
-  extractFunction(src, "saveTimeline"),
-];
-/* [位置:tests/timeline-guard·沙盒符号自检] [缺符号立刻指名，不再默默 ReferenceError] [文本抽取的代价是「产品代码新增模块级状态时不报错，只在执行时炸，而且炸在 loadTimeline 自己 catch 里变成空时间线」。这里在拼沙盒之前，把被测函数体里出现的下划线私有符号（项目里模块级状态的命名习惯，如 _timelineCache/_corruptBackupDone）逐个对照 parts 声明；缺了就直接 fail 并列出名字。只覆盖 _ 前缀的自定义符号——外部依赖（contextReplacements 等）仍走既有的 try/catch 容错，不在本次范围] [注释时间 2026-11-15] */
-const sandboxSrc = parts.join("\n\n");
-function freePrivateSymbols(code, selfName) {
-  const declared = new Set();
-  const reDecl = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g;
-  let m;
-  while ((m = reDecl.exec(code))) declared.add(m[1]);
-  const used = new Set();
-  const reUse = /(?<![.\w$])_[A-Za-z][\w$]*/g;
-  while ((m = reUse.exec(code))) used.add(m[0]);
-  // 函数自身的名字（被抽取对象的 function 声明）不算「用到了但没声明」
-  return Array.from(used).filter(n => !declared.has(n) && n !== selfName);
-}
-(function assertNoMissingSymbols() {
-  const pairs = [
-    ["loadTimeline", extractFunction(src, "loadTimeline")],
-    ["saveTimeline", extractFunction(src, "saveTimeline")],
-    ["_timelineCachePut", extractFunction(src, "_timelineCachePut")],
-    ["_timelineCacheDrop", extractFunction(src, "_timelineCacheDrop")],
-  ];
-  const missing = [];
-  pairs.forEach(function (p) {
-    freePrivateSymbols(p[1], p[0]).forEach(function (n) {
-      if (new RegExp("(?:const|let|var)\\s+" + n + "\\b").test(sandboxSrc)) return;
-      if (sandboxSrc.indexOf("function " + n) >= 0) return;
-      missing.push(n);
-    });
-  });
-  assert.strictEqual(missing.length, 0,
-    "server.js 里被测函数用到、但 parts 清单没声明的私有符号：" + missing.join(", ") + "（补进 parts 再跑，否则沙盒里必然 ReferenceError）");
-})();
-
-// fs 参数 = fs-extra 最小面 shim（server.js 里 const fs = require("fs-extra")）
-const factory = new Function("fs", "crypto", "path", "sendPushNotification", parts.join("\n\n") +
-  "\nreturn { timelineFileFor, timelineFingerprint, cloneTimeline, loadTimeline, saveTimeline, isSessionTombstoned, markSessionDeleted };");
+const { createTimeline } = require("../../lib/timeline");
+const { safeSessionToken } = require("../../lib/session-token");
 
 function makeFsShim() {
   return {
@@ -130,13 +29,27 @@ function makeFsShim() {
     readJsonSync: (f) => JSON.parse(nodeFs.readFileSync(f, "utf-8")),
     writeJsonSync: (f, data, opts) => nodeFs.writeFileSync(f, JSON.stringify(data, null, (opts && opts.spaces) != null ? opts.spaces : 0), "utf-8"),
     copySync: (a, b) => nodeFs.copyFileSync(a, b),
-    readdirSync: (d, o) => nodeFs.readdirSync(d, o), // M9 hasSameCorruptBackup 扫 .corrupt-* 备份用
+    readdirSync: (d, o) => nodeFs.readdirSync(d, o),
   };
 }
 
 function makeModule() {
-  // sendPushNotification 注入 no-op（返回 Promise：调用侧有 .catch 链）：拒写告警在测试环境不需真推送
-  return factory(makeFsShim(), crypto, nodePath, function () { return Promise.resolve(); });
+  const fsShim = makeFsShim();
+  const timelineFileFor = (sessionId) => {
+    const token = safeSessionToken(sessionId);
+    if (!token || token === "default") return nodePath.join("timeline_data", "enhanced_messages.json");
+    return nodePath.join("timeline_data", "enhanced_messages_" + token + ".json");
+  };
+  return createTimeline({
+    baseDir: process.cwd(),
+    fs: fsShim,
+    path: nodePath,
+    crypto,
+    timelineFileFor,
+    guardTimelineCopy: () => {},
+    sendPushNotification: () => Promise.resolve(),
+    enableMemLog: false,
+  });
 }
 
 // ---- 测试环境：每个用例独立临时目录 + 独立模块实例（独立缓存/守卫状态）----

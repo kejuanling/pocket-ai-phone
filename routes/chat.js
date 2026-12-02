@@ -920,20 +920,42 @@ module.exports = function registerChatRoutes(app, deps) {
     }
   });
 
+  /* [位置:routes/chat.js·findInFlight] [查会话是否有真实在途生成请求] [仅靠 activeGenMap 的 ts 无法区分等首字与陈旧快照，且早返回分支可能还没有快照；直接查 activeChatRequests 作为真实在途真源] [注释时间 2026-12-01] */
+  const findInFlight = (sid) => {
+    if (!sid) return null;
+    let hit = null;
+    for (const [k, v] of activeChatRequests) {
+      if (v && !v.controller.signal.aborted && String(k).split("\u0000")[0] === sid) hit = v;
+    }
+    return hit;
+  };
+
   app.get('/v1/chat/status', async (req, reply) => {
     try {
       if ((req.headers['x-client'] || '').trim() !== 'dylan-chat') return reply.code(403).send({ error: 'forbidden', code: 'forbidden' });
       const sessionId = normSid(req.query.session_id);
-      if (!sessionId) return reply.send({ active: false, done: true, phase: "idle" });
+      if (!sessionId) return reply.send({ active: false, done: true, phase: "idle", in_flight: false });
+      const _inf = findInFlight(sessionId);
+      const _inFlight = !!_inf;
+      const _lite = String(req.query.lite || "") === "1" && String(req.query.full || "") !== "1";
       const ag = activeGenMap.get(sessionId);
-      if (!ag) return reply.send({ active: false, done: true, phase: "idle" });
-      if (ag.done && Date.now() - ag.ts > ACTIVE_GEN_TTL_MS) { activeGenMap.delete(sessionId); return reply.send({ active: false, done: true, phase: "idle" }); }
+      const _expired = !!(ag && ag.done && Date.now() - ag.ts > ACTIVE_GEN_TTL_MS);
+      if (_expired) activeGenMap.delete(sessionId);
+      if (!ag || _expired) {
+        if (_inFlight) {
+          const _now = Date.now(), _st = _inf.startedAt || _now;
+          if (_lite) return reply.send({ lite: 1, active: true, done: false, aborted: false, phase: "waiting", phase_at: _st, tool: "", running_tools: [], elapsed_ms: Math.max(0, _now - _st), error: "", text_len: 0, reasoning_len: 0, tools_count: 0, ts: _now, started_at: _st, persisted: false, reply_msg_id: _inf.replyMsgId || "", user_msg_id: _inf.userMsgId || "", in_flight: true });
+          return reply.send({ active: true, done: false, aborted: false, phase: "waiting", phase_at: _st, tool: "", running_tools: [], elapsed_ms: Math.max(0, _now - _st), error: "", text: "", reasoning: "", tools: [], parts: [], ts: _now, started_at: _st, persisted: false, reply_msg_id: _inf.replyMsgId || "", user_msg_id: _inf.userMsgId || "", in_flight: true });
+        }
+        return reply.send({ active: false, done: true, phase: "idle", in_flight: false });
+      }
       // 1021：显式阶段，客户端不必再从 text/reasoning/tools 反推。只给枚举，中文措辞交给客户端。
       // 枚举：idle（无快照）/ waiting（等上游首字）/ reasoning（只有思考流）/ writing（有正文）/ tool（有工具在跑）/ done / aborted / failed（上游报错）
       // done 与 aborted 在读时按 done 标记推导，不依赖各条收尾路径回写，避免漏改造成阶段卡死。
       const _phase = ag.done ? (ag.error ? "failed" : ag.aborted ? "aborted" : "done") : (ag.phase || "waiting");
       const _running = (ag.tools || []).filter(function (t) { return t && t.status === "running"; });
       const _startedAt = ag.startedAt || ag.ts;
+      const _userMsgId = ag.userMsgId || (_inf && _inf.userMsgId) || "";
       // 1025：快照里按到达顺序的 parts（思考/正文/工具交错，1024-02 起 server.js onEvent 在记）——
       // 生成中退出重进的前端靠它还原实时排版；此前只给平铺 text/reasoning/tools，前端只能兜底成
       // 「思考整段在前、工具一排、正文垫底」。工具节点只留 id/name/status（args/result 在 tools 里
@@ -943,10 +965,9 @@ module.exports = function registerChatRoutes(app, deps) {
         if (p.type === "tool") { const _t = p.tool || {}; return { type: "tool", id: _t.id, name: _t.name, status: _t.status, ts: p.ts }; }   // 2026-11-18：带 ts（节点时刻）——重进续显时极简主题思考行也算得出耗时
         return { type: p.type, text: p.text || "", ts: p.ts };
       }).filter(Boolean) : [];
-      /* [位置:routes/chat.js·/v1/chat/status lite] [续显轮询瘦身] [2026-10-29 性能批：生成中前端每 1.5~2s 轮询一次全量快照（实测平均 86KB、最大 242KB，两个会话并行约 5.4MB/分钟）。lite=1 只回阶段/长度/运行中工具（约 1KB），正文/思考/工具靠 SSE 增量；首帧与断流恢复仍用全量。不传 lite 的老前端行为完全不变] */
-      const _lite = String(req.query.lite || "") === "1" && String(req.query.full || "") !== "1";
-      if (_lite) return reply.send({ lite: 1, active: !ag.done, done: ag.done, aborted: !!ag.aborted, phase: _phase, phase_at: ag.phaseAt || ag.ts, tool: (_running[0] && _running[0].name) || "", running_tools: _running.map(function (t) { return t && t.name; }).filter(Boolean), elapsed_ms: Math.max(0, Date.now() - _startedAt), error: ag.error || "", text_len: (ag.text || "").length, reasoning_len: (ag.reasoning || "").length, tools_count: (ag.tools || []).length, ts: ag.ts, started_at: _startedAt, persisted: !!ag.persisted, reply_msg_id: ag.replyMsgId || "" });
-      return reply.send({ active: !ag.done, done: ag.done, aborted: !!ag.aborted, phase: _phase, phase_at: ag.phaseAt || ag.ts, tool: (_running[0] && _running[0].name) || "", running_tools: _running.map(function (t) { return t && t.name; }).filter(Boolean), elapsed_ms: Math.max(0, Date.now() - _startedAt), error: ag.error || "", text: ag.text || "", reasoning: ag.reasoning || "", tools: ag.tools || [], parts: _parts, ts: ag.ts, started_at: _startedAt, persisted: !!ag.persisted, reply_msg_id: ag.replyMsgId || "" });
+      /* [位置:routes/chat.js·/v1/chat/status lite] [续显轮询瘦身] [2026-10-29 性能批：生成中前端每 1.5~2s 轮询一次全量快照（实测平均 86KB、最大 242KB，两个会话并行约 5.4MB/分钟）。lite=1 只回阶段/长度/运行中工具（约 1KB），正文/思考/工具靠 SSE 增量；首帧与断流恢复仍用全量。2026-12-01 补 in_flight 与 user_msg_id] */
+      if (_lite) return reply.send({ lite: 1, active: !ag.done, done: ag.done, aborted: !!ag.aborted, phase: _phase, phase_at: ag.phaseAt || ag.ts, tool: (_running[0] && _running[0].name) || "", running_tools: _running.map(function (t) { return t && t.name; }).filter(Boolean), elapsed_ms: Math.max(0, Date.now() - _startedAt), error: ag.error || "", text_len: (ag.text || "").length, reasoning_len: (ag.reasoning || "").length, tools_count: (ag.tools || []).length, ts: ag.ts, started_at: _startedAt, persisted: !!ag.persisted, reply_msg_id: ag.replyMsgId || "", user_msg_id: _userMsgId, in_flight: _inFlight });
+      return reply.send({ active: !ag.done, done: ag.done, aborted: !!ag.aborted, phase: _phase, phase_at: ag.phaseAt || ag.ts, tool: (_running[0] && _running[0].name) || "", running_tools: _running.map(function (t) { return t && t.name; }).filter(Boolean), elapsed_ms: Math.max(0, Date.now() - _startedAt), error: ag.error || "", text: ag.text || "", reasoning: ag.reasoning || "", tools: ag.tools || [], parts: _parts, ts: ag.ts, started_at: _startedAt, persisted: !!ag.persisted, reply_msg_id: ag.replyMsgId || "", user_msg_id: _userMsgId, in_flight: _inFlight });
     } catch (e) {
       /* [位置:routes/chat.js·/v1/chat/status catch] [异常不再伪装空闲] [11-13 审查：原来任何异常都回 active:false/done:true/phase:idle，前端会把发送键从「停止」切回「发送」，用户以为他没在回而重复发消息；现在回 500 + code，前端保持现状并重试，异常原文只进服务端日志] [注释时间 2026-11-13] */
       console.error('[chat.js:status]', e && e.message || e);
@@ -1004,6 +1025,8 @@ module.exports = function registerChatRoutes(app, deps) {
           if (m.stream_timeline !== undefined) clean.stream_timeline = m.stream_timeline;
           if (m.tokens !== undefined) clean.tokens = m.tokens;
           if (m.trace !== undefined && m.role === 'assistant') clean.trace = m.trace;   // 11-04 此刻 <trace>：只下发气味名等（lock 的消息只有 {locked:true}，原文不在时间线里）
+          if (m.recalled_diaries !== undefined && m.role === 'assistant') clean.recalled_diaries = m.recalled_diaries;   // 2026-12-01：本轮日记召回证据（仅前端「本轮记忆」展示）
+          if (m.diary_recall_debug !== undefined && m.role === 'assistant') clean.diary_recall_debug = m.diary_recall_debug;   // 2026-12-01：本轮提词诊断（仅前端透明展示）
           if (m.kind !== undefined) clean.kind = m.kind;   // 2026-11-01：noaction 判定随消息下发（前端免二次解析正文）
           if (wakeIds.has(m.id)) clean.wake = 1;
           return clean;
@@ -1251,10 +1274,13 @@ module.exports = function registerChatRoutes(app, deps) {
       results.sort((a, b) => b.score - a.score || b.time - a.time);
 
       /* [位置:routes/chat.js·searchHandler AI 向量重排与词面去重] [AI 检索 Top-40 BGE 向量补分（0.75关键词+0.25向量）+ 词面 Jaccard >= 0.90 去重] [需求:2026-11-28 Context 工具优化——正文关键词为主加一点向量相似度，并按词面相似度排除重复句] [注释时间 2026-11-28] */
+      /* [位置:routes/chat.js·searchHandler 分页] [支持 offset 翻页与 has_more 标识] [AI 检索去重后按 offset/limit 切片，方便翻看后续命中] [注释时间 2026-12-01] */
+      const offset = Math.max(0, parseInt(String(req.query.offset || '0'), 10) || 0);
       let picked;
       let totalCount = results.length;
+      let hasMore = false;
       if (isAi && results.length > 0) {
-        const topK = Math.min(results.length, 40);
+        const topK = Math.min(results.length, Math.max(40, offset + limit + 10));
         const topSlice = results.slice(0, topK);
         try {
           const vecs = await getContextVectors([q].concat(topSlice.map(r => r.text)));
@@ -1272,6 +1298,7 @@ module.exports = function registerChatRoutes(app, deps) {
         const deduped = [];
         const acceptedToks = [];
         const acceptedNorms = new Set();
+        const needCount = offset + limit + 1;
         for (const cand of ordered) {
           const nk = normTextForDedup(cand.text);
           if (nk && acceptedNorms.has(nk)) continue;
@@ -1286,14 +1313,16 @@ module.exports = function registerChatRoutes(app, deps) {
           delete cand._k;
           delete cand._sem;
           deduped.push(cand);
-          if (deduped.length >= limit) break;
+          if (deduped.length >= needCount) break;
         }
-        picked = deduped;
+        hasMore = deduped.length > offset + limit;
+        picked = deduped.slice(offset, offset + limit);
       } else {
-        picked = results.slice(0, limit);
+        picked = results.slice(offset, offset + limit);
+        hasMore = offset + picked.length < results.length;
       }
       if (wantSnip) picked.forEach(r => { r.snippet = kw.snippet(r.text, q); delete r.text; });
-      const body = { ok: true, mode: 'hybrid', total: totalCount, results: picked };
+      const body = { ok: true, mode: 'hybrid', total: totalCount, has_more: hasMore, results: picked };
       if (excludedRecent) body.excluded_recent = excludedRecent;
       reply.send(body);
     } catch (err) {
@@ -2597,6 +2626,8 @@ app.post("/v1/chat/completions", async (req, reply) => {
   let requestController = null;
   let activeRequestEntry = null;
   let finishActiveRequest = null;
+  let earlyGenSessionId = "";
+  let earlyGenObj = null;
   let snapshotRebuilt = false;  // 1010-27：本轮请求是否触发了快照懒生成（从无到有），用于响应头通知前端弹横幅
   try {
     const body = req.body;
@@ -2720,12 +2751,29 @@ app.post("/v1/chat/completions", async (req, reply) => {
 
     // 只有通过幂等检查、真正取得生成权的请求才能注册为可停止任务；回放请求不能覆盖正在生成的任务。
     requestController = new AbortController();
+    const _earlyNow = Date.now();
+    const lastUserMsgId = (() => {
+      for (let i = kelivoMessages.length - 1; i >= 0; i--) {
+        const m = kelivoMessages[i];
+        if (m && m.role === "user" && typeof m.id === "string" && m.id.trim()) return m.id.trim().slice(0, 64);
+      }
+      return "";
+    })();
     const activeKey = sessionId && replyMsgId ? sessionId + "\u0000" + replyMsgId : null;
     activeRequestEntry = {
-      key: activeKey, replyMsgId: replyMsgId || '', controller: requestController, cancelled: false,
+      key: activeKey, replyMsgId: replyMsgId || '', userMsgId: lastUserMsgId, startedAt: _earlyNow, controller: requestController, cancelled: false,
       finished: new Promise(resolve => { finishActiveRequest = resolve; })
     };
     if (activeKey) activeChatRequests.set(activeKey, activeRequestEntry);
+    /* [位置:routes/chat.js·早占位写入] [拿到生成权即写入 waiting 快照] [消除拼上下文与等上游响应头期间 /v1/chat/status 返回 idle 的盲区；已有未完成快照时不覆盖] [注释时间 2026-12-01] */
+    if (sessionId) {
+      const _prevEarly = activeGenMap.get(sessionId);
+      if (!_prevEarly || _prevEarly.done) {
+        earlyGenSessionId = sessionId;
+        earlyGenObj = { text: "", reasoning: "", tools: [], ts: _earlyNow, startedAt: _earlyNow, done: false, persisted: false, phase: "waiting", phaseAt: _earlyNow, replyMsgId: replyMsgId || "", userMsgId: lastUserMsgId, _early: true };
+        activeGenMap.set(sessionId, earlyGenObj);
+      }
+    }
     // [位置:routes/chat.js·noteUser] [通知唤醒闸门「用户刚发了消息」] [批D·27：唤醒要让路，等这一轮聊完并静默一小段再放行] [注释时间 2026-10-22]
     try { require("../lib/wake-gate").noteUser(sessionId || "default"); } catch (e) { /* 只是让路用，失败不影响聊天 */ }
     // MCP 路径通过 req 取得同一个取消信号；直通路径直接使用 requestController。
@@ -2873,6 +2921,7 @@ app.post("/v1/chat/completions", async (req, reply) => {
             normalizeContentToText: normalizeContentToText,
           });
           llmMessages = r.messages;
+          if (r.diaryRecall) req._diaryRecallMeta = r.diaryRecall;
           // 1010-30 阶段4a：V2 块回填逻辑删除——注入块已由 assembleAndApply 直接并入 v2 快照
           //（fixed_blocks + 派生 v2_blocks），无需装配后再补写。
           // 记忆浮现：命中的记忆原样写入时间线永久在场（hidden 前端不显示；清单防重复由 builder excludeIds 保证）
@@ -3073,7 +3122,7 @@ app.post("/v1/chat/completions", async (req, reply) => {
     }
 
     // 1010-27：MCP 循环前统一 setHeader（MCP 分支内部 writeHead 后 return，不到直连 writeHead）
-    try { reply.raw.setHeader("X-Snapshot-Rebuilt", snapshotRebuilt ? "1" : "0"); } catch (e) { console.error('[chat.js:1425]', e.message || e); }
+    try { reply.raw.setHeader("X-Snapshot-Rebuilt", snapshotRebuilt ? "1" : "0"); } catch (e) { console.error('[chat] setHeader X-Snapshot-Rebuilt failed:', e.message || e); }
     // === MCP_TOOL_LOOP_BEGIN ===
     // MCP 工具循环：启用时若为主聊天，走 MCP 分支（工具轮次非流式，最终流式回传）
     // 这里传入已处理好的 sanitizedMessages，完整保留记忆/时间线/替换/裁剪上下文
@@ -3115,7 +3164,7 @@ app.post("/v1/chat/completions", async (req, reply) => {
       response = await doFetch();
       // 2026-09-28 余额不足提醒：聊天直连 402 时记录并限频推 Bark（不阻断下方透传流程）
       if (response.status === 402) {
-        upstreamAlert.note402({ model: String((body && body.model) || (resolvedModel) || ""), detail: "", sessionId }).catch(function (e) { console.error('[chat.js:1463] note402 failed:', e.message || e); });
+        upstreamAlert.note402({ model: String((body && body.model) || (resolvedModel) || ""), detail: "", sessionId }).catch(function (e) { console.error('[chat] note402 failed:', e.message || e); });
       }
       // 图片 400 优雅降级（2026-09-15）：上游拉不到本轮新图（CDN 拦截供应商爬虫/文件失效）会整包 400，
       // 此前用户只能看到报错。这里把消息里的图片换成占位文本重试一次，保证回复仍能生成。
@@ -3195,7 +3244,12 @@ app.post("/v1/chat/completions", async (req, reply) => {
               if (aiContent) {
                 // 1005 改：后端时间线是流水账，落原始完整文本（含[DIARY]标签），不剥；
                 // 日记内容另外存 diary.json + kind:diary 消息；前端可见内容由历史 API 下发时剥。
-                toAppend.push({ id: replyMsgId || undefined, role: "assistant", content: aiContent, reasoning: aiThinking || "", tokens: (parsed && parsed.usage) || null });
+                const _drMeta = req && req._diaryRecallMeta;
+                toAppend.push({
+                  id: replyMsgId || undefined, role: "assistant", content: aiContent, reasoning: aiThinking || "", tokens: (parsed && parsed.usage) || null,
+                  recalled_diaries: (_drMeta && Array.isArray(_drMeta.hits) && _drMeta.hits.length) ? _drMeta.hits : undefined,
+                  diary_recall_debug: (_drMeta && _drMeta.debug) ? _drMeta.debug : undefined
+                });
               }
               if (toAppend.length) appendMessages(sessionId, toAppend);
               if (_tagNotes.length) appendMessages(sessionId, [{ role: "developer", content: _tagNotes.join("\n") }]);
@@ -3223,6 +3277,7 @@ app.post("/v1/chat/completions", async (req, reply) => {
     }
 
     if (!response.body) {
+      clearTimeout(upstreamTimer);
       return reply.code(response.status).send({ error: "上游 API 没有返回可读取的响应体", code: 'upstream_empty_body' });
     }
 
@@ -3274,7 +3329,11 @@ app.post("/v1/chat/completions", async (req, reply) => {
     let aiUsage = null;
     // 放在流读取 try 外，后面的落盘阶段也需要更新同一份快照。
     // 1025：带上本条回复的稳定 id——status 接口把它吐给前端，续显恢复的前端也能拿到 reply_msg_id 调 /v1/chat/stop（10-25：暂停任何时候都要能停）
-    const _partialGen = { text: "", reasoning: "", tools: [], ts: Date.now(), startedAt: Date.now(), done: false, persisted: false, phase: "waiting", phaseAt: Date.now(), replyMsgId: replyMsgId || "" };
+    /* [位置:routes/chat.js·_partialGen 复用早占位] [流式快照复用早占位同一对象] [避免 _publishPartialGen 的 previous !== _partialGen 守卫把真快照挡住导致状态卡在空 waiting] [注释时间 2026-12-01] */
+    const _streamNow = Date.now();
+    const _partialGen = (earlyGenObj && sessionId && activeGenMap.get(sessionId) === earlyGenObj)
+      ? Object.assign(earlyGenObj, { _early: false, ts: _streamNow, phaseAt: _streamNow, replyMsgId: replyMsgId || earlyGenObj.replyMsgId || "", userMsgId: earlyGenObj.userMsgId || lastUserMsgId || "" })
+      : { text: "", reasoning: "", tools: [], ts: _streamNow, startedAt: _streamNow, done: false, persisted: false, phase: "waiting", phaseAt: _streamNow, replyMsgId: replyMsgId || "", userMsgId: lastUserMsgId || "" };
     try {
     // Streaming tag filter: 上游会把 <memory>/<pin> 拆成 <、memory、> 等多个事件，
     // 字节层匹配不到完整标签，必须在 content 文本层过滤后再重组 SSE 事件。
@@ -3462,7 +3521,12 @@ app.post("/v1/chat/completions", async (req, reply) => {
             }
             if (aiFullContent) {
               // 1005 改：后端流水账落原始完整文本（含[DIARY]标签），不剥；下发前端时剥。
-              toAppend.push({ id: replyMsgId || undefined, role: "assistant", content: aiFullContent, reasoning: aiThinking || "", tokens: aiUsage || null });
+              const _drMeta = req && req._diaryRecallMeta;
+              toAppend.push({
+                id: replyMsgId || undefined, role: "assistant", content: aiFullContent, reasoning: aiThinking || "", tokens: aiUsage || null,
+                recalled_diaries: (_drMeta && Array.isArray(_drMeta.hits) && _drMeta.hits.length) ? _drMeta.hits : undefined,
+                diary_recall_debug: (_drMeta && _drMeta.debug) ? _drMeta.debug : undefined
+              });
             }
             if (toAppend.length) appendMessages(sessionId, toAppend);
             if (_tagNotes.length) appendMessages(sessionId, [{ role: "developer", content: _tagNotes.join("\n") }]);
@@ -3497,6 +3561,15 @@ app.post("/v1/chat/completions", async (req, reply) => {
     else { try { reply.raw.end(); } catch (e) { /* client/stream cleanup */ } }
   } finally {
     // 覆盖所有提前 return 路径；成功缓存替换 owner 后，这里不会误清缓存或其他请求。
+    /* [位置:routes/chat.js·finally 早占位清理] [按对象引用收口早占位] [提前 return（400/409/幂等回放等）仍为 _early 时直接删除不留 done:true 脏快照；已进入生成但未收口则补标 done] [注释时间 2026-12-01] */
+    if (earlyGenSessionId && earlyGenObj && activeGenMap.get(earlyGenSessionId) === earlyGenObj && !earlyGenObj.done) {
+      if (earlyGenObj._early) {
+        activeGenMap.delete(earlyGenSessionId);
+      } else {
+        earlyGenObj.done = true;
+        earlyGenObj.ts = Date.now();
+      }
+    }
     if (clientMsgId && pendingOwner) clearPendingReply(clientMsgId, pendingOwner);
     if (activeRequestEntry && activeRequestEntry.key && activeChatRequests.get(activeRequestEntry.key) === activeRequestEntry) {
       activeChatRequests.delete(activeRequestEntry.key);

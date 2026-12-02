@@ -84,7 +84,7 @@ function isPushObjMsg(msg) {
   return !!(msg && msg.role === 'assistant' && msg.push && typeof msg.push === 'object' && !(msg.push_title || msg.push_body));
 }
 
-module.exports = function registerPushEventsRoutes(app, { basicAuth, baseDir, loadTimeline, saveTimeline }) {
+module.exports = function registerPushEventsRoutes(app, { basicAuth, baseDir, loadTimeline, saveTimeline, sendPushNotification }) {
 
   // 列出推送记录
   // - 传 session_id：只返回该会话的推送
@@ -196,6 +196,28 @@ module.exports = function registerPushEventsRoutes(app, { basicAuth, baseDir, lo
       }
       reply.send({ success: true, session_id: sessionId });
     } catch (err) { reply.code(500).send({ error: err.message }); }
+  });
+
+  /* [位置:routes/push-events.js·/v1/notify/reply-done & /v1/push/*] [后台回复推送与 WebPush 订阅] [批 6a 自 server.js 并入，保持原逻辑与鉴权完全不变] [注释时间 2026-12-01] */
+  app.post("/v1/notify/reply-done", async (req, reply) => {
+    try {
+      const preview = String((req.body && req.body.preview) || "").trim();
+      if (!preview) return reply.send({ ok: false, reason: "empty" });
+      const sessionId = String((req.body && req.body.session_id) || "").trim() || "default";
+      const r = await sendPushNotification({ title: "", body: preview.slice(0, 200), sessionId, channel: "webpush" });
+      reply.send(r);
+    } catch (e) { reply.code(500).send({ error: e.message }); }
+  });
+
+  app.get("/v1/push/vapid-public-key", async (req, reply) => {
+    reply.send({ ok: true, publicKey: require("../lib/webpush").getPublicKey() });
+  });
+
+  app.post("/v1/push/subscribe", async (req, reply) => {
+    const body = req.body || {};
+    const r = require("../lib/webpush").upsertSubscription(body.session_id, body.subscription);
+    if (!r.ok) return reply.code(400).send(r);
+    reply.send(r);
   });
 };
 // 单测入口（tests/unit/wake_receipt_fail_only.test.js）

@@ -347,4 +347,34 @@ app.put("/admin/current-session", { preHandler: basicAuth }, async (req, reply) 
     reply.send({ ok: true, saved: true, session: sid });
   } catch (err) { reply.code(500).send({ error: err.message }); }
 });
+
+/* [位置:routes/session-misc.js·/internal/subagent/*] [子智能体内部管理接口] [批 6a 自 server.js 并入，复用既有 subagentRunner 依赖] [注释时间 2026-12-01] */
+app.post("/internal/subagent/start", async (req, reply) => {
+  const b = (req.body && typeof req.body === "object") ? req.body : {};
+  const r = await subagentRunner.start({ task: b.task, session_id: b.session_id, parent_session: b.parent_session, preset: b.preset, model: b.model });
+  if (r && r.ok === false) reply.code(400);
+  reply.send(r);
+});
+app.get("/internal/subagent/report", async (req, reply) => {
+  reply.send(subagentRunner.report({ session_id: (req.query || {}).session_id, tag: (req.query || {}).tag }));
+});
+app.get("/internal/subagent/log", async (req, reply) => {
+  reply.send(subagentRunner.log({ session_id: (req.query || {}).session_id, start_line: (req.query || {}).start_line, end_line: (req.query || {}).end_line }));
+});
+app.get("/internal/subagent/status", async (req, reply) => {
+  const sid = String((req.query || {}).session_id || "").trim();
+  if (sid) {
+    if (!/^[A-Za-z0-9_-]+$/.test(sid)) { reply.code(400); return reply.send({ ok: false, error: "session_id 不合法" }); }
+    return reply.send({ ok: true, subagent_id: sid, status: subagentRunner.statusOf(sid) });
+  }
+  reply.send({ ok: true, status: subagentRunner.statusAll() });
+});
+app.post("/internal/subagent/stop", async (req, reply) => {
+  const b = (req.body && typeof req.body === "object") ? req.body : {};
+  const sid = String(b.session_id || "").trim();
+  if (!sid || !/^[A-Za-z0-9_-]+$/.test(sid)) { reply.code(400); return reply.send({ ok: false, error: "session_id 缺失或不合法" }); }
+  const r = subagentRunner.stop({ session_id: sid });
+  if (r && r.ok === false) reply.code(400);
+  reply.send(r);
+});
 };

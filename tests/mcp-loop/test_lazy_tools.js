@@ -76,11 +76,13 @@ test("调用 load_tools 按精确名、大小写和关键词展开，且已常�
   assert.ok(res && typeof res.markdown === "string");
   assert.ok(res.markdown.includes("list_dir"));
   assert.ok(res.markdown.includes("web_search"));
+  assert.ok(res.markdown.includes('params: {"type":"object","properties":{"q":{"type":"string"}}}'), "load_tools 返回应附带完整 params Schema");
   assert.ok(res.markdown.includes("已是常驻工具") && res.markdown.includes("read_file"));
   assert.ok(res.markdown.includes("未找到以下名称的工具") && res.markdown.includes("ghost_tool"));
 
   const namesAfter = st.activeTools().map((t) => t.function.name);
   assert.deepStrictEqual(namesAfter, ["load_tools", "read_file", "list_dir", "web_search"]);
+  assert.deepStrictEqual(st.loadedToolNames().sort(), ["list_dir", "web_search"]);
 });
 
 test("ensureLoaded 兜底展开单个延迟工具", () => {

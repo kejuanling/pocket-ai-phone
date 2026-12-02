@@ -467,6 +467,25 @@ async function assembleAndApply(opts) {
       }
     } catch (e) { console.warn('[ctx-v2] 万物召回失败（不影响主链路）:', e && e.message); }
   }
+  /* [位置:context/context-v2-runtime.js·diaryRecall] [日记混合召回动态注入] [独立于旧记忆池开关，由 diary_recall_config.json 控制；发给模型只给极简日期+截断片段+diary_id，完整分数与提词诊断随 diaryRecall 返回供消息元数据落盘] [注释时间 2026-12-01] */
+  let diaryRecall = null;
+  try {
+    const _dq = hookQuery || minimalAssembleInput(opts).query || '';
+    if (_dq) {
+      const _dr = await require('../lib/diary-recall').recallForQuery({
+        baseDir: opts.baseDir,
+        query: _dq,
+        sessionId: opts.sessionId,
+      });
+      diaryRecall = { hits: _dr.hits || [], debug: _dr.debug || null };
+      if (_dr.promptLines && _dr.promptLines.length) {
+        const _rb = blocks.find(function (b) { return b && b.key === 'relevant_memories'; });
+        if (_rb) _rb.content = _rb.content + '\n' + _dr.promptLines.join('\n');
+        else blocks.push({ key: 'relevant_memories', title: 'Possibly Relevant Memories', content: '## Possibly Relevant Memories\n' + _dr.promptLines.join('\n'), empty: false });
+        console.log('[ctx-v2] 日记召回命中:', _dr.hits.map(function (h) { return 'id:' + h.diary_id + '(' + h.score + ')'; }).join(', '));
+      }
+    }
+  } catch (e) { console.warn('[ctx-v2] 日记召回失败（不影响主链路）:', e && e.message); }
   // 1002 第 4 项：相关记忆命中打点 → entry.last_hit_at（评估用）。
   // builder 是纯函数，副作用只在运行时做；打点失败静默，绝不影响上下文组装。
   try {
@@ -499,7 +518,7 @@ async function assembleAndApply(opts) {
   }
   // 11-14 命中审计：真注入（记忆池 + 万物召回）定型后落盘，读侧 routes/recall-hits.js
   if (relevantHits.length) { try { logRecallHit(opts.baseDir, opts.sessionId, 'inject', hookQuery, relevantHits); } catch (_) {} }
-  return { messages: apply(opts.messages, blocks), relevantHits: relevantHits };
+  return { messages: apply(opts.messages, blocks), relevantHits: relevantHits, diaryRecall: diaryRecall };
 }
 
 // 记忆浮现写入（S4 聊天侧实现原样搬入，0920 起两侧共用）：

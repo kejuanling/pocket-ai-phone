@@ -1,9 +1,12 @@
 'use strict';
-// wake-subs.js（路由）—— 小手机「唤醒设置 → 你有动静时」的开关（10-23，数据与规则在 lib/wake-subs.js）：
-//   GET  /v1/wake-subs                 → { ok, items:[{key,name,on}] }   她的总开关（on=没被她关）
-//   GET  /v1/wake-next                 → { ok, locked, next, items }   下一次叫醒是什么时候、为什么（2026-10-28）
-//   POST /v1/wake-subs/switch {key,on} → 关/开某一项（只影响这一项；AI 各自的订阅选择不动，重新打开就恢复）
+// wake-subs.js（路由）—— 小手机唤醒设置开关、睡眠/位置唤醒设置，以及批 6a 并入的唤醒事件与多闹钟内部接口
+const fs = require('fs-extra');
+const path = require('path');
+const wakeAlarms = require('../lib/wake-alarms');
+
 module.exports = function (app, deps) {
+  const { wakeScheduler, wakeEvents, wakeSchedule, parseWakeTarget, formatDateTimeInTimeZone, TIME_ZONE, baseDir } = deps || {};
+  const ROOT_DIR = baseDir || path.join(__dirname, '..');
   const subs = () => require('../lib/wake-subs');
   app.get('/v1/wake-subs', async (req, reply) => {
     reply.send({ ok: true, items: subs().settings() });
@@ -56,6 +59,109 @@ module.exports = function (app, deps) {
     const b = req.body || {};
     const r = subs().setSwitch(String(b.key || ''), !!b.on);
     if (!r.ok) reply.code(400);
+    reply.send(r);
+  });
+
+  /* [位置:routes/wake-subs.js·/internal/wake-event & /internal/wake-alarms/*] [唤醒事件触发与多闹钟 CRUD 内部接口] [批 6a 自 server.js 并入，保持原逻辑与鉴权不变] [注释时间 2026-12-01] */
+  app.post("/internal/wake-event", async (req, reply) => {
+    const r = wakeEvents.notify(String((req.body && req.body.key) || ""));
+    if (r && r.ok === false) reply.code(400);
+    reply.send(r);
+  });
+
+  app.post("/internal/wake-alarms/set", async (req, reply) => {
+    const b = (req.body && typeof req.body === "object") ? req.body : {};
+    const sid = String(b.session_id || "").trim();
+    if (!sid) { reply.code(400); return reply.send({ ok: false, error: "缺少 session_id" }); }
+    const rep = String(b.repeat || "once").trim() || "once";
+    const timeStr = String(b.time || "").trim();
+    let intervalMin = b.interval_min !== undefined ? b.interval_min : b.intervalMin;
+    let at = null;
+    if (timeStr) {
+      const target = parseWakeTarget(timeStr, TIME_ZONE);
+      if (!target) { reply.code(400); return reply.send({ ok: false, error: "time 无法解析（支持 分钟数 / HH:MM / YYYY-MM-DD HH:MM）" }); }
+      at = target.at || new Date(Date.now() + target.minutes * 60 * 1000);
+      if (rep === "interval" && (intervalMin === undefined || intervalMin === null || intervalMin === "") && target.minutes) {
+        intervalMin = target.minutes;
+      }
+    } else if (rep !== "interval" || !intervalMin) {
+      reply.code(400); return reply.send({ ok: false, error: "缺少 time（分钟数 / HH:MM / YYYY-MM-DD HH:MM）" });
+    }
+    const r = wakeAlarms.setAlarm(sid, {
+      at: at ? at.toISOString() : undefined,
+      repeat: rep,
+      days: b.days,
+      intervalMin: intervalMin,
+      quietStart: b.quiet_start !== undefined ? b.quiet_start : b.quietStart,
+      quietEnd: b.quiet_end !== undefined ? b.quiet_end : b.quietEnd,
+      label: b.label
+    });
+    if (!r.ok) { reply.code(400); return reply.send(r); }
+    try { wakeScheduler.armTimedWake(); } catch (e) {}
+    const finalAt = new Date(r.alarm.at);
+    console.log(`[wake-alarms] ${sid} 设闹钟 ${r.alarm_id}：${formatDateTimeInTimeZone(finalAt, TIME_ZONE)}（${r.alarm.repeat}${b.label ? "，" + b.label : ""}）`);
+    reply.send(Object.assign(r, { at_iso: r.alarm.at }));
+  });
+
+  app.post("/internal/wake-alarms/update", async (req, reply) => {
+    const b = (req.body && typeof req.body === "object") ? req.body : {};
+    const sid = String(b.session_id || "").trim();
+    const aid = String(b.alarm_id || "").trim();
+    if (!sid) { reply.code(400); return reply.send({ ok: false, error: "缺少 session_id" }); }
+    if (!aid) { reply.code(400); return reply.send({ ok: false, error: "缺少 alarm_id" }); }
+    const patch = { by: "ai" };
+    if (b.repeat !== undefined && b.repeat !== "") patch.repeat = String(b.repeat).trim();
+    if (b.days !== undefined) patch.days = b.days;
+    if (b.interval_min !== undefined) patch.intervalMin = b.interval_min;
+    else if (b.intervalMin !== undefined) patch.intervalMin = b.intervalMin;
+    if (b.quiet_start !== undefined) patch.quietStart = b.quiet_start;
+    else if (b.quietStart !== undefined) patch.quietStart = b.quietStart;
+    if (b.quiet_end !== undefined) patch.quietEnd = b.quiet_end;
+    else if (b.quietEnd !== undefined) patch.quietEnd = b.quietEnd;
+    if (b.label !== undefined) patch.label = b.label;
+    const timeStr = String(b.time || "").trim();
+    if (timeStr) {
+      const target = parseWakeTarget(timeStr, TIME_ZONE);
+      if (!target) { reply.code(400); return reply.send({ ok: false, error: "time 无法解析（支持 分钟数 / HH:MM / YYYY-MM-DD HH:MM）" }); }
+      const at = target.at || new Date(Date.now() + target.minutes * 60 * 1000);
+      patch.at = at.toISOString();
+      if (patch.repeat === "interval" && patch.intervalMin === undefined && target.minutes) {
+        patch.intervalMin = target.minutes;
+      }
+    }
+    const r = wakeAlarms.updateAlarm(sid, aid, patch);
+    if (!r.ok) { reply.code(400); return reply.send(r); }
+    try { wakeScheduler.armTimedWake(); } catch (e) {}
+    reply.send(Object.assign(r, { alarm_id: r.alarm.id, at_iso: r.alarm.at }));
+  });
+
+  app.get("/internal/wake-alarms/list", async (req, reply) => {
+    const sid = String((req.query || {}).session_id || "").trim();
+    if (!sid) { reply.code(400); return reply.send({ ok: false, error: "缺少 session_id" }); }
+    let legacy = null;
+    try {
+      const raw = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "data", "wake_schedule.json"), "utf-8"));
+      const e = raw && raw.sessions && raw.sessions[sid];
+      if (e && e.next_wake_at) legacy = { at: e.next_wake_at, keep: !!e.keep, source: "旧 <wake> 标签（单槽）" };
+    } catch (err) { /* 没有旧槽就 null */ }
+    reply.send({ ok: true, alarms: wakeAlarms.listAlarms(sid), legacy_wake_slot: legacy });
+  });
+
+  app.post("/internal/wake-alarms/delete", async (req, reply) => {
+    const b = (req.body && typeof req.body === "object") ? req.body : {};
+    const r = wakeAlarms.deleteAlarm(String(b.session_id || "").trim(), b.alarm_id);
+    if (!r.ok) { reply.code(400); return reply.send(r); }
+    try { wakeScheduler.armTimedWake(); } catch (e) {}
+    reply.send(r);
+  });
+
+  app.post("/internal/wake-alarms/clear", async (req, reply) => {
+    const b = (req.body && typeof req.body === "object") ? req.body : {};
+    const sid = String(b.session_id || "").trim();
+    if (!sid) { reply.code(400); return reply.send({ ok: false, error: "缺少 session_id" }); }
+    const r = wakeAlarms.clearAlarms(sid);
+    try { wakeSchedule.clearSlot(sid); } catch (e) {}
+    try { wakeScheduler.armTimedWake(); } catch (e) {}
     reply.send(r);
   });
 };

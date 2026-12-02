@@ -60,7 +60,13 @@ const UNTRUNCATED_RESULT_TOOLS = new Set(["session_context"]);   // 2026-11-24�
 
 // 会话级工具（2026-09-12）：执行时由服务端把当前聊天会话 id 强制注入参数 session_id（覆盖模型给的值，
 // 模型伪造无效）。工具端（tools_server.py）据此把日记/留纸写到对应会话目录。
-const SESSION_SCOPED_TOOLS = new Set(["lovediary_add", "lovediary", "notebook", "memory", "notebook_add", "notebook_list", "memory_add", "album", "context", "wake", "claim_lock"]); // 1025-26：wake 的 session_id 也是当前会话（闹钟设给自己） // 1010-17：memory_add 提交的记忆自动带当前会话（source_session 溯源） // 1112-07：claim_lock 也注入——聊天会话的 AI 用工具登记占坑落到本会话键，浮球算自己的、清除按钮能退；第三方应用直连工具集没有网关注入，仍落 tool_ 键（浮球标「工具」）
+/* [位置:mcp/mcp-tool-loop.js·SESSION_SCOPED_TOOLS] [会话级工具自动注入 session_id 名单] [补充拆分后的原子工具名；排除 context_recent 避免覆盖目标会话 ID] [注释时间 2026-12-01] */
+const SESSION_SCOPED_TOOLS = new Set([
+  "lovediary_add", "lovediary", "diary_write",
+  "notebook", "notebook_add", "notebook_list", "notebook_read", "notebook_search", "notebook_write", "notebook_edit", "notebook_delete", "notebook_folder",
+  "memory", "memory_add",
+  "album", "context", "context_get", "wake", "subagent", "subagent_run", "claim_lock"
+]);
 /* [位置:mcp-tool-loop.js·rebuild_snapshot] [AI 自己触发会话快照重建] [10-23：工具更新后会话快照里是旧工具清单，AI 在任意一次工具调用里带 rebuild_snapshot=true，网关拦下（不转给工具），本轮（整个工具循环）结束 3 秒后清掉该会话 v2 快照 + 失效标记，下一轮对话懒生成新快照，效果等同会话菜单「重建快照」；回执里附一句说明，工具卡上能看到；同一轮重复带只算一次] [注释时间 2026-10-23] */
 const _rebuildPending = new Set();
 function _takeRebuildFlag(args) {
@@ -89,8 +95,12 @@ function _persistArgs(name, args) {
   }
   return args;
 }
+/* [位置:mcp/mcp-tool-loop.js·_injectSessionArg] [注入当前会话 ID（放行跨会话显式查询）] [旧版 context(action=recent) 显式传目标 session_id 时不再覆写，避免劫持跨会话读取] [注释时间 2026-12-01] */
 function _injectSessionArg(name, args, sessionId) {
   if (sessionId && SESSION_SCOPED_TOOLS.has(name) && args && typeof args === "object" && !Array.isArray(args)) {
+    if (name === "context" && String(args.action || "").trim().toLowerCase() === "recent" && String(args.session_id || "").trim()) {
+      return;
+    }
     args.session_id = String(sessionId);
   }
 }
@@ -102,8 +112,8 @@ function _injectSessionArg(name, args, sessionId) {
 // 主路径 —— 完全没有，导致流式对话里用 diary_add 工具写的日记从不落时间线。现由两条循环共用本函数，
 // 判定口径只有这一处，不会再漂移。
 function _notifyDiaryWritten(name, args, error, result, onDiaryWritten, sessionId) {
-  // 2026-10-22：lovediary_add 与 lovediary 合并成 lovediary（action=add 才是写日记；action=list 只是查看，不落时间线）
-  const isDiaryAdd = name === "lovediary_add" || (name === "lovediary" && args && String(args.action || "").trim().toLowerCase() === "add");
+  /* [位置:mcp/mcp-tool-loop.js·_notifyDiaryWritten] [兼容新原子工具 diary_write 落时间线] [同时识别 diary_write 与旧版 lovediary(action=add)/lovediary_add] [注释时间 2026-12-01] */
+  const isDiaryAdd = name === "diary_write" || name === "lovediary_add" || (name === "lovediary" && args && String(args.action || "").trim().toLowerCase() === "add");
   if (!isDiaryAdd || error || typeof onDiaryWritten !== "function") return;
   const dText = (args && typeof args.content === "string" && args.content.trim()) ? args.content.trim() : "";
   if (!dText) return;
@@ -266,7 +276,7 @@ async function loadToolsFor(baseDir, sessionId, serverClients) {
 // 消费方已下线（server.js 快照过期检测的 tools 比对同步移除）。
 const _TOOLS_TTL_MS = 30000;
 const _toolsCache = new Map(); // sessionId -> { tools, at }；invalidateToolsCache() 主动清
-/* [位置:mcp/mcp-tool-loop.js·sessionLazyCfg/createLazyToolState] [网关通用 MCP 工具按需加载引擎] [11-26：会话开启 mcp_lazy 时，首轮仅注入 load_tools（含极简目录）与 mcp_pinned 常驻工具；模型调用 load_tools 后仅在本轮循环内动态展开对应工具的完整 Schema，下一轮对话恢复精简态，所有模型通用] [注释时间 2026-11-26] */
+/* [位置:mcp/mcp-tool-loop.js·sessionLazyCfg/createLazyToolState] [网关通用 MCP 工具按需加载引擎] [会话开启 mcp_lazy 时，首轮仅注入 load_tools（含极简目录）与 mcp_pinned 常驻工具；模型调用 load_tools 后返回目标工具完整说明与参数 Schema，并在本轮循环内展开完整 Schema，下一轮恢复精简态；同时暴露 loadedToolNames 供内部 agy 桥接保持 toolsHash 稳定] [注释时间 2026-11-30；改动：load_tools 返回文本附带完整描述与 params Schema，并暴露 loadedToolNames()] */
 function sessionLazyCfg(baseDir, sessionId) {
   if (!baseDir || !sessionId) return { lazy: false, pinned: [] };
   try { return createSessionCfg(baseDir).readMcpLazy(sessionId); } catch (e) { return { lazy: false, pinned: [] }; }
@@ -278,19 +288,186 @@ function _compactToolDesc(desc) {
   if (m) return m[1];
   return s.length > 60 ? s.slice(0, 60) + "…" : s;
 }
-function createLazyToolState(routes, lazyCfg) {
+/* [位置:mcp/mcp-tool-loop.js·createLazyToolState] [网关按需加载引擎 + 内置 manage_tools 自管理工具] [支持 AI 查看并调整当前会话的按需加载开关与常驻清单；按需模式下 manage_tools 放入 load_tools 目录平时零 Schema 开销] [注释时间 2026-12-01] */
+const _LEGACY_PIN_EXPAND = {
+  notebook: ["notebook_read", "notebook_search"],
+  lovediary: ["diary_write", "diary_read", "diary_search"],
+  context: ["context_search", "context_get"],
+  world: ["world_list", "world_read", "world_search", "world_edit"],
+  subagent: ["subagent_run", "subagent_report"]
+};
+function _expandPinnedKeys(rawList, allKeys) {
+  const out = new Set();
+  for (const rawKey of (Array.isArray(rawList) ? rawList.map(String) : [])) {
+    if (!rawKey) continue;
+    if (allKeys && !allKeys.has(rawKey)) {
+      const sep = rawKey.indexOf("::");
+      if (sep > 0) {
+        const srv = rawKey.slice(0, sep);
+        const tname = rawKey.slice(sep + 2);
+        const mapped = _LEGACY_PIN_EXPAND[tname];
+        if (mapped) { mapped.forEach((m) => out.add(toolKey(srv, m))); continue; }
+      }
+    }
+    out.add(rawKey);
+  }
+  return out;
+}
+function _parseToolNameList(val) {
+  if (Array.isArray(val)) return val.map((x) => String(x || "").trim()).filter(Boolean);
+  if (typeof val === "string" && val.trim()) return val.split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean);
+  return [];
+}
+
+function createLazyToolState(routes, lazyCfg, ctxOpts) {
   const all = Array.isArray(routes) ? routes : [];
-  if (!lazyCfg || !lazyCfg.lazy || !all.length) {
-    const fixed = toOpenAITools(all);
+  if (!all.length) {
     return {
       enabled: false,
       loaderName: null,
-      activeTools: () => fixed,
+      manageName: null,
+      activeTools: () => [],
+      loadedToolNames: () => [],
       handleCall: () => null,
       ensureLoaded: () => {}
     };
   }
-  const pinnedSet = new Set(Array.isArray(lazyCfg.pinned) ? lazyCfg.pinned.map(String) : []);
+  const baseDir = ctxOpts && ctxOpts.baseDir ? ctxOpts.baseDir : null;
+  const sessionId = ctxOpts && ctxOpts.sessionId ? String(ctxOpts.sessionId).trim() : "";
+  const canManage = !!(baseDir && sessionId);
+  const usedNames = new Set(all.map((r) => r.exposedName));
+  const manageName = canManage ? (usedNames.has("manage_tools") ? "_mcp_manage_tools" : "manage_tools") : null;
+  const manageSchema = {
+    type: "object",
+    properties: {
+      lazy: { type: "boolean", description: "可选：开启（true）或关闭（false）当前会话按需加载" },
+      pin: { type: "array", items: { type: "string" }, description: "可选：设为常驻的工具名列表，支持前缀通配如 world_*、notebook_*" },
+      unpin: { type: "array", items: { type: "string" }, description: "可选：取消常驻改回按需的工具名列表，传 ["*"] 全部取消常驻" }
+    }
+  };
+  const manageDesc = "查看或修改当前会话的按需加载开关与常驻工具清单（仅作用于本会话已开启的工具，下轮生效；不传参数为查看当前状态）。";
+  const manageRoute = manageName ? {
+    serverId: "_builtin",
+    serverName: "内置",
+    exposedName: manageName,
+    tool: { name: manageName, description: manageDesc, inputSchema: manageSchema }
+  } : null;
+  const manageDef = manageName ? {
+    type: "function",
+    function: { name: manageName, description: manageDesc, parameters: manageSchema }
+  } : null;
+
+  const allKeys = new Set(all.map((r) => toolKey(r.serverId, r.tool && r.tool.name)));
+  function _matchAllRoutes(patterns) {
+    const matched = [];
+    const seen = new Set();
+    const ignored = [];
+    const addR = (r) => {
+      const k = toolKey(r.serverId, r.tool && r.tool.name);
+      if (!seen.has(k)) { seen.add(k); matched.push(r); }
+    };
+    for (const raw of patterns) {
+      const low = raw.toLowerCase();
+      if (low === "*") { all.forEach(addR); continue; }
+      const exact = all.filter((r) => String(r.exposedName).toLowerCase() === low || String((r.tool && r.tool.name) || "").toLowerCase() === low);
+      if (exact.length) { exact.forEach(addR); continue; }
+      const prefix = low.endsWith("*") ? low.slice(0, -1) : (low.endsWith("_") ? low : low + "_");
+      const grp = all.filter((r) => String(r.exposedName).toLowerCase().startsWith(prefix) || String((r.tool && r.tool.name) || "").toLowerCase().startsWith(prefix));
+      if (grp.length) { grp.forEach(addR); continue; }
+      ignored.push(raw);
+    }
+    return { matched, ignored };
+  }
+
+  function _execManageTools(args, onPinnedLoaded) {
+    if (!canManage) return { markdown: "当前缺少会话上下文，无法修改按需加载与常驻配置。" };
+    const a = (args && typeof args === "object") ? args : {};
+    const cfgMod = createSessionCfg(baseDir);
+    const cur = cfgMod.readMcpLazy(sessionId);
+    const curPinSet = _expandPinnedKeys(cur.pinned, allKeys);
+    const hasLazy = typeof a.lazy === "boolean";
+    const pinPatterns = _parseToolNameList(a.pin);
+    const unpinPatterns = _parseToolNameList(a.unpin);
+
+    if (!hasLazy && !pinPatterns.length && !unpinPatterns.length) {
+      const curPinnedNames = all.filter((r) => curPinSet.has(toolKey(r.serverId, r.tool && r.tool.name))).map((r) => r.exposedName);
+      const curDeferredNames = all.filter((r) => !curPinSet.has(toolKey(r.serverId, r.tool && r.tool.name))).map((r) => r.exposedName);
+      return {
+        markdown: [
+          "当前按需加载：" + (cur.lazy ? "已开启" : "已关闭"),
+          "常驻工具（" + curPinnedNames.length + "）：" + (curPinnedNames.length ? curPinnedNames.join("、") : "无"),
+          "按需工具（" + curDeferredNames.length + "）：" + (curDeferredNames.length ? curDeferredNames.join("、") : "无")
+        ].join("\n")
+      };
+    }
+
+    const nextPinSet = new Set(curPinSet);
+    const added = [];
+    const removed = [];
+    const ignored = [];
+
+    if (pinPatterns.length) {
+      const m = _matchAllRoutes(pinPatterns);
+      m.ignored.forEach((x) => ignored.push(x));
+      for (const r of m.matched) {
+        const k = toolKey(r.serverId, r.tool && r.tool.name);
+        if (!nextPinSet.has(k)) {
+          nextPinSet.add(k);
+          added.push(r.exposedName);
+        }
+        if (typeof onPinnedLoaded === "function") onPinnedLoaded(r.exposedName);
+      }
+    }
+    if (unpinPatterns.length) {
+      const clearAll = unpinPatterns.some((x) => x === "*");
+      if (clearAll) {
+        for (const r of all) {
+          const k = toolKey(r.serverId, r.tool && r.tool.name);
+          if (nextPinSet.has(k)) removed.push(r.exposedName);
+        }
+        nextPinSet.clear();
+      } else {
+        const m = _matchAllRoutes(unpinPatterns);
+        m.ignored.forEach((x) => ignored.push(x));
+        for (const r of m.matched) {
+          const k = toolKey(r.serverId, r.tool && r.tool.name);
+          if (nextPinSet.has(k)) {
+            nextPinSet.delete(k);
+            removed.push(r.exposedName);
+          }
+        }
+      }
+    }
+
+    const nextLazy = hasLazy ? a.lazy : cur.lazy;
+    cfgMod.saveMcpLazy(sessionId, { lazy: nextLazy, pinned: Array.from(nextPinSet) });
+    invalidateToolsCache(sessionId);
+
+    const finalPinnedNames = all.filter((r) => nextPinSet.has(toolKey(r.serverId, r.tool && r.tool.name))).map((r) => r.exposedName);
+    const lines = [
+      "已更新当前会话工具配置（下一轮对话生效）：",
+      "按需加载：" + (nextLazy ? "开启" : "关闭")
+    ];
+    if (added.length) lines.push("新增常驻（" + added.length + "）：" + added.join("、"));
+    if (removed.length) lines.push("取消常驻（" + removed.length + "）：" + removed.join("、"));
+    if (ignored.length) lines.push("未匹配（仅可操作当前会话已开启的工具）：" + ignored.join("、"));
+    lines.push("当前常驻（" + finalPinnedNames.length + "）：" + (finalPinnedNames.length ? finalPinnedNames.join("、") : "无"));
+    return { markdown: lines.join("\n") };
+  }
+
+  if (!lazyCfg || !lazyCfg.lazy) {
+    const fixed = toOpenAITools(all).concat(manageDef ? [manageDef] : []);
+    return {
+      enabled: false,
+      loaderName: null,
+      manageName,
+      activeTools: () => fixed,
+      loadedToolNames: () => [],
+      handleCall: (name, args) => (manageName && name === manageName ? _execManageTools(args) : null),
+      ensureLoaded: () => {}
+    };
+  }
+  const pinnedSet = _expandPinnedKeys(lazyCfg.pinned, allKeys);
   const pinnedRoutes = [];
   const deferredRoutes = [];
   for (const r of all) {
@@ -298,17 +475,19 @@ function createLazyToolState(routes, lazyCfg) {
     if (pinnedSet.has(k)) pinnedRoutes.push(r);
     else deferredRoutes.push(r);
   }
+  if (manageRoute) deferredRoutes.push(manageRoute);
   if (!deferredRoutes.length) {
     const fixed = toOpenAITools(pinnedRoutes);
     return {
       enabled: false,
       loaderName: null,
+      manageName,
       activeTools: () => fixed,
-      handleCall: () => null,
+      loadedToolNames: () => [],
+      handleCall: (name, args) => (manageName && name === manageName ? _execManageTools(args) : null),
       ensureLoaded: () => {}
     };
   }
-  const usedNames = new Set(all.map((r) => r.exposedName));
   const loaderName = usedNames.has("load_tools") ? "_mcp_load_tools" : "load_tools";
   const dirLines = deferredRoutes.map((r) => {
     const d = _compactToolDesc(r.tool && r.tool.description);
@@ -318,14 +497,14 @@ function createLazyToolState(routes, lazyCfg) {
     type: "function",
     function: {
       name: loaderName,
-      description: "按需加载工具的完整参数说明，调用后即可在下一轮直接使用这些工具（仅本轮对话有效）。可按精确名称加载或按关键词检索。\n当前可按需加载的工具目录：\n" + dirLines.join("\n"),
+      description: "按需加载工具的完整参数说明，调用后即可在下一轮直接使用（仅本轮有效）。支持精确名称、前缀通配（如 world_* 一次加载整组）或关键词检索。\n当前可按需加载的工具目录：\n" + dirLines.join("\n"),
       parameters: {
         type: "object",
         properties: {
           names: {
             type: "array",
             items: { type: "string" },
-            description: "要加载的工具名列表（从上方目录中选择精确名称）"
+            description: "要加载的工具名列表，支持前缀通配如 world_*、notebook_*"
           },
           query: {
             type: "string",
@@ -357,6 +536,10 @@ function createLazyToolState(routes, lazyCfg) {
     if (deferredByExposed.has(n)) loadedNames.add(n);
   }
   function handleCall(name, args) {
+    if (manageName && name === manageName) {
+      ensureLoaded(manageName);
+      return _execManageTools(args, ensureLoaded);
+    }
     if (name !== loaderName) return null;
     const a = (args && typeof args === "object") ? args : {};
     let reqNames = [];
@@ -376,11 +559,16 @@ function createLazyToolState(routes, lazyCfg) {
       newlyLoaded.push(r);
     };
 
+    /* [位置:mcp/mcp-tool-loop.js·load_tools 前缀通配加载] [支持 world_* / notebook_* 或整组前缀一次展开] [减少原子工具拆分后的按需加载往返轮次] [注释时间 2026-12-01] */
     for (const nm of reqNames) {
       if (pinnedNameSet.has(nm)) { alreadyPinned.push(nm); continue; }
       const hit = deferredByExposed.get(nm) || deferredByLower.get(nm.toLowerCase()) || deferredByRaw.get(nm);
-      if (hit) pick(hit);
-      else notFound.push(nm);
+      if (hit) { pick(hit); continue; }
+      const low = nm.toLowerCase();
+      const prefix = low.endsWith("*") ? low.slice(0, -1) : (low.endsWith("_") ? low : low + "_");
+      const groupHits = deferredRoutes.filter((r) => String(r.exposedName).toLowerCase().startsWith(prefix) || String((r.tool && r.tool.name) || "").toLowerCase().startsWith(prefix));
+      if (groupHits.length) { groupHits.slice(0, 12).forEach(pick); continue; }
+      notFound.push(nm);
     }
 
     if (query) {
@@ -399,8 +587,13 @@ function createLazyToolState(routes, lazyCfg) {
     if (newlyLoaded.length) {
       lines.push("已加载以下工具的完整参数说明，下一轮可直接调用：");
       newlyLoaded.forEach((r) => {
-        const d = _compactToolDesc(r.tool && r.tool.description);
-        lines.push("- " + r.exposedName + (d ? "：" + d : ""));
+        const rawDesc = String((r.tool && r.tool.description) || "").replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+        const desc = rawDesc ? rawDesc.replace(/\n/g, "\n  ") : "";
+        let paramsStr = "{}";
+        if (r.tool && r.tool.inputSchema && typeof r.tool.inputSchema === "object") {
+          try { paramsStr = JSON.stringify(r.tool.inputSchema); } catch (e) { paramsStr = "{}"; }
+        }
+        lines.push("- " + r.exposedName + (desc ? "：" + desc : "") + "\n  params: " + paramsStr);
       });
     }
     if (alreadyPinned.length) {
@@ -415,7 +608,11 @@ function createLazyToolState(routes, lazyCfg) {
     return { markdown: lines.join("\n") };
   }
 
-  return { enabled: true, loaderName, activeTools, handleCall, ensureLoaded };
+  function loadedToolNames() {
+    return Array.from(loadedNames);
+  }
+
+  return { enabled: true, loaderName, manageName, activeTools, loadedToolNames, handleCall, ensureLoaded };
 }
 
 async function getToolsForSession(snapshotV2, baseDir, sessionId, serverClients) {
@@ -424,7 +621,7 @@ async function getToolsForSession(snapshotV2, baseDir, sessionId, serverClients)
   if (c && Date.now() - c.at < _TOOLS_TTL_MS) return c.tools;
   try {
     const routes = await loadToolsFor(baseDir, sessionId, serverClients);
-    const tools = createLazyToolState(routes || [], sessionLazyCfg(baseDir, sessionId)).activeTools();
+    const tools = createLazyToolState(routes || [], sessionLazyCfg(baseDir, sessionId), { baseDir, sessionId }).activeTools();
     if (_toolsCache.size > 50) _toolsCache.clear();
     _toolsCache.set(key, { tools: tools, at: Date.now() });
     return tools;
@@ -470,7 +667,7 @@ async function _runWithToolsCore({
   // routes 是「按暴露名找到并执行工具」用的原始路由（含 exposedName/serverId/tool.name），
   // callToolByExposedName 只认后者，不能用 openaiTools 顶替。
   const routes = await loadToolsFor(baseDir, sessionId, serverClients);
-  const lazyState = createLazyToolState(routes, sessionLazyCfg(baseDir, sessionId));
+  const lazyState = createLazyToolState(routes, sessionLazyCfg(baseDir, sessionId), { baseDir, sessionId });
   // 2026-10-03：onDiaryWritten 必须进 toolCtx —— executeToolCalls 读的是 ctx.onDiaryWritten，
   // 而本函数的参数表此前根本不接受它、toolCtx 也不带，server.js 传的回调在签名这层就被丢掉，
   // 0929-03 那次「修复」实际从未生效：diary_add 写的日记两条路径都没落过时间线。
@@ -546,18 +743,23 @@ async function _runWithToolsCore({
     }
     const timer = setTimeout(() => controller.abort(), upstreamTimeoutMs);
     let resp;
+    const _lazyLoaded = (lazyState.enabled && typeof lazyState.loadedToolNames === "function" && String(upstreamUrl || "").includes("/internal/oauth/"))
+      ? lazyState.loadedToolNames()
+      : [];
+    const reqHeaders = Object.assign({
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${upstreamKey}`
+    }, upstreamHeaders || {}, _lazyLoaded.length ? { "x-mcp-lazy-loaded": _lazyLoaded.join(",") } : {});
     try {
       resp = await fetchFn(upstreamUrl, {
         method: "POST",
-        headers: Object.assign({
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${upstreamKey}`
-        }, upstreamHeaders || {}),
+        headers: reqHeaders,
         body: JSON.stringify(body),
         signal: controller.signal
       });
     } finally {
       clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", _abortFromParent);
     }
 
     if (!resp.ok) {
@@ -905,7 +1107,7 @@ async function _streamToolLoopCore({
   // 就没人定义了）。这是「回复整条丢失」的直接原因：流程全部跑完、到最后 return 才抛错，
   // catch 拿不到 r，外层只能回退。
   const routes = await loadToolsFor(baseDir, sessionId, serverClients);
-  const lazyState = createLazyToolState(routes, sessionLazyCfg(baseDir, sessionId));
+  const lazyState = createLazyToolState(routes, sessionLazyCfg(baseDir, sessionId), { baseDir, sessionId });
   let working = messages.slice();
   let totalUsage = null;
   let rounds = 0;
@@ -949,40 +1151,54 @@ async function _streamToolLoopCore({
     }
     const timer = setTimeout(() => controller.abort(), upstreamTimeoutMs);
     let resp;
+    const _lazyLoaded = (lazyState.enabled && typeof lazyState.loadedToolNames === "function" && String(upstreamUrl || "").includes("/internal/oauth/"))
+      ? lazyState.loadedToolNames()
+      : [];
+    const reqHeaders = Object.assign(
+      { "Content-Type": "application/json", Authorization: `Bearer ${upstreamKey}` },
+      upstreamHeaders || {},
+      _lazyLoaded.length ? { "x-mcp-lazy-loaded": _lazyLoaded.join(",") } : {}
+    );
     try {
-      resp = await fetchFn(upstreamUrl, {
-        method: "POST",
-        headers: Object.assign({ "Content-Type": "application/json", Authorization: `Bearer ${upstreamKey}` }, upstreamHeaders || {}),
-        body: JSON.stringify(body),
-        signal: controller.signal
-      });
-    } finally {
-      clearTimeout(timer);
-      // 保留 parent abort 监听直到流式 reader 结束；fetch 返回 headers 不代表正文已读完。
-    }
-    if (!resp.ok) {
-      const t = await resp.text().catch(() => "");
-      // 2026-09-26：上游拉不到图片时整包 400，去图重试一次（与聊天侧图片降级同源保护）
-      if (resp.status === 400 && _IMG_400_DEGRADE_RE.test(t) && stripImagePartsForDegrade(working)) {
-        mcpLogWarn("[mcp] streamToolLoop 上游拉取图片失败(400)，去图后重试本轮");
-        round--;
-        continue;
-      }
-      // 2026-09-23 诊断：同 runWithTools，记录轮次与带 tool_calls 的 assistant 的 rc 覆盖情况
       try {
-        const _tcA = working.filter(function (m) { return m && m.role === "assistant" && Array.isArray(m.tool_calls) && m.tool_calls.length; });
-        const _tcRc = _tcA.filter(function (m) { return typeof m.reasoning_content === "string" && m.reasoning_content.length > 0; });
-        mcpLogWarn("[mcp-diag] streamToolLoop 上游失败: status=" + resp.status +
-          " round=" + round + "/" + maxToolRounds +
-          " model=" + model +
-          " working=" + working.length +
-          " assistantWithToolCalls=" + _tcA.length +
-          " ofWhichHasRc=" + _tcRc.length);
-      } catch (e) {}
-      if (resp.status === 402) upstreamAlert.note402({ model, detail: t, sessionId }).catch(function () {});
-      throw new Error(`上游请求失败 HTTP ${resp.status}: ${upstreamErrText(t)}`);
+        resp = await fetchFn(upstreamUrl, {
+          method: "POST",
+          headers: reqHeaders,
+          body: JSON.stringify(body),
+          signal: controller.signal
+        });
+      } finally {
+        clearTimeout(timer);
+        // 保留 parent abort 监听直到流式 reader 结束；fetch 返回 headers 不代表正文已读完。
+      }
+      if (!resp.ok) {
+        const t = await resp.text().catch(() => "");
+        // 2026-09-26：上游拉不到图片时整包 400，去图重试一次（与聊天侧图片降级同源保护）
+        if (resp.status === 400 && _IMG_400_DEGRADE_RE.test(t) && stripImagePartsForDegrade(working)) {
+          mcpLogWarn("[mcp] streamToolLoop 上游拉取图片失败(400)，去图后重试本轮");
+          if (signal) signal.removeEventListener("abort", _abortFromParent);
+          round--;
+          continue;
+        }
+        // 2026-09-23 诊断：同 runWithTools，记录轮次与带 tool_calls 的 assistant 的 rc 覆盖情况
+        try {
+          const _tcA = working.filter(function (m) { return m && m.role === "assistant" && Array.isArray(m.tool_calls) && m.tool_calls.length; });
+          const _tcRc = _tcA.filter(function (m) { return typeof m.reasoning_content === "string" && m.reasoning_content.length > 0; });
+          mcpLogWarn("[mcp-diag] streamToolLoop 上游失败: status=" + resp.status +
+            " round=" + round + "/" + maxToolRounds +
+            " model=" + model +
+            " working=" + working.length +
+            " assistantWithToolCalls=" + _tcA.length +
+            " ofWhichHasRc=" + _tcRc.length);
+        } catch (e) {}
+        if (resp.status === 402) upstreamAlert.note402({ model, detail: t, sessionId }).catch(function () {});
+        throw new Error(`上游请求失败 HTTP ${resp.status}: ${upstreamErrText(t)}`);
+      }
+      if (!resp.body) throw new Error("上游无响应体");
+    } catch (e) {
+      if (signal) signal.removeEventListener("abort", _abortFromParent);
+      throw e;
     }
-    if (!resp.body) throw new Error("上游无响应体");
 
     // 流式读取：正文/思考链实时 emit；tool_calls 分片聚合成整轮工具
     const reader = resp.body.getReader();
@@ -1008,7 +1224,7 @@ async function _streamToolLoopCore({
         }
         if (tc.id) slot.id = tc.id;
         if (tc.function && tc.function.name) slot.name += tc.function.name;
-        if (typeof tc.function.arguments === "string") {
+        if (tc.function && typeof tc.function.arguments === "string") {
           const deltaArgs = tc.function.arguments;
           slot.args += deltaArgs;
           if (slot.eventIndex !== null) emit({ type: "tool_args_delta", index: slot.eventIndex, id: slot.id, delta: deltaArgs });
@@ -1023,52 +1239,56 @@ async function _streamToolLoopCore({
         }
       }
     };
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      // 客户端断开不取消上游流——网关继续跑完，结果存时间线，前端重连后可见
-      buf += decoder.decode(value, { stream: true });
-      let nl;
-      while ((nl = buf.indexOf("\n")) !== -1) {
-        const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
-        const trimmed = line.endsWith("\r") ? line.slice(0, -1) : line;
-        if (!trimmed.startsWith("data:")) continue;
-        const payload = trimmed.slice(5).replace(/^\s+/, "");
-        if (!payload || payload === "[DONE]") continue;
-        let evt; try { evt = JSON.parse(payload); } catch { continue; }
-        if (evt && Array.isArray(evt.grok_reasoning_items) && evt.grok_reasoning_items.length) roundGrokItems = evt.grok_reasoning_items;
-        // 1008-16 修复：Kimi/Moonshot 等上游的 usage 帧 choices 为空数组，此前被 !choice continue 跳过 → 落盘 tokens 恒 null
-        if (evt && evt.usage) totalUsage = evt.usage;
-        // anthropic-proxy 终帧顶层带 thinking_blocks（含签名），轮内接住，下一轮原样回传
-        if (Array.isArray(evt.thinking_blocks)) roundThinkingBlocks = normalizeThinkingBlocks(evt.thinking_blocks);
-        if (Array.isArray(evt.content_blocks)) roundContentBlocks = normalizeAnthropicContentBlocks(evt.content_blocks);
-        const choice = evt && evt.choices && evt.choices[0]; if (!choice) continue;
-        if (choice.finish_reason) lastFinish = String(choice.finish_reason);
-        const delta = choice.delta || {};
-        if (typeof delta.reasoning_content === "string" && delta.reasoning_content.length) {
-          roundReasoning += delta.reasoning_content;
-          pushReasoningNode(delta.reasoning_content);
-          emit({ type: "reasoning", text: delta.reasoning_content });
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        // 客户端断开不取消上游流——网关继续跑完，结果存时间线，前端重连后可见
+        buf += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf("\n")) !== -1) {
+          const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
+          const trimmed = line.endsWith("\r") ? line.slice(0, -1) : line;
+          if (!trimmed.startsWith("data:")) continue;
+          const payload = trimmed.slice(5).replace(/^\s+/, "");
+          if (!payload || payload === "[DONE]") continue;
+          let evt; try { evt = JSON.parse(payload); } catch { continue; }
+          if (evt && Array.isArray(evt.grok_reasoning_items) && evt.grok_reasoning_items.length) roundGrokItems = evt.grok_reasoning_items;
+          // 1008-16 修复：Kimi/Moonshot 等上游的 usage 帧 choices 为空数组，此前被 !choice continue 跳过 → 落盘 tokens 恒 null
+          if (evt && evt.usage) totalUsage = evt.usage;
+          // anthropic-proxy 终帧顶层带 thinking_blocks（含签名），轮内接住，下一轮原样回传
+          if (Array.isArray(evt.thinking_blocks)) roundThinkingBlocks = normalizeThinkingBlocks(evt.thinking_blocks);
+          if (Array.isArray(evt.content_blocks)) roundContentBlocks = normalizeAnthropicContentBlocks(evt.content_blocks);
+          const choice = evt && evt.choices && evt.choices[0]; if (!choice) continue;
+          if (choice.finish_reason) lastFinish = String(choice.finish_reason);
+          const delta = choice.delta || {};
+          if (typeof delta.reasoning_content === "string" && delta.reasoning_content.length) {
+            roundReasoning += delta.reasoning_content;
+            pushReasoningNode(delta.reasoning_content);
+            emit({ type: "reasoning", text: delta.reasoning_content });
+          }
+          if (typeof delta.content === "string" && delta.content.length) {
+            // 2026-10-01 MiniMax：content 内 <think> 块跨帧剥离进思考链（streamToolLoop 此前漏修，补齐）
+            // 不在后端注入任何“气泡分隔符”。气泡分隔符属于前端配置，工具/正文顺序由事件时间线保存。
+            thinkStripper.push(delta.content, function (cleanText) {
+              cleanText = dsmlGate.push(cleanText);
+              if (!cleanText) return;
+              seenContent = true;
+              roundContent += cleanText;
+              const lastTimeline = streamTimeline.length ? streamTimeline[streamTimeline.length - 1] : null;
+              if (lastTimeline && lastTimeline.type === "text") lastTimeline.text += cleanText;
+              else streamTimeline.push({ type: "text", text: cleanText, ts: Date.now() });
+              emit({ type: "text", text: cleanText });
+            });
+            const _thinkDelta = thinkStripper.takeThinking();
+            if (_thinkDelta) { roundReasoning += _thinkDelta; pushReasoningNode(_thinkDelta); emit({ type: "reasoning", text: _thinkDelta }); }
+          }
+          if (Array.isArray(delta.tool_calls) && delta.tool_calls.length) accToolCall(delta.tool_calls);
+          if (evt.usage) totalUsage = evt.usage;
         }
-        if (typeof delta.content === "string" && delta.content.length) {
-          // 2026-10-01 MiniMax：content 内 <think> 块跨帧剥离进思考链（streamToolLoop 此前漏修，补齐）
-          // 不在后端注入任何“气泡分隔符”。气泡分隔符属于前端配置，工具/正文顺序由事件时间线保存。
-          thinkStripper.push(delta.content, function (cleanText) {
-            cleanText = dsmlGate.push(cleanText);
-            if (!cleanText) return;
-            seenContent = true;
-            roundContent += cleanText;
-            const lastTimeline = streamTimeline.length ? streamTimeline[streamTimeline.length - 1] : null;
-            if (lastTimeline && lastTimeline.type === "text") lastTimeline.text += cleanText;
-            else streamTimeline.push({ type: "text", text: cleanText, ts: Date.now() });
-            emit({ type: "text", text: cleanText });
-          });
-          const _thinkDelta = thinkStripper.takeThinking();
-          if (_thinkDelta) { roundReasoning += _thinkDelta; pushReasoningNode(_thinkDelta); emit({ type: "reasoning", text: _thinkDelta }); }
-        }
-        if (Array.isArray(delta.tool_calls) && delta.tool_calls.length) accToolCall(delta.tool_calls);
-        if (evt.usage) totalUsage = evt.usage;
       }
+    } finally {
+      if (signal) signal.removeEventListener("abort", _abortFromParent);
     }
     // 上游最后一帧可能没有换行；把残留 SSE 行补处理。
     buf += decoder.decode();

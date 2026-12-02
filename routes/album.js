@@ -37,6 +37,11 @@ module.exports = function (app, deps) {
     const q = req.query || {};
     reply.send(Object.assign({ ok: true }, album().list({ offset: q.offset, limit: q.limit || 30 })));
   });
+  /* [位置:routes/album.js·/internal/album/search] [AI 工具按批注与描述搜索相册] [透传 q/offset/limit 到 lib/album.search] [注释时间 2026-12-01] */
+  app.get('/internal/album/search', async (req, reply) => {
+    const q = req.query || {};
+    reply.send(Object.assign({ ok: true }, album().search({ q: q.q, offset: q.offset, limit: q.limit || 20 })));
+  });
   app.get('/internal/album/get', async (req, reply) => {
     const it = album().find((req.query || {}).id);
     if (!it) { reply.code(404).send({ ok: false, error: '相册里没有这张' }); return; }

@@ -665,6 +665,9 @@
 .tk-fail{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:12px 4px 4px;padding:10px 10px 10px 14px;border-radius:14px;background:rgba(213,115,140,.09);border:.5px solid rgba(213,115,140,.22);color:var(--k-d5738c);font-size:12.5px;line-height:1.5}
 /* [位置:phone-talk.css·.tk-cut] [没收完整提示] [断流保留半截回复时，消息流末尾一行小字，不抢眼] [注释时间 2026-10-24] */
 .tk-cut{margin:6px 4px 2px;text-align:center;font-size:11.5px;letter-spacing:.04em;color:var(--k-d5738c);opacity:.8}
+/* [位置:phone-talk.css·.tk-chk] [断连核对中提示] [网络或切页断连后向后端核对是否已发出，低饱和灰字不误导成发送失败，随聊天气泡/底图明暗自适应] [注释时间 2026-12-01] */
+.tk-chk{margin:6px 4px 2px;text-align:center;font-size:11.5px;letter-spacing:.04em;color:var(--tk-btnink,var(--bai-ink,rgba(60,60,67,.65)));opacity:.62}
+#device.cbgdark .tk-chk{color:var(--tk-btnink,rgba(255,255,255,.78));opacity:.68}
 .tk-fail span{flex:1;min-width:0}
 .tk-fail b{display:block;font-weight:600;letter-spacing:.04em}
 .tk-fail small{display:block;font-size:11.5px;opacity:.85;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
@@ -684,20 +687,36 @@
 .ses-pop .tk-cfp{margin:2px 4px 10px;font-size:13.5px;line-height:1.75;color:var(--ink2)}
 .ses-pop .nw.ghost{margin-top:8px;background:rgba(125,156,207,.14);color:var(--ink)}
 
-/* [位置:phone-talk.css·.tk-file/.tk-fc] [文件卡] [文件消息的卡片：扩展名徽标 + 名称 + 类型大小 + 下载图标] [注释时间 2026-10-21] */
-.tk-file{margin-top:0;max-width:236px}
+/* [位置:phone-talk.css·.tk-file/.tk-fc] [文件卡样式与多主题适配] [自适应宽度与长文件名省略，兼容气泡头像行及深浅壁纸、极简昼夜两套视觉] [注释时间 2026-11-30 改] */
+.tk-file{margin-top:0;width:min(276px,100%);max-width:100%;min-width:0}
 .tk-g .col>.tk-file{margin-top:8px}
 .tk-g .col>.tk-file:first-child{margin-top:0}
-.tk-fc{display:flex;align-items:center;gap:11px;padding:11px 13px;border-radius:18px;background:rgba(255,255,255,calc(.82*var(--wk)));border:.5px solid rgba(255,255,255,calc(.95*var(--wk)));box-shadow:0 6px 18px rgba(96,120,160,.16);text-decoration:none;color:var(--ink);-webkit-tap-highlight-color:transparent}
+.tk-g.me .col>.tk-file{align-self:flex-end}
+.tk-g.ai .col>.tk-file{align-self:flex-start}
+#device[data-bs-ai="def"] .tk:not(.tkmin) .tk-g.top.ai:not(.live) .tk-brow>.tk-file{margin-top:0;width:min(276px,calc(100% - 43px));max-width:calc(100% - 43px)}
+#device[data-bs-me="def"] .tk:not(.tkmin) .tk-g.top.me .tk-brow>.tk-file{margin-top:0;width:min(276px,calc(100% - 43px));max-width:calc(100% - 43px)}
+#device[data-bs-ai="def"][data-av-ai="0"] .tk:not(.tkmin) .tk-g.top.ai:not(.live) .tk-brow>.tk-file,
+#device[data-bs-me="def"][data-av-me="0"] .tk:not(.tkmin) .tk-g.top.me .tk-brow>.tk-file{width:min(276px,100%);max-width:100%}
+.tk-fc{display:flex;align-items:center;gap:10px;width:100%;min-width:0;padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.78);border:.5px solid rgba(255,255,255,.9);box-shadow:0 4px 14px rgba(96,120,160,.14);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);text-decoration:none;color:#1e2433;transition:transform .16s var(--soft),background-color .16s;-webkit-tap-highlight-color:transparent}
 .tk-fc:active{transform:scale(.98)}
-.tk-fc .ic{flex:none;min-width:40px;height:40px;padding:0 6px;border-radius:12px;display:flex;align-items:center;justify-content:center;font:600 11.5px var(--sans);letter-spacing:.02em;color:var(--acc,#7d9ccf);background:rgba(125,156,207,.16)}
-.tk-fc .in{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
-.tk-fc .in b{font:500 13.5px var(--sans);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tk-fc .in small{font-size:11px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tk-fc .dl{flex:none;display:flex;color:var(--acc,#7d9ccf)}
-.tk-fc .dl svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tk-fc .ic{flex:none;width:38px;height:38px;padding:0 4px;border-radius:10px;display:flex;align-items:center;justify-content:center;font:600 10.5px/1 var(--sans);letter-spacing:.02em;color:var(--acc,#7d9ccf);background:color-mix(in srgb,var(--acc,#7d9ccf) 14%,transparent);overflow:hidden}
+.tk-fc .in{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;overflow:hidden}
+.tk-fc .in b{font:500 13.5px/1.35 var(--sans);color:#1e2433;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tk-fc .in small{font:400 11.5px/1.25 var(--sans);color:rgba(30,36,51,.56);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tk-fc .dl{flex:none;width:28px;height:28px;border-radius:8px;display:grid;place-items:center;color:var(--acc,#7d9ccf);background:color-mix(in srgb,var(--acc,#7d9ccf) 10%,transparent)}
+.tk-fc .dl svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 .tk-file.lifted{transform:scale(1.03)}
-button.tk-fc{font:inherit;text-align:left;-webkit-appearance:none;appearance:none}   /* [位置:phone-talk.css·button.tk-fc] [<file> 标签文件卡是 button 不是 a] [11-05：同卡结构，浏览器默认按钮底色/字体要压掉才和上传文件卡长得一样] [注释时间 2026-11-05] */
+button.tk-fc{width:100%;font:inherit;text-align:left;-webkit-appearance:none;appearance:none;cursor:pointer}
+#device.cbgdark .tk:not(.tkmin) .tk-fc{background:rgba(24,28,40,.62);border-color:rgba(255,255,255,.15);box-shadow:0 4px 16px rgba(0,0,0,.28);color:#eef2fa}
+#device.cbgdark .tk:not(.tkmin) .tk-fc .in b{color:#eef2fa}
+#device.cbgdark .tk:not(.tkmin) .tk-fc .in small{color:rgba(238,242,250,.6)}
+#device.cbgdark .tk:not(.tkmin) .tk-fc .ic{background:rgba(255,255,255,.11);color:#d6e4ff}
+#device.cbgdark .tk:not(.tkmin) .tk-fc .dl{background:rgba(255,255,255,.08);color:rgba(238,242,250,.8)}
+.tkmin .tk-fc{background:var(--mn-user);border:.5px solid var(--mn-line2);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;color:var(--mn-ink)}
+.tkmin .tk-fc .in b{color:var(--mn-ink)}
+.tkmin .tk-fc .in small{color:var(--mn-ink3)}
+.tkmin .tk-fc .ic{background:color-mix(in srgb,var(--mn-ink) 7%,transparent);color:var(--mn-ink2)}
+.tkmin .tk-fc .dl{background:transparent;color:var(--mn-ink2)}
 /* [位置:phone-talk.css·.smpv] [分块原文弹层样式] [状态机点自动分块后弹层里的原文列表：可滚动、她/我分色、保留换行] [注释时间 2026-10-21] */
 .ses-pop .smpv{max-height:56vh;overflow-y:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:12px;padding:2px 2px 10px}
 .ses-pop .smpv .meta{font-size:12.5px;color:var(--ink3);padding:10px 4px}
@@ -957,6 +976,60 @@ button.tk-fc{font:inherit;text-align:left;-webkit-appearance:none;appearance:non
 .tk-tokpop .tr span{color:var(--ink3)}
 .tk-tokpop .tr em{font-style:normal;font-size:11px;color:var(--ink3);margin-left:2px}
 .tk-tokpop .tr.md{justify-content:flex-end;font:italic 11px var(--mono,ui-monospace,monospace);color:var(--ink3)}
+
+/* [位置:phone-talk.css·.tk-mempop/.tk-mmenu] [「本轮记忆」浮层、长按菜单与透明依据卡] [0.5px 细线 + 圆角矩形按钮 + --sh 毛玻璃日夜适配，避免圆形胶囊按钮] [注释时间 2026-12-01] */
+.tkmin .mn-act .mn-mem.on{color:var(--mn-acc,var(--acc))}
+.tk-ov2{z-index:120}
+.tk-mempop{position:absolute;left:50%;top:50%;width:min(332px,calc(100% - 28px));max-height:min(76vh,560px);overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 13px 13px;border-radius:16px;background:rgba(var(--sh),.82);-webkit-backdrop-filter:blur(26px) saturate(170%);backdrop-filter:blur(26px) saturate(170%);border:.5px solid var(--ring);box-shadow:0 20px 48px rgba(24,32,52,.28);transform:translate(-50%,-50%) scale(.94);opacity:0;color:var(--ink)}
+.tk-ov.show .tk-mempop{transform:translate(-50%,-50%) scale(1);opacity:1;transition:transform .26s cubic-bezier(.2,1.15,.35,1),opacity .14s ease}
+.tk-ov:not(.show) .tk-mempop{transition:transform .16s ease,opacity .14s ease}
+.tk-mempop .mp-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.tk-mempop .mp-t{display:flex;align-items:center;gap:6px;font:500 14px var(--hfont,var(--sans));color:var(--ink)}
+.tk-mempop .mp-t svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;opacity:.85}
+.tk-mempop .mp-x{width:26px;height:26px;display:grid;place-items:center;border-radius:7px;color:var(--ink3);background:none}
+.tk-mempop .mp-x svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round}
+.tk-mempop .mp-sub{font-size:11.5px;color:var(--ink3);margin-bottom:8px}
+.tk-mempop .mp-list{display:flex;flex-direction:column;gap:8px}
+.tk-mcard{border-radius:10px;border:.5px solid var(--ring);background:rgba(var(--sh),.55);padding:9px 10px;transition:opacity .18s}
+.tk-mcard.muted{opacity:.48}
+.tk-mcard .mc-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;cursor:pointer}
+.tk-mcard .mc-tx{min-width:0;flex:1}
+.tk-mcard .mc-tx b{display:block;font:500 12.5px var(--hfont,var(--sans));color:var(--ink);margin-bottom:3px}
+.tk-mcard .mc-tx p{margin:0;font:400 12px/1.5 var(--hfont,var(--sans));color:var(--ink2);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.tk-mcard .mc-chv{flex:none;width:14px;height:14px;color:var(--ink3);margin-top:2px}
+.tk-mcard .mc-chv svg{display:block;width:100%;height:100%;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tk-mcard .mc-acts{display:flex;gap:6px;margin-top:8px}
+.tk-mcard .mc-acts button{display:inline-flex;align-items:center;gap:4px;padding:4px 9px;border-radius:7px;border:.5px solid var(--ring);background:transparent;font:400 11.5px var(--hfont,var(--sans));color:var(--ink2)}
+.tk-mcard .mc-acts button svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.tk-mcard .mc-acts button.on{border-color:var(--acc);color:var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent)}
+.tk-mempty{padding:14px 8px;text-align:center;font-size:12px;color:var(--ink3);border:.5px dashed var(--ring);border-radius:10px}
+.tk-mdbg{margin-top:8px}
+.tk-mdbg .md-tog{display:inline-flex;align-items:center;gap:5px;padding:3px 0;font-size:11.5px;color:var(--ink3);background:none}
+.tk-mdbg .md-tog svg{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round}
+.tk-mdbg .md-body{margin-top:5px;padding:8px 9px;border-radius:8px;border:.5px solid var(--ring);background:rgba(var(--sh),.45);font:400 11.5px/1.55 var(--hfont,var(--sans));color:var(--ink2)}
+.tk-mdbg .md-body b{font-weight:500;color:var(--ink)}
+.tk-mempop .mp-fb{margin-top:10px;padding-top:9px;border-top:.5px solid var(--ring)}
+.tk-mempop .mp-ftabs{display:flex;gap:12px}
+.tk-mempop .mp-ftabs button{display:inline-flex;align-items:center;gap:4px;padding:3px 6px;border-radius:6px;font-size:12px;color:var(--ink2);background:none}
+.tk-mempop .mp-ftabs button svg{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.tk-mempop .mp-ftabs button.on{color:var(--acc);background:color-mix(in srgb,var(--acc) 10%,transparent)}
+.tk-mempop .mp-fbox{margin-top:8px}
+.tk-mempop textarea{width:100%;box-sizing:border-box;padding:8px 9px;border-radius:8px;border:.5px solid var(--ring);background:rgba(var(--sh),.5);color:var(--ink);font:400 12.5px/1.5 var(--hfont,var(--sans));resize:vertical;outline:none}
+.tk-mempop .mp-fbtns{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
+.tk-mempop .mp-fbtns button{padding:5px 12px;border-radius:8px;border:.5px solid var(--ring);font-size:12px;background:transparent;color:var(--ink2)}
+.tk-mempop .mp-fbtns .fb-save{border-color:var(--acc);color:var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent)}
+.tk-medit .me-view{max-height:50vh;overflow-y:auto;padding:8px 2px;font:400 13px/1.65 var(--hfont,var(--sans));color:var(--ink2)}
+.tk-mwhy .mw-list{display:flex;flex-direction:column;gap:7px;margin-top:4px}
+.tk-mwhy .mw-row{display:flex;flex-direction:column;gap:2px;padding:7px 9px;border-radius:8px;border:.5px solid var(--ring);background:rgba(var(--sh),.45)}
+.tk-mwhy .mw-row span{font-size:11px;color:var(--ink3)}
+.tk-mwhy .mw-row b{font:400 12.5px/1.45 var(--hfont,var(--sans));color:var(--ink);word-break:break-word}
+.tk-mmenu{position:absolute;left:50%;top:50%;width:min(264px,calc(100% - 40px));padding:6px;border-radius:14px;background:rgba(var(--sh),.88);-webkit-backdrop-filter:blur(26px) saturate(170%);backdrop-filter:blur(26px) saturate(170%);border:.5px solid var(--ring);box-shadow:0 20px 48px rgba(24,32,52,.3);transform:translate(-50%,-50%) scale(.94);opacity:0}
+.tk-ov.show .tk-mmenu{transform:translate(-50%,-50%) scale(1);opacity:1;transition:transform .24s cubic-bezier(.2,1.15,.35,1),opacity .12s ease}
+.tk-mmenu button{width:100%;display:flex;align-items:center;gap:9px;padding:10px 11px;border-radius:9px;font:400 13.5px var(--hfont,var(--sans));color:var(--ink);background:none;text-align:left}
+.tk-mmenu button svg{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;opacity:.85}
+.tk-mmenu button:active{background:rgba(125,156,207,.16)}
+.tk-mmenu button.red{color:var(--k-d5738c)}
+.tk-mmenu .mm-sep{height:.5px;margin:4px 6px;background:var(--ring)}
 
 /* [位置:phone-talk.css·极简思考窗口] [极简样式：思考内容放进一个固定高度的小窗口，里面自己滚（输出时默认展开并自动滚到最新，见 phone-talk.js 的 mnSyncRow）] [参考 chat 端思考链（.rw.open .rw-c 最高 280px 内部滚动），窗口比它稍高：320px；工具行的入参/结果不受影响] [注释时间 2026-10-22] */
 .tkmin .mn-row.think .mn-b{max-height:320px;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;scrollbar-width:none}

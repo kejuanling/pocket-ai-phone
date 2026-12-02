@@ -843,7 +843,10 @@ async function handleGrok(prov, body, reply, model) {
   });
   if (apiMode !== 'responses') {
     up.setEncoding('utf8');
-    up.on('data', function (chunk) { raw.write(chunk); });
+    up.on('data', function (chunk) {
+      if (raw.destroyed || raw.writableEnded) return;
+      try { raw.write(chunk); } catch (e) { /* 客户端已断开 */ }
+    });
     up.on('end', function () { try { raw.end(); } catch (e) { /* ignore */ } });
     up.on('error', function () { try { raw.end(); } catch (e) { /* ignore */ } });
     return;
@@ -896,9 +899,13 @@ function filterSubscriptionModels(provider, ids) {
 }
 
 /* [位置:routes/oauth-proxy.js·listSubscriptionModels] [订阅类供应商拉模型目录（设置页「模型 → 获取」用）] [11-17：这条链路原来对订阅类一律回「没有模型列表接口」，其实上游都能列——antigravity 走 v1internal:fetchAvailableModels（2026-11-17 实测 24 个 id，含内部 chat_/tab_ 前缀，filterSubscriptionModels 滤掉）、Grok 订阅走 api.x.ai/v1/models（实测 13 个，含 imagine 出图/出片模型，同样滤掉）；Claude 订阅的 /v1/models 对 OAuth 令牌 403（实测），只能手动加。纯读目录，不消耗额度；账号取池里第一个可用的] [注释时间 2026-11-17] */
-/* [位置:routes/oauth-proxy.js·handleAgyCli] [官方 agy CLI 无头桥接分支] [2026-11-27：替代直打 v1internal 反代；由官方 agy 进程自行管理登录和发包，桥接层提供全局串行防 OOM、混合续聊（编辑/删消息/重生成/换模型自动重置）以及 step DONE 缓冲防过滤残片；流式延迟到首段 DONE 再 hijack，401/429/过滤报错可干净回传 HTTP 错误] [注释时间 2026-11-27] */
-async function handleAgyCli(prov, body, reply, model) {
+/* [位置:routes/oauth-proxy.js·handleAgyCli] [官方 agy CLI 无头桥接分支] [由官方 agy 进程管理登录与发包，支持全局串行、混合续聊、step DONE 缓冲以及透传 x-mcp-lazy-loaded 保持按需加载工具的 toolsHash 稳定] [注释时间 2026-11-30；改动：解析 x-mcp-lazy-loaded 请求头透传给 agyCli.runChat] */
+async function handleAgyCli(prov, body, reply, model, reqHeaders) {
   const wantStream = body.stream === true;
+  const rawLazy = reqHeaders && (reqHeaders['x-mcp-lazy-loaded'] || reqHeaders['X-Mcp-Lazy-Loaded']);
+  const lazyLoadedNames = typeof rawLazy === 'string' && rawLazy.trim()
+    ? rawLazy.split(',').map(function (s) { return s.trim(); }).filter(Boolean)
+    : [];
   const ctrl = new AbortController();
   reply.raw.on('close', function () { if (!reply.raw.writableEnded) ctrl.abort(); });
 
@@ -906,6 +913,7 @@ async function handleAgyCli(prov, body, reply, model) {
     const res = await agyCli.runChat({
       messages: body.messages,
       tools: body.tools,
+      lazyLoadedNames: lazyLoadedNames,
       model: model,
       abortSignal: ctrl.signal,
     });
@@ -944,6 +952,7 @@ async function handleAgyCli(prov, body, reply, model) {
   const res = await agyCli.runChat({
     messages: body.messages,
     tools: body.tools,
+    lazyLoadedNames: lazyLoadedNames,
     model: model,
     abortSignal: ctrl.signal,
     onStepText: function (stepText) {
@@ -955,31 +964,32 @@ async function handleAgyCli(prov, body, reply, model) {
     },
   });
 
-  if (ctrl.signal.aborted) return;
+  if (ctrl.signal.aborted) {
+    if (started) { try { raw.end(); } catch (e) { /* ignore */ } }
+    return;
+  }
   const calls = Array.isArray(res && res.tool_calls) ? res.tool_calls : [];
-  if (!started && res && (res.text || calls.length)) {
+  if (!started) {
     ensureStarted();
-    if (res.text) {
+    if (res && res.text) {
       try {
         raw.write('data: ' + JSON.stringify(gemini.openaiChunk(model, { content: res.text })) + '\n\n');
       } catch (e) { /* ignore */ }
     }
   }
-  if (started) {
-    try {
-      for (let k = 0; k < calls.length; k++) {
-        raw.write('data: ' + JSON.stringify(gemini.openaiChunk(model, {
-          tool_calls: [{ index: k, id: calls[k].id, type: 'function', function: calls[k].function }],
-        })) + '\n\n');
-      }
-      raw.write('data: ' + JSON.stringify(gemini.openaiChunk(model, {}, calls.length ? 'tool_calls' : 'stop')) + '\n\n');
-      if (res && res.usage) {
-        raw.write('data: ' + JSON.stringify(gemini.usageChunk(model, res.usage)) + '\n\n');
-      }
-      raw.write('data: [DONE]\n\n');
-      raw.end();
-    } catch (e) { /* ignore */ }
-  }
+  try {
+    for (let k = 0; k < calls.length; k++) {
+      raw.write('data: ' + JSON.stringify(gemini.openaiChunk(model, {
+        tool_calls: [{ index: k, id: calls[k].id, type: 'function', function: calls[k].function }],
+      })) + '\n\n');
+    }
+    raw.write('data: ' + JSON.stringify(gemini.openaiChunk(model, {}, calls.length ? 'tool_calls' : 'stop')) + '\n\n');
+    if (res && res.usage) {
+      raw.write('data: ' + JSON.stringify(gemini.usageChunk(model, res.usage)) + '\n\n');
+    }
+    raw.write('data: [DONE]\n\n');
+    raw.end();
+  } catch (e) { /* ignore */ }
 }
 
 async function listSubscriptionModels(prov) {
@@ -1043,7 +1053,7 @@ module.exports = function registerOAuthProxy(app, ctx) {
     }
 
     try {
-      if (provider === 'antigravity' && prov.use_agy_cli === true) await handleAgyCli(prov, body, reply, model);
+      if (provider === 'antigravity' && prov.use_agy_cli === true) await handleAgyCli(prov, body, reply, model, req.headers);
       else if (provider === 'gemini' || provider === 'antigravity') await handleCloudCode(CLOUDCODE[provider], prov, body, reply, model);
       else if (provider === 'grok') await handleGrok(prov, body, reply, model);
       else await handleCodex(prov, body, reply, model);

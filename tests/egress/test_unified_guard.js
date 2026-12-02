@@ -175,14 +175,14 @@ test('共享出站封装都调用了 ensure 或 assertOk', () => {
     'routes/media-gen.js': /assertOk\s*\(/,
     'routes/anthropic-proxy.js': /ensure\s*\(/,
     'mcp/mcp-tool-loop.js': /wrapFetchFn\s*\(/,
-    'server.js': /assertOk\s*\(/,
+    'routes/voice-admin.js': /assertOk\s*\(/,
   };
   for (const [rel, re] of Object.entries(files)) {
     const src = fs.readFileSync(path.join(root, rel), 'utf8');
     assert.match(src, re, rel + ' 缺少出口闸门');
   }
-  const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
-  assert.match(server, /async function geminiPost[\s\S]*assertOk\s*\(/);
+  const voiceAdmin = fs.readFileSync(path.join(root, 'routes/voice-admin.js'), 'utf8');
+  assert.match(voiceAdmin, /async function geminiPost[\s\S]*assertOk\s*\(/);
   const login = fs.readFileSync(path.join(root, 'lib/oauth-login.js'), 'utf8');
   const tokenFn = login.slice(login.indexOf('async function postToken'), login.indexOf('function decodeJwtClaims'));
   assert.match(tokenFn, /assertOk/);

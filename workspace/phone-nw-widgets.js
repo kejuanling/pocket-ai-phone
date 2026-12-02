@@ -57,10 +57,9 @@ var RIGHT_ICONS=[];   /* [位置:phone-nw-widgets.js·RIGHT_ICONS] [桌面第三
 function page3(){
   return ''+
   P.icon(RIGHT_ICONS[0],'',0)+
-  '<div class="hw hw-bak glass tap" data-sz="2x1" data-go="app:pulse" style="--i:2" role="button" aria-label="后台 · 备份">'+title('save','后台 · 备份')+
-    '<div class="hw-big">—</div><div class="hw-tick">'+DAYS.map(function(d,i){ return '<span class="'+(d?'':'gap')+'" style="--k:'+i+'"></span>'; }).join('')+'</div></div>'+
-  /* [位置:phone-nw-widgets.js·page3] [第三页卡片：月历/后台备份/记忆池 + 两个图标] [11-16 产品确定：信封 App 删除，「信封 · 随机一封」卡一起删（C2）；记忆池卡拉高补上腾出的一行（4x2→4x3，与 phone-nw-widgets.css「第三页版式钉住」的格位成对改：hw-mem 5/1/7/5 → 5/1/8/5）] [注释时间 2026-11-16 改] */
-  '<div class="hw hw-mem glass tap" data-sz="4x3" data-go="app:mem" style="--i:3" role="button" aria-label="记忆池 · 审批">'+title('mem','记忆池 · 审批','待审核 <b id="hwQn">'+QUEUE.length+'</b>')+'<div class="hw-q" id="hwQ"></div></div>';
+  /* [位置:phone-nw-widgets.js·page3] [第三页卡片：整月月历 + 后台备份（4x1）] [记忆池待审卡已归档清理，后台备份卡改为 4x1 铺满整行保持版式平整] [注释时间 2026-12-01] */
+  '<div class="hw hw-bak glass tap" data-sz="4x1" data-go="app:pulse" style="--i:2" role="button" aria-label="后台 · 备份">'+title('save','后台 · 备份')+
+    '<div class="hw-big">—</div><div class="hw-tick">'+DAYS.map(function(d,i){ return '<span class="'+(d?'':'gap')+'" style="--k:'+i+'"></span>'; }).join('')+'</div></div>';
 }
 
 /* ---------- 搭页面：把原桌面内容搬进第 1 页，其余两页新建 ---------- */
@@ -164,7 +163,6 @@ var SIZES={
   'act':[[4,2],[4,3],[4,4]],
   'app:cal':[[4,2],[4,3],[4,4]],
   'app:pulse':[[2,1],[4,1]],
-  'app:mem':[[4,2],[4,3],[4,4]],
   'app:photo':[[1,1],[2,2],[4,2],[4,3]]
 };
 var CARDS={
@@ -174,16 +172,15 @@ var CARDS={
   'app:todo':{n:'待办',ic:'todo',w:2,h:2},
   'act':{n:'AI 在做什么',ic:'heart',w:4,h:3},
   'app:cal':{n:'整月月历',ic:'cal',w:4,h:3},
-  'app:pulse':{n:'后台 · 备份',ic:'pulse',w:2,h:1},
-  'app:mem':{n:'记忆池 · 审批',ic:'mem',w:4,h:3}
+  'app:pulse':{n:'后台 · 备份',ic:'pulse',w:4,h:1}
 };
 /* 添加面板可放的 App 图标（dock 常驻的 聊天/主题/设置 不重复列） */
-var ADDAPPS=['diary','heart','world','note','tools','perm','cal','todo','wake','mem','star','push','pulse','photo'];
-/* 默认布局 = 2026-11-17 版式：AI 卡 4x3 收进左屏 7 行（旧 4x4 是溢出格线的），主屏图标照片贴底两行，右屏移除痕迹图标 */
+var ADDAPPS=['diary','heart','world','note','tools','perm','cal','todo','wake','star','push','pulse','photo'];
+/* 默认布局 = 右屏移除已归档的记忆池卡，后台备份卡 4x1 接在整月月历下方 */
 var DEF={
   'app:star':[0,1,1,4,2],'app:wake':[0,3,1,2,2],'app:todo':[0,3,3,2,2],'act':[0,5,1,4,3],
   'note':[1,3,1,1,1],'tools':[1,3,2,1,1],'perm':[1,4,1,1,1],'app:photo':[1,3,3,2,2],
-  'app:cal':[2,1,1,4,3],'app:pulse':[2,4,3,2,1],'app:mem':[2,5,1,4,3]
+  'app:cal':[2,1,1,4,3],'app:pulse':[2,4,1,4,1]
 };
 var LAY={}, OFF=[];
 function idOf(el){ return el.getAttribute('data-go')||el.getAttribute('data-lid')||el.getAttribute('data-app'); }
@@ -628,36 +625,8 @@ function paintWake(){
 paintWake(); /* [2026-11-01 性能批 1 修复：pageOf(wrap) 永远是 -1（wrap 是 hpages 容器），1s 唤醒倒计时实际从没被页面守卫拦住；改用 p1（桌面首页）判定当前页 */
 setInterval(function(){ if(document.hidden||D.classList.contains('app-open')||pageOf(p1)!==cur) return; if(LV){ if(LT) left=Math.max(0,Math.round((LT-Date.now())/1000)); } else if(left>0) left--; paintWake(); },1000);
 
-/* ---------- 记忆待审：直接 ✓ ✗ ---------- */
-/* [位置:phone-nw-widgets.js·showQ/judge] [待审卡一次显一条、正文放大] [11-10：之前一次两条每条被截成一行看不全；改成一次一条、正文最多 4 行；按 data-qi 定位，判完从下一条起重画（两条改一条，同日更新）] [注释时间 2026-11-10] */
-var hq=$('#hwQ',wrap), qn=$('#hwQn',wrap), qi=0, qleft=QUEUE.length, qbusy=false;
-/* [位置:phone-nw-widgets.js·qRow] [记忆待审卡重排：按钮横排沉底带文字、顶部加「第几条/共几条」+ 进度条] [11-17：原来 ✕✓ 竖排贴右侧中间、正文下方大片空白、不知道还剩几条；改成 分类+序号 在上、正文占满中间、「忽略 / 收下」两个宽按钮在底部（拇指好够，也不容易点错——驳回不可恢复）；逻辑/接口/data-q 协议一律没动] [注释时间 2026-11-17] */
-function qRow(q,i){
-  var tot=QUEUE.length||1, pc=Math.round((i+1)/tot*100);
-  return '<div class="hw-qi" data-qi="'+i+'"><div class="hw-qh"><span class="cat">'+esc(q.c)+'</span><span class="hw-qc"><b>'+(i+1)+'</b> / '+tot+'</span></div>'+
-    '<div class="hw-qp"><u style="width:'+pc+'%"></u></div>'+
-    '<p>'+esc(q.t)+'</p>'+
-    '<div class="hw-qb"><button type="button" data-q="n" data-qi="'+i+'" aria-label="忽略">'+IC.x+'<em>忽略</em></button><button type="button" class="y" data-q="y" data-qi="'+i+'" aria-label="收下">'+IC.ok+'<em>收下</em></button></div></div>';
-}
-function showQ(){
-  if(qi>=QUEUE.length){ hq.innerHTML='<div class="hw-qe">'+(LV?IC.ok+'待审已清空 ✦':'读取中…')+'</div>'; return; }
-  hq.innerHTML=qRow(QUEUE[qi],qi);
-}
-function judge(yes,i){
-  var it=hq.querySelector('.hw-qi[data-qi="'+i+'"]'); if(!it||qbusy) return;
-  if(LV&&QUEUE[i]&&QUEUE[i].id){
-    qbusy=true;
-    P.net.post('/heartbeat/admin/memory-review/queue/'+encodeURIComponent(QUEUE[i].id)+(yes?'/approve':'/reject'),yes?{}:{note:''}).then(function(){ qbusy=false; judge2(yes,it,i); },function(){ qbusy=false; toast('没处理成功，稍后再试'); });
-    return;
-  }
-  judge2(yes,it,i);
-}
-function judge2(yes,it,i){
-  if(qbusy) return; qbusy=true; buzz(yes?12:6);
-  it.classList.add(yes?'gone-y':'gone-n'); qleft--; qn.textContent=qleft; toast(yes?'已收进记忆池':'已忽略');
-  setTimeout(function(){ qi=i+1; showQ(); qbusy=false; },440);
-}
-showQ();
+/* [位置:phone-nw-widgets.js·记忆待审卡] [已归档清理] [完整代码已备份至 归档/memory-pool-ui-20261201/phone-nw-widgets.js] [注释时间 2026-12-01] */
+function judge(){}
 
 /* ---------- 最近动静：自己轮播 ---------- */
 var ha=$('#hwA',wrap), pg=$('#hwPg',wrap), actIdx=0;
@@ -843,15 +812,6 @@ function fetchAlbum(){
     if(sg!==alSig){ alSig=sg; paintPhoto(); }   /* 数据没变就不换图：回前台「换一张」那条 listener 已经先换过一次，这里再来一次会连闪两张 */
   },function(){ staleTip(); });
 }
-function fetchQueue(){
-  return P.net.get('/heartbeat/admin/memory-review/queue',{noLogin:true}).then(function(r){
-    staleToasted=false;
-    if(qbusy) return;   /* 正在进行中的判定动完会自己往下画，这一轮结果可能已经过期 */
-    QUEUE=((r&&r.items)||[]).map(function(x){ var c=x.candidate||{}; return {id:x.id,c:c.kind||'记忆',t:c.text||''}; });
-    qi=0;   /* 回来的列表可能变短（刚批掉的已经不在），序号从第一条重来，不会越界指到空 */
-    qleft=QUEUE.length; qn.textContent=qleft; showQ();
-  },function(){ staleTip(); });
-}
 function fetchStars(){
   var d=P.tools&&P.tools.def&&P.tools.def.star;
   if(!d||!d.load) return Promise.resolve();
@@ -862,23 +822,21 @@ function fetchStars(){
     si=0; if(hs) hs.innerHTML=starHTML(STARS[0]);
   },function(){ staleTip(); });
 }
-/* [位置:phone-nw-widgets.js·reqRefresh] [关 app / 回前台定向重拉] [ph:appclose 不带 app 名（11-01 天空恢复那套事件的锅），但 closeApp 派发时窗口还在 DOM 里（win.dataset.win=app id），从它读，不用改 phone-new.html] [注释时间 2026-11-16] */
-var RFQ={todo:0,album:0,queue:0,star:0}, rfT=0;
+/* [位置:phone-nw-widgets.js·reqRefresh] [关 app / 回前台定向重拉] [已移除记忆池待审队列刷新] [注释时间 2026-12-01] */
+var RFQ={todo:0,album:0,star:0}, rfT=0;
 function reqRefresh(k){ if(!LV||!k) return; RFQ[k]=1; clearTimeout(rfT);
   rfT=setTimeout(function(){ rfT=0; if(!LV) return;
     if(RFQ.todo){ RFQ.todo=0; fetchTodos(); }
     if(RFQ.album){ RFQ.album=0; fetchAlbum(); }
-    if(RFQ.queue){ RFQ.queue=0; fetchQueue(); }
     if(RFQ.star){ RFQ.star=0; fetchStars(); }
   },2500); }
 document.addEventListener('ph:appclose',function(){
   var w=D.querySelector('.win'), app=w&&w.getAttribute('data-win');
   if(app==='todo') reqRefresh('todo');
   else if(app==='me') reqRefresh('album');
-  else if(app==='mem') reqRefresh('queue');
   else if(app==='star') reqRefresh('star');
 });
-document.addEventListener('visibilitychange',function(){ if(document.hidden) return; reqRefresh('todo'); reqRefresh('album'); reqRefresh('queue'); reqRefresh('star'); });
+document.addEventListener('visibilitychange',function(){ if(document.hidden) return; reqRefresh('todo'); reqRefresh('album'); reqRefresh('star'); });
 function liveBoot(){
   if(LV) return;
   P.net.get('/heartbeat/admin/env',{noLogin:true}).then(function(env){
@@ -899,8 +857,6 @@ function liveBoot(){
     /* [位置:phone-nw-widgets.js·随机照片加载] [和相册页共用一份缓存（ph_c_album）] [有缓存先秒显，拉到新的覆盖并回写——相册里删光的照片不会在桌面死灰复燃。2026-11-16 批4 I2：拉取提成 fetchAlbum（带条目签名，数据没变不换图）] [注释时间 2026-10-27；2026-11-16 改] */
     (function(){ var c0=P.net.peek('album'); if(c0&&c0.length){ PHOTOS=c0; paintPhoto(); } })();
     fetchAlbum();
-    /* [位置:phone-nw-widgets.js·记忆待审队列加载] [待审卡数据] [2026-11-16 批4 I2：提成模块级 fetchQueue（qbusy 时跳过、qi 收敛到 0），关掉记忆池 app 后重拉] [注释时间 2026-11-16] */
-    fetchQueue();
     Promise.all([P.tools.loadAll(),P.net.get('/heartbeat/admin/context-compaction/config',{noLogin:true}).catch(function(){ return null; })]).then(function(r){ paintTools(r[1]); }).catch(function(){});
   }).catch(function(){});
 }

@@ -1289,7 +1289,7 @@ function setup(win){
   });
   /* 底部三颗：就在这一页里切，不跳新窗口（我的 / 配置 的内容由 phone-pages.js 挂进来） */
   /* [位置:phone-chats.js·mountApps] [宽屏「应用」页：手机上能点到的应用都放进来] [10-28：宽屏没有手机桌面，左栏第 4 个标签放应用入口。第一版只克隆了桌面第一页的图标，漏了手机上要翻页/点小组件才进得去的：月历（桌面月历小组件）、用途提示词（桌面第二页）、游戏胶囊（桌面第二页，暂未开放）；现在按清单用桌面同一个图标生成器（PH.icon）生成。聊天自己已在左栏，不重复；点击走原来的 openApp（宽屏下开在右栏）] [注释时间 2026-10-28] */
-  var APP_ORDER=window.PH&&window.PH.appOrder||['todo','note','cal','diary','wake','mem','tools','star','perm','pulse','theme','set'];   /* [位置:phone-chats.js·APP_ORDER] [宽屏应用页顺序·引用注册表] [批次4a：唯一来源在 phone-new.html·appOrder（挂 window.PH），这里只留兜底；game→trace 11-07 已确定；11-16 批1 与 appOrder 同步（撤下 待办/唤醒/标星/后台/记忆池/信封）；11-20 晚与 appOrder 同步补回 6 个真页面（待办/唤醒/记忆池/标星/后台/日记）] [注释时间 2026-11-20 改] */
+  var APP_ORDER=window.PH&&window.PH.appOrder||['todo','note','cal','diary','wake','tools','star','perm','pulse','theme','set'];   /* [位置:phone-chats.js·APP_ORDER] [宽屏应用页顺序·引用注册表] [移除已归档的记忆池入口] [注释时间 2026-12-01] */
   function mountApps(pane){
     var box=document.createElement('div'); box.className='cs-ag';
     box.innerHTML=APP_ORDER.map(function(id,i){ try{ return P.icon(id,'',i); }catch(e){ return ''; } }).join('');

@@ -10,6 +10,45 @@
 var P=window.PH; if(!P||!P.register) return;
 var $=P.$, buzz=P.buzz, toast=P.toast;
 var esc=P.esc||function(s){ return String(s==null?'':s).replace(/[&<>"]/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); };
+/* [位置:phone-talk.js·isStatusActive/isDefiniteSendFail/decideDisconnectVerdict] [聊天输出与断连核对纯函数] [统一判断服务端生成活跃态、区分应用终判失败与网络/代理断连、按 reply_msg_id 与 history 判定本轮结果；挂在 P.talkStateTest 供单测直接覆盖] [注释时间 2026-12-01] */
+function isStatusActive(j,first,byStatus,now){
+  if(!j||!j.active||j.done||j.aborted) return false;
+  if(j.in_flight) return true;
+  now=now||Date.now();
+  return !j.ts||(now-j.ts)<(first&&!byStatus?45000:120000);
+}
+function isDefiniteSendFail(e){
+  if(!e) return false;
+  if(e.code) return true;
+  var st=Number(e.status||0);
+  return st>=400&&st<500;
+}
+function decideDisconnectVerdict(status,historyItems,umId,rid){
+  var st=status||null, items=Array.isArray(historyItems)?historyItems:[];
+  var sameRid=!!(st&&rid&&st.reply_msg_id&&st.reply_msg_id===rid);
+  var sameUid=!!(st&&umId&&st.user_msg_id&&st.user_msg_id===umId);
+  var stActive=!!(st&&st.active&&!st.done&&!st.aborted);
+  if(stActive&&(sameRid||(st.in_flight&&(!st.reply_msg_id||sameUid)))){
+    return {verdict:'active',status:st};
+  }
+  var idx=-1;
+  if(umId){
+    for(var i=items.length-1;i>=0;i--){
+      if(items[i]&&items[i].id===umId){ idx=i; break; }
+    }
+  }
+  if(idx>=0){
+    for(var j=idx+1;j<items.length;j++){
+      if(items[j]&&items[j].role==='assistant') return {verdict:'replied',status:st};
+      if(items[j]&&items[j].role==='user') break;
+    }
+    if(stActive&&(!st.reply_msg_id||sameRid||sameUid)) return {verdict:'active',status:st};
+    return {verdict:'upstream_failed',error:(st&&sameRid&&st.error)||'',status:st};
+  }
+  if(st&&st.done&&sameRid&&st.phase==='failed') return {verdict:'upstream_failed',error:st.error||'',status:st};
+  return {verdict:'not_received',status:st};
+}
+P.talkStateTest={isStatusActive:isStatusActive,isDefiniteSendFail:isDefiniteSendFail,decideDisconnectVerdict:decideDisconnectVerdict};
 function svg(d){ return '<svg viewBox="0 0 24 24">'+d+'</svg>'; }
 var I={
   back:svg('<path d="m15 18-6-6 6-6"/>'), more:svg('<circle cx="5.5" cy="12" r="1.9" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.9" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.9" fill="currentColor" stroke="none"/>'), down:svg('<path d="m6 9.5 6 6 6-6"/>'),
@@ -65,6 +104,11 @@ Object.assign(I,{
   chv:svg('<path d="m9 6 6 6-6 6"/>'),
   /* [位置:phone-talk.js·I.aup/I.adn] [token 弹层行图标] [11-18：极简操作条 token 总值弹层的输入/输出行小箭头，照她给的截图；线稿 Lucide arrow-up / arrow-down（ISC 协议）] [注释时间 2026-11-18] */
   aup:svg('<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>'), adn:svg('<path d="m19 12-7 7-7-7"/><path d="M12 5v14"/>'),
+  /* [位置:phone-talk.js·I.brain/up/dn/info] [本轮记忆浮层与长按反馈图标] [24 视框、1.7 描边线稿，分别用于小脑子入口、相关赞、不相关踩、为什么引用说明] [注释时间 2026-12-01] */
+  brain:svg('<path d="M9.5 3a3 3 0 0 0-3 3c0 .4.1.8.2 1.1A3 3 0 0 0 4 10a3 3 0 0 0 1.4 2.6A3 3 0 0 0 7 18a3 3 0 0 0 2.5 3h.5V3z"/><path d="M14.5 3a3 3 0 0 1 3 3c0 .4-.1.8-.2 1.1A3 3 0 0 1 20 10a3 3 0 0 1-1.4 2.6A3 3 0 0 1 17 18a3 3 0 0 1-2.5 3H14V3z"/>'),
+  up:svg('<path d="M7 10v10M15 5.9 14 10h5.2a2 2 0 0 1 2 2.3l-1 6a2 2 0 0 1-2 1.7H7V10l4.3-6.4a1.5 1.5 0 0 1 2.7.9Z"/>'),
+  dn:svg('<path d="M17 14V4M9 18.1 10 14H4.8a2 2 0 0 1-2-2.3l1-6a2 2 0 0 1 2-1.7H17v10l-4.3 6.4a1.5 1.5 0 0 1-2.7-.9Z"/>'),
+  info:svg('<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>'),
   /* [位置:phone-talk.js·工具图标库] [按工具区分的线稿图标] [10-28：toolIco 映射用，24 视框线稿、描边随主题 CSS；emoji 一律不用] [注释时间 2026-10-28] */
   search:svg('<circle cx="11" cy="11" r="6.5"/><path d="m16 16 5 5"/>'),
   list:svg('<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h.01M4 12h.01M4 18h.01"/>'),
@@ -276,8 +320,7 @@ function setup(win){
   }
   function quotePlain(b){
     if(!b) return '';
-    var root=b.querySelector('.tk-qbody')||b, t=root.innerText!=null?root.innerText:(root.textContent||'');
-    return String(t).replace(/ /g,' ').replace(/\s+$/,'').replace(/^\s+/,'').trim();
+    return selPlain(b);
   }
   function quoteRole(b){ return (b&&b.closest('.tk-g.me'))?'用户':'AI'; }
   /* [位置:phone-talk.js·quoteWho] [引用预览条发送者前缀] [2026-11-24：引用条要像真正的引用块，前面带「助手：」或「我：」；名字取顶栏胶囊 #tkNm 的当前文字，取不到退回「AI：」] [注释时间 2026-11-24] */
@@ -912,6 +955,7 @@ function mnRow(c,key,live){
       if(m.k==='live'){ html+=liveHTML(); i++; continue; }
       /* [位置:phone-talk.js·render(k==='fail')] [发送失败行] [没发出去时在消息流末尾显示原因 + 重试] [注释时间 2026-10-21] */
       if(m.k==='cut'){ html+='<div class="tk-cut">'+(m.synced?'没收完整，后端也没存下这一段':'没收完整，正在向后端核对…')+'</div>'; i++; continue; }
+      if(m.k==='chk'){ html+='<div class="tk-chk">连接断了，正在核对是否发出…</div>'; i++; continue; }
       if(m.k==='fail'){ html+='<div class="tk-fail"'+(m.raw&&m.raw.id?' data-fid="'+esc(m.raw.id)+'"':'')+'><span><b>没发出去</b>'+(m.why?'<small>'+esc(m.why)+'</small>':'')+'</span><button class="tap del" type="button" data-fdel>删掉</button><button class="tap" type="button" data-retry>重试</button></div>'; i++; continue; }
       var side=m.s, group=[m]; i++;
       /* [位置:phone-talk.js·render 唤醒轮断组] [带 wk 标的消息相对上一轮另起一组] [2026-10-31：唤醒后他主动说的话要有自己的头像行，不跟上一轮连在一起。2026-11-19：wk 抄在这条消息的每个单元上，原条件把同一条的思考行和「此刻」拆成两组、各挂一条操作条；只在换了一条消息时断开] [注释时间 2026-11-19] */
@@ -1081,13 +1125,13 @@ function mnRow(c,key,live){
     function place(){ var par=jb.offsetParent; if(!par||cp.offsetParent!==par) return; var y=cp.offsetTop; if(at&&!at.hidden&&at.offsetHeight&&at.offsetParent===par) y=Math.min(y,at.offsetTop); var b=Math.round(par.clientHeight-y+24); if(b>0) jb.style.bottom=b+'px'; }
     /* [位置:phone-talk.js·jbFollow 自卸] [窗口关掉后 disconnect] [2026-10-27 审查：原来 observe 完永不 disconnect，闭包钉住输入区+窗口 DOM] [注释时间 2026-10-27] */
     place(); if(window.ResizeObserver){ var ro=new ResizeObserver(function(){ if(!win.isConnected){ ro.disconnect(); return; } place(); }); ro.observe(cp); if(at) ro.observe(at); ro.observe(win); } })();
-  /* [位置:phone-talk.js·jbPaint] [回到底部按钮：快速往上滑才冒出来，没有数量角标] [10-23 需求 57：以前只要离底部一屏多就一直挂着；现在要手指往上滑得很快（连续几帧每秒 2500 像素以上）、并且离底部超过一屏半才出现，停手 2 秒收回去；输入框有焦点（正在打字）一律不出现；按钮上只剩箭头] [注释时间 2026-10-23] */
-  var jbFast=false, jbT=0, jbN=0, jbY=0, jbTs=0;
-  function jbPaint(){ var far=list.scrollHeight-list.scrollTop-list.clientHeight>list.clientHeight*1.5; jb.classList.toggle('show',jbFast&&far&&document.activeElement!==ta); }
-  function jbWatch(){ var y=list.scrollTop, ts=Date.now(), dy=jbY-y, dt=ts-jbTs; jbY=y; jbTs=ts;
-    if(list.scrollHeight-y-list.clientHeight<40){ jbFast=false; jbN=0; return; }
-    if(!byHand||dt<=0||dt>120){ jbN=0; return; }
-    if(dy/dt*1000>2500){ if(++jbN>=3){ jbFast=true; clearTimeout(jbT); jbT=setTimeout(function(){ jbFast=false; jbPaint(); },2000); } } else if(jbN>0) jbN--; }
+  /* [位置:phone-talk.js·jbPaint] [回到底部按钮：手动上下滑离底即显，停手 2 秒收起] [离底超过 0.8 屏时，无论向上翻历史还是向下回翻，只要手动滑动即显示按钮，停手 2 秒自动收起；输入框聚焦时隐藏；按钮仅保留箭头] [注释时间 2026-11-30 改] */
+  var jbFast=false, jbT=0, jbY=0;
+  function jbPaint(){ var far=list.scrollHeight-list.scrollTop-list.clientHeight>list.clientHeight*0.8; jb.classList.toggle('show',jbFast&&far&&document.activeElement!==ta); }
+  function jbWatch(){ var y=list.scrollTop, dy=y-jbY; jbY=y;
+    if(list.scrollHeight-y-list.clientHeight<40){ jbFast=false; clearTimeout(jbT); return; }
+    if(!byHand||Math.abs(dy)<2) return;
+    jbFast=true; clearTimeout(jbT); jbT=setTimeout(function(){ jbFast=false; jbPaint(); },2000); }
   ta.addEventListener('focus',function(){ jbFast=false; jbPaint(); });
   jb.addEventListener('click',function(){ buzz(6); unread=0; jbFast=false; if(typeof LOC!=='undefined'&&LOC){ exitLoc().then(function(){ list.scrollTo({top:list.scrollHeight}); jbPaint(); }); return; } list.scrollTo({top:list.scrollHeight,behavior:'smooth'}); setTimeout(jbPaint,450); });
   var STK=(getComputedStyle(document.documentElement).getPropertyValue('--av-ai').match(/url\("?([^")]+)/)||[])[1]||'/uploads/img-mu9ok9in-09f154a0.jpg';
@@ -1249,7 +1293,7 @@ function mnRow(c,key,live){
     dev=document.getElementById('device'),
     baseH=Math.max(window.innerHeight||0, document.documentElement.clientHeight||0, (dev&&dev.clientHeight)||0);
     function upd(){
-      if(!host.isConnected){ vv.removeEventListener('resize',upd); vv.removeEventListener('scroll',upd); window.removeEventListener('resize',upd); return; }
+      if(!host.isConnected){ vv.removeEventListener('resize',upd); vv.removeEventListener('scroll',upd); window.removeEventListener('resize',upd); window.removeEventListener('orientationchange',onOri); return; }
       var vh=(vv.height||0)+(vv.offsetTop||0), layoutNow=document.documentElement.clientHeight||window.innerHeight||0;
       if(!document.hidden&&vh>0&&layoutNow>=baseH-1) baseH=Math.max(baseH,layoutNow,vh);   /* 无键盘时校准（横竖屏/首次进来） */
       var kb;
@@ -1263,7 +1307,8 @@ function mnRow(c,key,live){
     function kick(){ clearTimeout(tickT); var n=0; (function t(){ if(!host.isConnected||n++>12) return; upd(); tickT=setTimeout(t,100); })(); }
     vv.addEventListener('resize',upd); vv.addEventListener('scroll',upd); window.addEventListener('resize',upd);
     ta.addEventListener('focus',kick); ta.addEventListener('blur',function(){ setTimeout(upd,120); });
-    window.addEventListener('orientationchange',function(){ setTimeout(function(){ dev=document.getElementById('device'); baseH=Math.max(window.innerHeight||0, document.documentElement.clientHeight||0, (dev&&dev.clientHeight)||0); last=-1; upd(); },350); });
+    function onOri(){ if(!host.isConnected){ window.removeEventListener('orientationchange',onOri); return; } setTimeout(function(){ if(!host.isConnected) return; dev=document.getElementById('device'); baseH=Math.max(window.innerHeight||0, document.documentElement.clientHeight||0, (dev&&dev.clientHeight)||0); last=-1; upd(); },350); }
+    window.addEventListener('orientationchange',onOri);
     upd(); })();
   /* 他在回的时候发送键变成「停止」（照旧 chat：/v1/chat/stop，已经写出来的部分会先落盘） */
   /* [位置:phone-talk.js·busyPaint 发送排队] [回复中：输入框有字且这个会话允许排队 → 发送键变「排队发送」，没字 → 仍是「停止」] [11-04：干活会话一轮很久，中途想提醒一句；开关在会话列表的组「···」→「排队」，服务端 routes/send-queue.js 判定] [注释时间 2026-11-04] */
@@ -1306,11 +1351,15 @@ function mnRow(c,key,live){
         setTimeout(function(){ if(!win.isConnected||LIVE.sid!==sid0||LIVE.busy){ ta.value=(ta.value?ta.value+'\n':'')+txt; ta.dispatchEvent(new Event('input')); toast('排队的消息没发出去，放回输入框了'); return; } if(liveSend(txt)){ toast('他回完了，排队的消息已发出'); } },2200); },function(){ var l=QS.list.slice(); QS.list=[]; qPaint(); ta.value=(ta.value?ta.value+'\n':'')+l.map(function(q){ return q.text; }).join('\n'); ta.dispatchEvent(new Event('input')); }); },function(){}); }
   /* [位置:phone-talk.js·stopGen] [停止生成] [10-25：任何时候点暂停都要能截断；1025 二次收敛：停止只认会话——不再要求前端攥着 reply_msg_id（生成中退出重进后 id 已丢），没 rid 也直接发，后端按会话兜底定位；服务端说没有活请求（网关重启过/刚好收尾）时本地截断收尾，界面一定回到可输入状态] [注释时间 2026-10-25] */
   function stopGen(){ buzz(10); toast('让他停下…');
+    LIVE.chkSeq=(LIVE.chkSeq||0)+1;
+    var _hadChk=false; (LIVE.raw||[]).forEach(function(m){ if(m&&m._checking){ delete m._checking; _hadChk=true; } });
     P.net.req('/v1/chat/stop',{method:'POST',body:{session_id:LIVE.sid,reply_msg_id:LIVE.rid||''},headers:XC}).then(function(j){
       if(j&&j.stopped===false){ clearTimeout(stT); var s0=ST; LIVE.busy=false; LIVE.byStatus=false; ST=null; LIVE.dw=null;
         if(s0&&(s0.text||s0.reasoning||(s0.tools&&s0.tools.length))){ keepPartial(s0,LIVE.rid); rebuild(); partialSync(1); }
+        else if(_hadChk){ rebuild(); } else { busyPaint(); }
         reload(); toast('那边没有在跑的输出，已同步'); return; }
-    },function(){ toast('没停下来'); }); }
+      if(_hadChk){ LIVE.busy=false; rebuild(); reload(); }
+    },function(){ if(_hadChk){ LIVE.busy=false; rebuild(); } toast('没停下来'); }); }
   sendB.addEventListener('click',function(){ if(LIVE.on&&LIVE.busy){ if(qMode()){ qSend(); return; } stopGen(); return; } var tx0=ta.value.replace(/\s+$/,''); if(!tx0.trim()&&!ATT.length) return;
     if(ATT.length){ if(ATT.some(function(a){ return a.st==='error'; })){ toast('有附件没传上，先移除再发'); return; } if(ATT.some(function(a){ return a.st!=='ready'; })){ toast('附件还在上传，等一下再发'); return; } }
     if(LIVE.on){
@@ -2420,23 +2469,33 @@ function mnRow(c,key,live){
       return '<div class="mn-act me" data-ar="'+ri+'">'+tm+'<button type="button" data-a="copy" aria-label="复制">'+I.copy+'</button><button type="button" data-a="more" aria-label="更多">'+I.more+'</button></div>';
     }
     var bs=[['copy','复制','copy'],['tts','播放','speak'],['edit','编辑','pen'],['multi','多选','multi'],['regen','重新生成','regen'],['more','更多','more']];
+    /* [位置:phone-talk.js·actBar 大脑图标条件] [仅本轮实际注入日记时在操作条亮大脑图标] [未注入但有提词诊断时移入「…」与长按菜单，减少操作条占位] [注释时间 2026-12-01] */
+    var _rd=g.raw&&Array.isArray(g.raw.recalled_diaries)?g.raw.recalled_diaries:[];
+    if(_rd.length>0) bs.unshift(['mem','本轮记忆','brain']);
     var tu=g.raw&&tokInfo(g.raw.tokens), tk=tu?'<button type="button" class="mn-tok" data-a="tok" aria-label="Token 用量">'+(tu.tot!=null?tu.tot:tu.pt+tu.out)+' tokens</button>':'';
-    return '<div class="mn-act '+side+'" data-ar="'+ri+'">'+bs.map(function(x){ return '<button type="button" data-a="'+x[0]+'" aria-label="'+x[1]+'"'+'>'+I[x[2]]+'</button>'; }).join('')+tk+'</div>'; }
+    return '<div class="mn-act '+side+'" data-ar="'+ri+'">'+bs.map(function(x){ var cls=(x[0]==='mem'&&_rd.length)?' class="mn-mem on"':(x[0]==='mem'?' class="mn-mem"':''); return '<button type="button" data-a="'+x[0]+'" aria-label="'+x[1]+'"'+cls+'>'+I[x[2]]+'</button>'; }).join('')+tk+'</div>'; }
   list.addEventListener('click',function(e){ var bt=e.target.closest('.mn-act [data-a]'); if(!bt) return; e.stopPropagation();
     var bar=bt.parentNode, g=REF[+bar.getAttribute('data-ar')], k=bt.getAttribute('data-a'); if(!g) return; buzz(6);
     if(k==='more'){ bubMenu(bar,!bar.classList.contains('me')); return; }
     if(k==='tok'){ tokPop(bt,g); return; }   /* 11-18：点行尾 token 总值弹明细弹层 */
+    if(k==='mem'){ memPop(bt,g); return; }   /* 2026-12-01：点小脑子打开「本轮记忆」浮层 */
     if(LIVE.on&&g.raw) liveAct(k,g); else toast({copy:'已拷贝',edit:'编辑（示例）',tts:'朗读中…',star:'★ 已标星',multi:'多选（示例）',regen:'重新生成（示例）',branch:'开了个分支（示例）'}[k]); });
   function bubMenu(b,col){
     buzz([12,40,18]); var ai=!!b.closest('.tk-g.ai'), r=b.getBoundingClientRect(), hr=host.getBoundingClientRect();
     var ov=document.createElement('div'); ov.className='tk-ov';
     var g0=REF[+(b.getAttribute('data-r')||b.getAttribute('data-ar'))], starred=!!(g0&&isStar(g0.raw));
-    /* [位置:phone-talk.js·bubMenu] [菜单选项排序] [10-23 需求 41：常用的在前，有后果的（重新生成、开启分支、删除）在后，删除永远最后一项（红色）] [注释时间 2026-10-23] */
+    var _rd0=(ai&&g0&&g0.raw&&Array.isArray(g0.raw.recalled_diaries))?g0.raw.recalled_diaries:[];
+    var _hasDbg0=!!(ai&&g0&&g0.raw&&g0.raw.diary_recall_debug);
+    var _menuMem=(_rd0.length===0&&_hasDbg0);
+    /* [位置:phone-talk.js·bubMenu] [菜单选项排序与未注入记忆入口] [常用项在前、删除在末位；未注入日记但有提词诊断时在「…」竖排菜单与长按菜单顶部提供「本轮记忆」入口] [注释时间 2026-12-01；改动：未注入时进入 col 与长按菜单] */
     var its=[['copy','复制','copy'],['edit','编辑','pen'],['star',starred?'取消标星':'标星','star'],['tts','朗读','speak'],['multi','多选','multi'],['regen','重新生成','regen'],['branch','开启分支','branch'],['del','删除','trash']];
+    if(_menuMem||_rd0.length>0) its.unshift(['mem','本轮记忆','brain']);
     if(!MIN&&b.classList.contains('b')) its.splice(1,0,['quote','引用','quote'],['seltext','选择文本','seltext']);
     if(b.classList.contains('tk-img')&&LIVE.on) its.unshift(['album','加入相册','photo']);   /* [位置:phone-talk.js·bubMenu] [长按图片多一项「加入相册」] [10-23 相册：不再自动收图，要存哪张自己长按选] [注释时间 2026-10-23] */
+    var colIts=[['star',starred?'取消标星':'标星','star'],['branch','开启分支','branch'],['del','删除','trash']];
+    if(_menuMem) colIts.unshift(['mem','本轮记忆','brain']);
     ov.innerHTML='<div class="scrim"></div><div class="tk-menu'+(col?' col':'')+'" style="visibility:hidden;top:0;'+(ai?'left:'+Math.max(12,r.left-hr.left)+'px':'right:'+Math.max(12,hr.right-r.right)+'px')+'">'+
-      (col?[['star',starred?'取消标星':'标星','star'],['branch','开启分支','branch'],['del','删除','trash']]:its).map(function(x){ return '<button data-m="'+x[0]+'"'+(x[0]==='del'?' class="red"':x[0]==='star'&&starred?' class="on"':'')+'>'+(I[x[2]]||'')+'<span>'+x[1]+'</span></button>'; }).join('')+(ai&&!col?'<button data-m="think" class="wide"><span>思考和工具</span>'+I.chv+'</button>':'')+'</div>';
+      (col?colIts:its).map(function(x){ return '<button data-m="'+x[0]+'"'+(x[0]==='del'?' class="red"':x[0]==='star'&&starred?' class="on"':'')+'>'+(I[x[2]]||'')+'<span>'+x[1]+'</span></button>'; }).join('')+(ai&&!col?'<button data-m="think" class="wide"><span>思考和工具</span>'+I.chv+'</button>':'')+'</div>';
     host.appendChild(ov);
     /* 菜单永远整个露在外面：先放气泡下面，放不下放上面，都放不下（气泡太长）就放在顶栏下面、输入框上面中间那块 */
     var mn=ov.querySelector('.tk-menu'), mh=mn.offsetHeight, topSafe=(parseFloat(getComputedStyle(host).getPropertyValue('--sat'))||0)+70, botSafe=hr.height-84, below=r.bottom-hr.top+10, above=r.top-hr.top-10-mh, y;
@@ -2446,7 +2505,7 @@ function mnRow(c,key,live){
     function close(){ ov.classList.remove('show'); b.classList.remove('lifted'); setTimeout(function(){ ov.remove(); },220); }
     ov.querySelector('.scrim').addEventListener('click',close);
     var gg=REF[+(b.getAttribute('data-r')||b.getAttribute('data-ar'))];
-    ov.querySelector('.tk-menu').addEventListener('click',function(e){ var x=e.target.closest('[data-m]'); if(!x) return; var act=x.getAttribute('data-m'); close(); if(act==='quote'){ quoteFrom(b); return; } if(act==='seltext'){ selPop(b); return; } if(LIVE.on&&gg&&gg.raw){ liveAct(act,gg); return; } if(act==='think'){ setTimeout(function(){ drawer(false); },200); return; } toast({copy:'已拷贝',edit:'编辑（示例）',star:'★ 已标星',tts:'朗读中…',del:'删掉了（示例）',multi:'多选（示例）',regen:'重新生成（示例）',branch:'开了个分支（示例）',tok:'token（示例）'}[act]); });
+    ov.querySelector('.tk-menu').addEventListener('click',function(e){ var x=e.target.closest('[data-m]'); if(!x) return; var act=x.getAttribute('data-m'); close(); if(act==='mem'){ setTimeout(function(){ memPop(b,gg); },180); return; } if(act==='quote'){ quoteFrom(b); return; } if(act==='seltext'){ selPop(b); return; } if(LIVE.on&&gg&&gg.raw){ liveAct(act,gg); return; } if(act==='think'){ setTimeout(function(){ drawer(false); },200); return; } toast({copy:'已拷贝',edit:'编辑（示例）',star:'★ 已标星',tts:'朗读中…',del:'删掉了（示例）',multi:'多选（示例）',regen:'重新生成（示例）',branch:'开了个分支（示例）',tok:'token（示例）'}[act]); });
   }
 
   /* [位置:phone-talk.js·tokPop] [极简操作条 token 总值的明细弹层] [11-18：点操作条行尾总值就地弹出小面板，样式照她给的截图（↑输入+已缓存 / ↓输出+含思考 / 合计 / 模型名，数字不加千分位）；口径同 tokSheet——思考并进输出行括注，输入+输出=合计；锚定按钮右对齐，优先弹上方、放不下翻下方，点遮罩收起] [注释时间 2026-11-18] */
@@ -2471,6 +2530,228 @@ function mnRow(c,key,live){
     requestAnimationFrame(function(){ ov.classList.add('show'); });
     function close(){ ov.classList.remove('show'); setTimeout(function(){ ov.remove(); },220); }
     ov.querySelector('.scrim').addEventListener('click',close);
+  }
+
+  /* [位置:phone-talk.js·memPop] [「本轮记忆」浮层与单层防重交互] [展示本轮动态召回的日记片段卡片：点卡片看全文、操作栏点相关/不相关/更正/更多（取消容易误触的长按双态），并对主浮层与子弹层加单实例防重锁，快速连点不再叠出多层卡片] [注释时间 2026-12-01] */
+  function memPop(bt,g){
+    var raw=g&&g.raw; if(!raw) return;
+    if(host.querySelector('.tk-memov')) return;
+    var hits=Array.isArray(raw.recalled_diaries)?raw.recalled_diaries:[];
+    var dbg=raw.diary_recall_debug||null;
+    buzz(6);
+    var ov=document.createElement('div'); ov.className='tk-ov tk-memov';
+    var moreIc='<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
+    var cardsH=hits.length?hits.map(function(h,idx){
+      var title=(h.date?h.date+' · ':'')+'#'+h.diary_id;
+      return '<div class="tk-mcard" data-mi="'+idx+'">'+
+        '<div class="mc-top" data-ma="view"><div class="mc-tx"><b>'+esc(title)+'</b><p>'+esc(h.snippet||'')+'</p></div><i class="mc-chv">'+I.chv+'</i></div>'+
+        '<div class="mc-acts">'+
+          '<button type="button" data-ma="rel">'+I.up+'<span>相关</span></button>'+
+          '<button type="button" data-ma="irr">'+I.dn+'<span>不相关</span></button>'+
+          '<button type="button" data-ma="edit">'+I.pen+'<span>更正</span></button>'+
+          '<button type="button" data-ma="more" aria-label="更多操作" style="margin-left:auto">'+moreIc+'</button>'+
+        '</div></div>';
+    }).join(''):'<div class="tk-mempty">本轮未触发记忆召回</div>';
+    var dbgRow=dbg?'<div class="tk-mdbg"><button type="button" class="md-tog" data-md="1">'+I.info+'<span>查看本轮提词诊断</span></button><div class="md-body" hidden>'+
+      '<div><b>提取词：</b>'+esc((dbg.extracted_terms&&dbg.extracted_terms.length)?dbg.extracted_terms.join('、'):'（无）')+'</div>'+
+      '<div><b>已过滤：</b>'+esc((dbg.filtered_terms&&dbg.filtered_terms.length)?dbg.filtered_terms.join('、'):'（无）')+'</div>'+
+      '<div><b>模式：</b>'+(dbg.vec_used?'词面 + 语义向量混合':'纯词面')+(dbg.min_score!=null?' · 门槛 '+dbg.min_score:'')+'</div>'+
+    '</div></div>':'';
+    ov.innerHTML='<div class="scrim"></div><div class="tk-mempop" style="visibility:hidden">'+
+      '<div class="mp-hd"><span class="mp-t">'+I.brain+'<b>本轮记忆</b></span><button type="button" class="mp-x" aria-label="关闭">'+I.qx+'</button></div>'+
+      '<div class="mp-sub">'+(hits.length?'想起了 '+hits.length+' 段':'本轮未想起历史日记')+'</div>'+
+      '<div class="mp-list">'+cardsH+'</div>'+dbgRow+
+      '<div class="mp-fb">'+
+        '<div class="mp-ftabs"><button type="button" data-ft="missed">'+I.note+'<span>漏了相关记忆</span></button><button type="button" data-ft="note">'+I.pen+'<span>补充说明</span></button></div>'+
+        '<div class="mp-fbox" hidden><textarea rows="2" placeholder="想补充什么？"></textarea><div class="mp-fbtns"><button type="button" class="fb-cancel">取消</button><button type="button" class="fb-save">保存</button></div></div>'+
+      '</div></div>';
+    host.appendChild(ov);
+    var pn=ov.querySelector('.tk-mempop');
+    pn.style.visibility='';
+    requestAnimationFrame(function(){ ov.classList.add('show'); });
+    var closed=false, busySub=false;
+    function clearSubOv(){
+      host.querySelectorAll('.tk-ov2').forEach(function(el){ el.remove(); });
+    }
+    function close(){
+      if(closed) return;
+      closed=true;
+      clearSubOv();
+      ov.classList.remove('show');
+      setTimeout(function(){ ov.remove(); },220);
+    }
+    ov.querySelector('.scrim').addEventListener('click',close);
+    ov.querySelector('.mp-x').addEventListener('click',close);
+
+    function sendFb(kind,hit,note){
+      if(!P.net) return Promise.resolve({success:false});
+      return P.net.post('/xie-diary/api/recall-feedback',{
+        kind:kind,
+        session_id:LIVE.sid||null,
+        msg_id:raw.id||null,
+        diary_id:hit?hit.diary_id:null,
+        matched_terms:hit&&Array.isArray(hit.matched_terms)?hit.matched_terms:[],
+        span:hit&&Array.isArray(hit.span)?hit.span:null,
+        snippet:hit?hit.snippet:'',
+        score:hit?hit.score:null,
+        word_score:hit?hit.word_score:null,
+        vec_score:hit?hit.vec_score:null,
+        query:dbg&&dbg.query?dbg.query:'',
+        note:note||''
+      });
+    }
+
+    function showDiarySheet(hit,ent,editMode){
+      if(closed) return;
+      clearSubOv();
+      var m=document.createElement('div'); m.className='tk-ov tk-ov2';
+      var rawContent=String(ent.content||'');
+      var headM=rawContent.match(/^(##\s*\d{4}-\d{2}-\d{2}[^\n]*\n+)/);
+      var headPrefix=headM?headM[1]:'';
+      var pureBody=headPrefix?rawContent.slice(headPrefix.length).trim():rawContent.trim();
+      var bodyH=editMode
+        ?'<textarea class="me-ta" rows="10">'+esc(pureBody)+'</textarea><div class="mp-fbtns"><button type="button" class="fb-cancel">取消</button><button type="button" class="fb-save">保存更正</button></div>'
+        :'<div class="me-view">'+esc(rawContent).replace(/\n/g,'<br>')+'</div><div class="mp-fbtns"><button type="button" class="fb-cancel">关闭</button><button type="button" class="fb-save">编辑更正</button></div>';
+      m.innerHTML='<div class="scrim"></div><div class="tk-mempop tk-medit"><div class="mp-hd"><span class="mp-t">'+I.note+'<b>日记 #'+ent.id+(hit.date?' · '+esc(hit.date):'')+'</b></span><button type="button" class="mp-x" aria-label="关闭">'+I.qx+'</button></div>'+bodyH+'</div>';
+      host.appendChild(m);
+      requestAnimationFrame(function(){ m.classList.add('show'); });
+      function cl(){ m.classList.remove('show'); setTimeout(function(){ m.remove(); },200); }
+      m.querySelector('.scrim').addEventListener('click',cl);
+      m.querySelector('.mp-x').addEventListener('click',cl);
+      m.querySelector('.fb-cancel').addEventListener('click',cl);
+      m.querySelector('.fb-save').addEventListener('click',function(){
+        if(!editMode){ showDiarySheet(hit,ent,true); return; }
+        var val=(m.querySelector('.me-ta').value||'').replace(/^##\s*\d{4}-\d{2}-\d{2}[^\n]*\n*/,'').trim();
+        if(!val){ toast('内容不能为空'); return; }
+        P.net.post('/xie-diary/api/update',{id:ent.id,text:val}).then(function(r){
+          if(r&&r.success){ ent.content=(headPrefix||'')+val; toast('已更正这篇日记'); cl(); } else toast((r&&r.error)||'保存失败');
+        },function(){ toast('保存失败'); });
+      });
+    }
+
+    function openDiaryModal(hit,editMode){
+      if(!P.net||!hit||busySub||closed) return;
+      busySub=true;
+      P.net.get('/xie-diary/api/entry/'+hit.diary_id).then(function(d){
+        busySub=false;
+        var ent=d&&d.entry; if(!ent){ toast('没读到这篇日记'); return; }
+        showDiarySheet(hit,ent,editMode);
+      },function(){ busySub=false; toast('没读到这篇日记'); });
+    }
+
+    function openWhyModal(hit){
+      if(closed) return;
+      clearSubOv();
+      var m=document.createElement('div'); m.className='tk-ov tk-ov2';
+      var modeTx=hit.mode==='hybrid'?'词面 + 语义向量混合':(hit.mode==='vector'?'纯语义向量':'纯词面关键词');
+      var termsTx=(hit.matched_terms&&hit.matched_terms.length)?hit.matched_terms.join('、'):'（无字面词，靠语义相似命中）';
+      var dbgH=dbg?('<div class="mw-row"><span>本轮提取词</span><b>'+esc((dbg.extracted_terms&&dbg.extracted_terms.length)?dbg.extracted_terms.join('、'):'（无）')+'</b></div>'+
+        '<div class="mw-row"><span>本轮过滤词</span><b>'+esc((dbg.filtered_terms&&dbg.filtered_terms.length)?dbg.filtered_terms.join('、'):'（无）')+'</b></div>'):'';
+      m.innerHTML='<div class="scrim"></div><div class="tk-mempop tk-mwhy">'+
+        '<div class="mp-hd"><span class="mp-t">'+I.info+'<b>为什么引用这条记忆？</b></span><button type="button" class="mp-x" aria-label="关闭">'+I.qx+'</button></div>'+
+        '<div class="mw-list">'+
+          '<div class="mw-row"><span>匹配方式</span><b>'+modeTx+'</b></div>'+
+          '<div class="mw-row"><span>命中关键词</span><b>'+esc(termsTx)+'</b></div>'+
+          '<div class="mw-row"><span>词面分 / 语义分</span><b>'+Number(hit.word_score||0).toFixed(3)+' / '+Number(hit.vec_score||0).toFixed(3)+'</b></div>'+
+          '<div class="mw-row"><span>综合分 / 门槛</span><b>'+Number(hit.score||0).toFixed(3)+' / '+Number(hit.min_score||0).toFixed(2)+'</b></div>'+
+          dbgH+
+        '</div></div>';
+      host.appendChild(m);
+      requestAnimationFrame(function(){ m.classList.add('show'); });
+      function cl(){ m.classList.remove('show'); setTimeout(function(){ m.remove(); },200); }
+      m.querySelector('.scrim').addEventListener('click',cl);
+      m.querySelector('.mp-x').addEventListener('click',cl);
+    }
+
+    function openCardMenu(cardEl,hit){
+      if(closed) return;
+      clearSubOv();
+      buzz(6);
+      var m=document.createElement('div'); m.className='tk-ov tk-ov2';
+      m.innerHTML='<div class="scrim"></div><div class="tk-mmenu">'+
+        '<button type="button" data-cm="why">'+I.info+'<span>为什么引用这条记忆？</span></button>'+
+        '<button type="button" data-cm="all"><span>查看所有日记</span></button>'+
+        '<div class="mm-sep"></div>'+
+        '<button type="button" data-cm="edit">'+I.pen+'<span>编辑更正</span></button>'+
+        '<button type="button" class="red" data-cm="del">'+I.trash+'<span>隐藏这篇日记</span></button>'+
+      '</div>';
+      host.appendChild(m);
+      requestAnimationFrame(function(){ m.classList.add('show'); });
+      function cl(){ m.classList.remove('show'); setTimeout(function(){ m.remove(); },200); }
+      m.querySelector('.scrim').addEventListener('click',cl);
+      m.querySelector('.tk-mmenu').addEventListener('click',function(ev){
+        var b=ev.target.closest('[data-cm]'); if(!b) return;
+        var a=b.getAttribute('data-cm'); cl();
+        handleCardAct(a,cardEl,hit);
+      });
+    }
+
+    function handleCardAct(act,cardEl,hit){
+      if(act==='view'){ openDiaryModal(hit,false); return; }
+      if(act==='edit'){ openDiaryModal(hit,true); return; }
+      if(act==='more'){ openCardMenu(cardEl,hit); return; }
+      if(act==='why'){ openWhyModal(hit); return; }
+      if(act==='all'){ close(); if(P.me&&P.me.diary) P.me.diary(); else toast('请从「我的」打开日记'); return; }
+      if(act==='rel'){
+        sendFb('relevant',hit,'').then(function(){
+          var rb=cardEl&&cardEl.querySelector('[data-ma="rel"]'), ib=cardEl&&cardEl.querySelector('[data-ma="irr"]');
+          if(rb) rb.classList.add('on'); if(ib) ib.classList.remove('on');
+          toast('已标记相关');
+        },function(){ toast('提交失败'); });
+        return;
+      }
+      if(act==='irr'){
+        sendFb('irrelevant',hit,'').then(function(){
+          var rb=cardEl&&cardEl.querySelector('[data-ma="rel"]'), ib=cardEl&&cardEl.querySelector('[data-ma="irr"]');
+          if(ib) ib.classList.add('on'); if(rb) rb.classList.remove('on');
+          if(cardEl) cardEl.classList.add('muted');
+          toast('已标记不相关，该段不再由同词触发');
+        },function(){ toast('提交失败'); });
+        return;
+      }
+      if(act==='del'){
+        if(!P.net) return;
+        P.net.post('/xie-diary/api/hide',{id:hit.diary_id,hidden:true}).then(function(r){
+          if(r&&r.success){ if(cardEl) cardEl.classList.add('muted'); toast('已隐藏这篇日记，不再召回'); }
+          else toast((r&&r.error)||'操作失败');
+        },function(){ toast('操作失败'); });
+      }
+    }
+
+    /* 卡片点击交互（单层防重，去掉长按双态） */
+    var mpList=pn.querySelector('.mp-list');
+    mpList.addEventListener('click',function(ev){
+      var btn=ev.target.closest('[data-ma]'); if(!btn) return;
+      var c=btn.closest('.tk-mcard'), h=c&&hits[+c.getAttribute('data-mi')]; if(!h) return;
+      handleCardAct(btn.getAttribute('data-ma'),c,h);
+    });
+
+    /* 提词诊断折叠 */
+    var mdTog=pn.querySelector('.md-tog');
+    if(mdTog) mdTog.addEventListener('click',function(){
+      var bd=pn.querySelector('.md-body'); if(bd) bd.hidden=!bd.hidden;
+    });
+
+    /* 底部漏了相关记忆 / 补充说明 */
+    var fbKind='', fbox=pn.querySelector('.mp-fbox'), fta=fbox.querySelector('textarea');
+    pn.querySelector('.mp-ftabs').addEventListener('click',function(ev){
+      var b=ev.target.closest('[data-ft]'); if(!b) return;
+      fbKind=b.getAttribute('data-ft');
+      Array.prototype.forEach.call(pn.querySelectorAll('[data-ft]'),function(x){ x.classList.toggle('on',x===b); });
+      fta.placeholder=fbKind==='missed'?'漏了哪件事或哪个关键词？':'想补充什么说明？';
+      fbox.hidden=false; fta.focus();
+    });
+    fbox.querySelector('.fb-cancel').addEventListener('click',function(){
+      fbox.hidden=true; fta.value='';
+      Array.prototype.forEach.call(pn.querySelectorAll('[data-ft]'),function(x){ x.classList.remove('on'); });
+    });
+    fbox.querySelector('.fb-save').addEventListener('click',function(){
+      var txt=(fta.value||'').trim(); if(!txt){ toast('先写点内容再保存'); return; }
+      sendFb(fbKind||'note',null,txt).then(function(){
+        toast('已记进召回反馈'); fbox.hidden=true; fta.value='';
+        Array.prototype.forEach.call(pn.querySelectorAll('[data-ft]'),function(x){ x.classList.remove('on'); });
+      },function(){ toast('保存失败'); });
+    });
   }
 
   /* ---------- 底部抽屉：思考 + 工具（流式，像 Claude 桌面版那张汇总卡） ---------- */
@@ -3741,19 +4022,33 @@ function mnRow(c,key,live){
      只允许 http(s) 与站内 /uploads 开头的链接，其余一律不给 href（防 javascript: 之类）。 */
   function extBadge(n){ var m=/\.([a-zA-Z0-9]{1,8})$/.exec(String(n||'')), e=m?m[1].toUpperCase():'?'; if(/^(PNG|JPG|JPEG|WEBP|GIF)$/.test(e)) return '图'; return e.length>5?e.slice(0,4)+'…':e; }
   function fmtSize(n){ n=Number(n)||0; if(n>=1048576) return (n/1048576).toFixed(1)+'MB'; if(n>=1024) return Math.round(n/1024)+'KB'; return n?n+'B':''; }
-  function fileCardHTML(f){ var nm=String(f.name||'文件'), meta=[]; if(f.mime) meta.push(f.mime.split(';')[0]); var sz=fmtSize(f.size); if(sz) meta.push(sz);
-    var ok=/^(https?:\/\/|\/uploads\/)/.test(String(f.url||'')), href=ok?' href="'+esc(f.url)+'" target="_blank" rel="noopener"':'';
-    return '<a class="tk-fc"'+href+'><span class="ic">'+esc(extBadge(nm))+'</span><span class="in"><b>'+esc(nm)+'</b><small>'+esc(meta.join(' · '))+'</small></span><i class="dl"><svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 11 12 15.5 16.5 11M5 19h14"/></svg></i></a>'; }
-  /* [位置:phone-talk.js·vFileKind/vFileCardHTML] [<file> 标签文件卡的内容] [11-05：AI 用 <file> 标签发的文件没有 url，画成 button 卡（结构与上传文件卡 .tk-fc 同款），点一下开应用内预览（openFilePreview）；类型行给一句人话（Markdown 文档/表格数据/代码文件…）+大小；格式沿用 extBadge/fmtSize] [注释时间 2026-11-05] */
-  function vFileKind(n){ var e=(String(n||'').match(/\.([a-zA-Z0-9]{1,8})$/)||[])[1]||''; e=e.toLowerCase();
+  /* [位置:phone-talk.js·fileKindLabel/fileCardHTML/vFileCardHTML] [文件卡类型文案与结构统一] [上传文件卡与标签文件卡共用可读中文类型名替代原始 MIME，保持紧凑清晰的副标题] [注释时间 2026-11-30 改] */
+  function fileKindLabel(n,mime){ var e=(String(n||'').match(/\.([a-zA-Z0-9]{1,8})$/)||[])[1]||''; e=e.toLowerCase();
+    if(e==='pdf') return 'PDF 文档';
+    if(/^(doc|docx|rtf|pages)$/.test(e)) return 'Word 文档';
+    if(/^(xls|xlsx|numbers)$/.test(e)) return '电子表格';
+    if(/^(ppt|pptx|key)$/.test(e)) return '演示文稿';
     if(e==='md'||e==='markdown') return 'Markdown 文档';
     if(e==='csv'||e==='tsv') return '表格数据';
     if(e==='json'||e==='yml'||e==='yaml'||e==='ini'||e==='toml') return '配置数据';
     if(e==='html'||e==='htm'||e==='xml'||e==='svg') return '网页文件';
+    if(/^(zip|rar|7z|tar|gz|tgz)$/.test(e)) return '压缩包';
+    if(/^(png|jpg|jpeg|webp|gif|heic|bmp)$/.test(e)) return '图片文件';
+    if(/^(mp3|wav|m4a|aac|ogg|flac)$/.test(e)) return '音频文件';
+    if(/^(mp4|mov|webm|mkv|avi)$/.test(e)) return '视频文件';
     if(/^(js|ts|jsx|tsx|py|css|scss|sh|bash|java|go|c|h|cpp|rs|rb|php|sql|lua|swift|kt)$/.test(e)) return '代码文件';
-    return '文本文档'; }
+    if(e==='txt'||e==='log') return '文本文档';
+    var m=String(mime||'').toLowerCase();
+    if(m.indexOf('image/')===0) return '图片文件';
+    if(m.indexOf('audio/')===0) return '音频文件';
+    if(m.indexOf('video/')===0) return '视频文件';
+    if(m.indexOf('text/')===0) return '文本文档';
+    return '文件'; }
+  function fileCardHTML(f){ var nm=String(f.name||'文件'), meta=[fileKindLabel(nm,f.mime)], sz=fmtSize(f.size); if(sz) meta.push(sz);
+    var ok=/^(https?:\/\/|\/uploads\/)/.test(String(f.url||'')), href=ok?' href="'+esc(f.url)+'" target="_blank" rel="noopener"':'';
+    return '<a class="tk-fc"'+href+'><span class="ic">'+esc(extBadge(nm))+'</span><span class="in"><b>'+esc(nm)+'</b><small>'+esc(meta.join(' · '))+'</small></span><i class="dl"><svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 11 12 15.5 16.5 11M5 19h14"/></svg></i></a>'; }
   function vFileCardHTML(f){ var kb=f.size?fmtSize(f.size):'';
-    return '<button class="tk-fc tap" type="button" data-vf="'+esc(f.key)+'"><span class="ic">'+esc(extBadge(f.name))+'</span><span class="in"><b>'+esc(f.name)+'</b><small>'+esc(vFileKind(f.name))+(kb?' · '+kb:'')+'</small></span><i class="dl"><svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 11 12 15.5 16.5 11M5 19h14"/></svg></i></button>'; }
+    return '<button class="tk-fc tap" type="button" data-vf="'+esc(f.key)+'"><span class="ic">'+esc(extBadge(f.name))+'</span><span class="in"><b>'+esc(f.name)+'</b><small>'+esc(fileKindLabel(f.name))+(kb?' · '+kb:'')+'</small></span><i class="dl"><svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 11 12 15.5 16.5 11M5 19h14"/></svg></i></button>'; }
   /* [位置:phone-talk.js·stripCT] [给用户看的正文统一剥系统标签] [10-29 #49：[elapsed:2h] 时间差标签网关落盘在消息正文里（给 AI 看），气泡/复制/朗读/分支名/通知都经本函数剥掉不显示；编辑框走 mText 原文不过这里——编辑保存 tag 原样保留] [注释时间 2026-10-29] */
   function stripCT(t){ return String(t||'').replace(/\n?<current_time>[\s\S]*?<\/current_time>/gi,'').replace(/\n?<session>[\s\S]*?<\/session>/gi,'').replace(/\n?\[elapsed:[^\]]*\]/gi,''); }
   /* 他正文里给后端看的标签（记忆、钉、唤醒、电话、星标、留纸、[push]、[DIARY]），照旧聊天页 stripInnerTags 剥掉 */
@@ -3868,7 +4163,7 @@ function mnRow(c,key,live){
       }
       if(m.role==='user'){ mImgs(m).forEach(function(u){ out.push({s:'me',img:1,url:u,raw:m}); });
         mFiles(m).forEach(function(f){ out.push({s:'me',file:f,raw:m}); });
-        var ux=crv(stripCT(mText(m))).trim(); var vm=ux.match(/^\[语音消息 (\d+)秒 #([\w-]+)\]\s*([\s\S]*)$/); if(vm) out.push({s:'me',voice:Math.max(1,+vm[1]),vid:vm[2],x:m._vp?'':(vm[3].trim()||'［无人声］'),pend:m._vp?m._vp.st:'',src:m._vp?m._vp.src:'',raw:m}); else if(ux){ var sk=[], utx=ux.replace(/<\s*sticker\b[^>]*?\bid\s*=\s*["']?([\w-]+)["']?[^>]*>/gi,function(_,id){ sk.push(id); return ''; }).trim(); if(utx) out.push({s:'me',x:utx,raw:m}); sk.forEach(function(id){ out.push({s:'me',sticker:id,raw:m}); }); } if(m._fail) out.push({k:'fail',why:m._fail.why,raw:m}); return; }
+        var ux=crv(stripCT(mText(m))).trim(); var vm=ux.match(/^\[语音消息 (\d+)秒 #([\w-]+)\]\s*([\s\S]*)$/); if(vm) out.push({s:'me',voice:Math.max(1,+vm[1]),vid:vm[2],x:m._vp?'':(vm[3].trim()||'［无人声］'),pend:m._vp?m._vp.st:'',src:m._vp?m._vp.src:'',raw:m}); else if(ux){ var sk=[], utx=ux.replace(/<\s*sticker\b[^>]*?\bid\s*=\s*["']?([\w-]+)["']?[^>]*>/gi,function(_,id){ sk.push(id); return ''; }).trim(); if(utx) out.push({s:'me',x:utx,raw:m}); sk.forEach(function(id){ out.push({s:'me',sticker:id,raw:m}); }); } if(m._checking) out.push({k:'chk',raw:m}); else if(m._fail) out.push({k:'fail',why:m._fail.why,raw:m}); return; }
       var kd=kindOf(m), cx=cardsOf(stripTags(mText(m))), tx=cx.text;
       if(kd==='silent'||kd==='diary'){ if(tx) out.push({k:'stamp',h:esc(tx.length>40?tx.slice(0,40)+'…':tx)}); return; }
       var ch=hasChain(m);
@@ -4126,13 +4421,13 @@ function mnRow(c,key,live){
   function failsSave(){
     var k=failKey(); if(!k) return;
     try{
-      var a=(LIVE.fails||[]).filter(function(m){ return m&&m.id&&m._fail; }).slice(-20).map(function(m){
-        return {id:m.id,role:m.role||'user',content:m.content,time:m.time||'',_fail:{why:(m._fail&&m._fail.why)||'',vopt:(m._fail&&m._fail.vopt)||null},_savedAt:m._savedAt||Date.now()};
+      var a=(LIVE.fails||[]).filter(function(m){ return m&&m.id&&m._fail&&!m._checking; }).slice(-20).map(function(m){
+        return {id:m.id,role:m.role||'user',content:m.content,time:m.time||'',_fail:{why:(m._fail&&m._fail.why)||'',vopt:(m._fail&&m._fail.vopt)||null,softNet:m._fail&&m._fail.softNet?1:0},_savedAt:m._savedAt||Date.now()};
       });
       if(a.length) localStorage.setItem(k,JSON.stringify(a)); else localStorage.removeItem(k);
     }catch(e){}
   }
-  function failMark(um,why,vopt){ if(!um) return; um._fail={why:why||'',vopt:vopt||null}; um._savedAt=Date.now(); if(LIVE.fails.indexOf(um)<0) LIVE.fails.push(um); failsSave(); }
+  function failMark(um,why,vopt,softNet){ if(!um) return; delete um._checking; um._fail={why:why||'',vopt:vopt||null,softNet:softNet?1:0}; um._savedAt=Date.now(); if(LIVE.fails.indexOf(um)<0) LIVE.fails.push(um); failsSave(); }
   function failClear(um){ if(!um) return; delete um._fail; LIVE.fails=(LIVE.fails||[]).filter(function(m){ return m!==um&&(!um.id||m.id!==um.id); }); failsSave(); }
   function failById(id){ if(!id) return null; var a=LIVE.raw||[]; for(var i=0;i<a.length;i++){ if(a[i]&&a[i].id===id&&a[i]._fail) return a[i]; } return null; }
   /* [位置:phone-talk.js·textFailKeep] [文本没发出去也留在会话里] [11-14：语音占着位置时点发送，原来只弹一句「语音还没处理完」、字留在输入框，一离开就没了；现在当成一条发送失败的消息插进会话，底下给「重试」，和语音一个待遇。这里只管「根本没发出请求」这种情况，真发了请求才失败的那条走 liveGen 的失败分支，同样挂 _fail（2026-11-15 改多槽）] [注释时间 2026-11-14] */
@@ -4155,15 +4450,65 @@ function mnRow(c,key,live){
   function dropPartial(){ if(!LIVE.partial) return; var p=LIVE.partial; LIVE.partial=null; LIVE.raw=LIVE.raw.filter(function(m){ return m!==p; }); }
   function partialSync(n){ var gap=[0,3000,8000,20000]; n=n||0; if(n>=gap.length||!LIVE.partial) return;
     setTimeout(function(){ if(!LIVE.partial||!win.isConnected||LIVE.busy) return; reload().catch(function(){ partialSync(n+1); }); },gap[n]); }
+  /* [位置:phone-talk.js·verifyAfterDisconnect] [网络/代理断连后向后端核对真实状态] [避免切页/切后台或 nginx 裸 502/504 时把已送达并正在生成的消息误标为发送失败；核对期保持忙碌态防重发，总超时 7 秒，首次未落盘隔 2 秒复核一次防大图上传延迟] [注释时间 2026-12-01] */
+  function verifyAfterDisconnect(um,rid,vopt,err){
+    var sid=LIVE.sid, seq=(LIVE.chkSeq=(LIVE.chkSeq||0)+1), deadline=Date.now()+7000, doneFlag=false;
+    function alive(){ return !doneFlag&&win.isConnected&&LIVE.sid===sid&&LIVE.chkSeq===seq; }
+    function finishSoft(){
+      if(!alive()) return; doneFlag=true;
+      delete um._checking; LIVE.busy=false;
+      var sw='暂未连上后台，网络恢复后会自动核对';
+      toast(sw); buzz([20,30,20]); failMark(um,sw,vopt,true); rebuild();
+    }
+    var guardT=setTimeout(finishSoft,7000);
+    function probe(attempt){
+      if(!alive()) return;
+      var left=Math.max(1200,Math.min(3500,deadline-Date.now()));
+      var pSt=P.net.req('/v1/chat/status?session_id='+encodeURIComponent(sid)+'&full=1',{headers:XC,noLogin:true,timeout:left});
+      var pHi=P.net.req('/v1/history?session_id='+encodeURIComponent(sid)+'&mode=tail&last=10',{headers:XC,noLogin:true,timeout:left});
+      Promise.all([pSt,pHi]).then(function(res){
+        if(!alive()) return;
+        var st=res[0], hist=res[1], items=(hist&&hist.items)||[];
+        var v=decideDisconnectVerdict(st,items,um&&um.id,rid);
+        if(v.verdict==='active'){
+          doneFlag=true; clearTimeout(guardT); delete um._checking;
+          LIVE.busy=true; LIVE.byStatus=true;
+          LIVE.rid=(v.status&&v.status.reply_msg_id)||rid||LIVE.rid||'';
+          ST={text:(v.status&&v.status.text)||'',reasoning:(v.status&&v.status.reasoning)||'',tools:[],parts:[],tokens:null,model:'',t0:(v.status&&(v.status.started_at||v.status.ts))||Date.now(),got:false,rec:1};
+          rebuild(); watchStatus(false,1); return;
+        }
+        if(v.verdict==='replied'){
+          doneFlag=true; clearTimeout(guardT); delete um._checking; LIVE.busy=false;
+          rebuild(); reload(); return;
+        }
+        if(v.verdict==='upstream_failed'){
+          doneFlag=true; clearTimeout(guardT); delete um._checking; LIVE.busy=false;
+          var w2=v.error?failWhy({message:v.error}):'他这次没回成，点重试再来一次';
+          toast(w2); buzz([20,30,20]); failMark(um,w2,vopt); rebuild(); return;
+        }
+        if(attempt===0&&Date.now()+2000<deadline){
+          setTimeout(function(){ probe(1); },2000); return;
+        }
+        doneFlag=true; clearTimeout(guardT); delete um._checking; LIVE.busy=false;
+        var why=failWhy(err); toast('没发出去：'+why); buzz([20,30,20]); failMark(um,why,vopt); rebuild();
+      },function(){
+        if(!alive()) return;
+        clearTimeout(guardT); finishSoft();
+      });
+    }
+    probe(0);
+  }
   function liveGen(um,anchorId,vopt){   /* vopt={version:1,edit:新内容}：显式「重新生成」/「编辑后重新生成」才传；发送、失败重试（无 vopt）不存版本，见 server.js appendRequestMessages 步骤 0 */
-    var rid=uuid(), cid=uuid(); failClear(um);
+    var rid=uuid(), cid=uuid(); failClear(um); delete um._checking;
     rbForce=true; LIVE.busy=true; LIVE.rid=rid; ST={text:'',reasoning:'',tools:[],parts:[],tokens:null,model:'',final:null,timeline:null,t0:Date.now(),got:false}; rebuild();
-    var body={stream:true,session_id:LIVE.sid,messages:LIVE.raw.filter(function(m){ return !m._partial&&!m._vp&&!m._fail; }).slice(-80).map(function(m){ return {id:m.id,role:m.role,content:m.content}; }),stream_options:{include_usage:true},client_msg_id:cid,reply_msg_id:rid,regen_anchor_id:anchorId||'',regen_version:(vopt&&vopt.version)?1:0,regen_edit_content:(vopt&&vopt.edit!=null)?vopt.edit:undefined};
-    P.net.stream('/v1/chat/completions',body,onFrame,{headers:XC}).then(function(){ done(rid); },function(e){ var s0=ST; LIVE.busy=false; ST=null; LIVE.dw=null;
-      if(s0&&(s0.text||s0.reasoning||s0.tools.length)){ toast('断了一下，去后端看看他回完没有'); keepPartial(s0,rid); rebuild(); watchStatus(); partialSync(1); }
-      else { var why=failWhy(e); toast('没发出去：'+why); buzz([20,30,20]);
+    var body={stream:true,session_id:LIVE.sid,messages:LIVE.raw.filter(function(m){ return !m._partial&&!m._vp&&!m._fail&&!m._checking; }).slice(-80).map(function(m){ return {id:m.id,role:m.role,content:m.content}; }),stream_options:{include_usage:true},client_msg_id:cid,reply_msg_id:rid,regen_anchor_id:anchorId||'',regen_version:(vopt&&vopt.version)?1:0,regen_edit_content:(vopt&&vopt.edit!=null)?vopt.edit:undefined};
+    P.net.stream('/v1/chat/completions',body,onFrame,{headers:XC}).then(function(){ done(rid); },function(e){ var s0=ST; ST=null; LIVE.dw=null;
+      if(s0&&(s0.text||s0.reasoning||s0.tools.length)){ LIVE.busy=false; toast('断了一下，去后端看看他回完没有'); keepPartial(s0,rid); rebuild(); watchStatus(); partialSync(1); return; }
+      if(isDefiniteSendFail(e)){ LIVE.busy=false; var why=failWhy(e); toast('没发出去：'+why); buzz([20,30,20]);
         if(vopt&&/压缩/.test(why)){ failClear(um); LIVE.sig=null; reload(); return; }   /* 位于已压缩区间被后端拒：本地已截断/换了新内容，重试也不会成功，直接按后端实际拉回来 */
-        failMark(um,why,vopt); rebuild(); } });   /* 不再立刻 reload：reload 会把刚才那条 user 消息按服务端实际落盘情况刷掉/保留，重试按钮要等她点 */
+        failMark(um,why,vopt); rebuild(); return; }
+      /* 切页/切后台网络断连或 nginx 裸 502/503/504：保持忙碌态与停止键，先向后端核对再下定论 */
+      um._checking=true; rebuild(); verifyAfterDisconnect(um,rid,vopt,e); });
   }
   /* [位置:phone-talk.js·failWhy] [失败原因转人话] [网络层抛出来的是「HTTP 502 {...整段 JSON}」，直接放进界面很难看；取 error 字段，取不到就留状态码] [注释时间 2026-10-21] */
   /* [位置:phone-talk.js·failWhy] [失败原因转人话] [10-23：429 时整段 JSON 截 40 字很难看。现在：取最里层的状态码和 message，认得出的转成一句话（限流 / key 不对 / 上游超时 / 没网），认不出的留原文前 60 字] [注释时间 2026-10-23] */
@@ -4429,27 +4774,32 @@ function mnRow(c,key,live){
     rebuild(); buzz(6); setTimeout(reload,1500); }
   /* 刷新 / 断线后：问 /v1/chat/status 他是不是还在回，在回就显示「输入中」+已经写出来的字，回完再拉一次历史 */
   var stT=0;
-  /* [位置:phone-talk.js·watchStatus] [续显轮询瘦身] [2026-10-29 性能批：原来生成中每 1.5s 拉一次全量快照（实测平均 86KB/次、最大 242KB，两个会话并行约 5.4MB/分钟）。现在首帧仍全量（重进续显要还原 text/parts），之后只要已有快照且 SSE 5 秒内来过帧就只拉 lite（服务端只回阶段/长度/运行中工具，约 1KB），SSE 不在才继续全量；间隔 3s、最长 5 分钟硬顶；首次进入不再重复拉一次 history（setup 刚拉过）] [注释时间 2026-10-29] */
+  /* [位置:phone-talk.js·clearByStatus/watchStatus] [续显轮询与等首字恢复] [2026-10-29 性能批瘦身；2026-12-01 改：移除 has 门槛支持 waiting 首字期恢复动画与停止键、lite 与全量同步认 in_flight、退出时显式清理 #tkLive 与 busyPaint、补 phase:failed 提示] [注释时间 2026-12-01 改] */
+  function clearByStatus(){
+    if(!LIVE.byStatus) return;
+    LIVE.busy=false; LIVE.byStatus=false; ST=null; LIVE.dw=null;
+    var lv=list.querySelector('#tkLive');
+    if(lv){ var g=lv.closest('.tk-g'); if(g) g.remove(); else lv.remove(); }
+    busyPaint();
+  }
   function watchStatus(first,noReload){ clearTimeout(stT); var n=0, t0=Date.now();
     function tick(){
       if(!win.isConnected) return;
-      if(Date.now()-t0>300000){ if(LIVE.byStatus){ LIVE.busy=false; LIVE.byStatus=false; ST=null; LIVE.dw=null; try{ reloadDelta(); }catch(_e){} } return; }   /* 5 分钟硬顶退出时把「忙」清掉，否则发送键卡在停止 */
+      if(Date.now()-t0>300000){ clearByStatus(); try{ reloadDelta(); }catch(_e){} return; }   /* 5 分钟硬顶退出时把「忙」与实时节点清掉，否则发送键卡在停止 */
       var wantFull=(n===0);
       var lite=(!wantFull)&&LIVE.byStatus&&LIVE.sseAt&&(Date.now()-LIVE.sseAt)<5000;
       P.net.req('/v1/chat/status?session_id='+encodeURIComponent(LIVE.sid)+(wantFull?'&full=1':(lite?'&lite=1':'')),{headers:XC,noLogin:true}).then(function(j){
-        /* 1021：服务端现在会续租（正文/思考/工具事件都刷新 ts）并由回收者把过期的标成 aborted 终态（j.aborted）。
-           回收者还在试运行期间，首次进入仍用与回收阈值同口径的 45 秒兜底，免得撞上没收尾的陈旧快照；
-           进入「他在回复」之后的后续轮询保持 120 秒，长工具调用/长思考不闪。真回收打开并观察无误判后，这层兜底可删。 */
-        var fresh=!j||!j.ts||(Date.now()-j.ts)<(first&&!LIVE.byStatus?45000:120000);
-        if(j&&j.aborted) j={active:false,done:true};
+        var activeNow=isStatusActive(j,first,LIVE.byStatus);
+        if(j&&j.aborted) j={active:false,done:true,aborted:true};
         /* lite：只维护阶段。正文/思考/工具靠 SSE 增量，不覆写 ST（省掉每次几百 KB 的 parse + 对象重建） */
         if(lite){
-          if(j&&j.active&&!j.done&&fresh){ if(++n<200) stT=setTimeout(tick,3000); return; }
-          if(LIVE.byStatus){ LIVE.busy=false; LIVE.byStatus=false; ST=null; LIVE.dw=null; }
+          if(activeNow){ if(++n<200) stT=setTimeout(tick,3000); return; }
+          var wasByL=LIVE.byStatus; clearByStatus();
+          if(j&&j.done&&j.phase==='failed'&&wasByL){ toast('他这次没回成'+(j.error?'：'+failWhy({message:j.error}):'，点重试再来一次')); }
           if(j&&j.done) reloadDelta(); return;
         }
-        var has=j&&(j.text||j.reasoning||(j.tools&&j.tools.length));
-        if(j&&j.active&&!j.done&&fresh&&(has||LIVE.byStatus)){ if(!LIVE.busy){ var hadPartial=!!LIVE.partial; dropPartial(); LIVE.busy=true; LIVE.byStatus=true; LIVE.rid=(j.reply_msg_id||LIVE.rid||''); ST={text:'',reasoning:'',tools:[],parts:[],tokens:null,model:'',t0:j.ts||Date.now(),got:false,rec:1}; if(hadPartial) rebuild(); }
+        if(activeNow){
+          if(!LIVE.busy){ var hadPartial=!!LIVE.partial; dropPartial(); LIVE.busy=true; LIVE.byStatus=true; LIVE.rid=(j.reply_msg_id||LIVE.rid||''); ST={text:'',reasoning:'',tools:[],parts:[],tokens:null,model:'',t0:j.started_at||j.ts||Date.now(),got:false,rec:1}; if(hadPartial) rebuild(); else busyPaint(); }
           if(LIVE.byStatus&&ST){ ST.text=j.text||''; ST.reasoning=j.reasoning||'';
             ST.tools=(j.tools||[]).map(function(x){ return {id:x.id,name:x.name,args:x.args,result:x.result,error:x.error,st:x.status==='running'?'run':x.error?'fail':'done'}; });
             /* [位置:phone-talk.js·watchStatus ST.parts] [重进续显按到达顺序还原] [用户 1025：生成中退出重进时，status 以前只给平铺 text/reasoning/tools，前端只能兜底成「思考整段在前、工具一排、正文垫底」，和实时排版对不上；服务端现在带 parts（快照按到达顺序记），按它重建：工具节点按 id 对回 ST.tools 下标（tools map 因此补了 id，与实时路径 tool_start 同构）；对不上 id 的工具节点丢弃，ST.parts 为空仍走原兜底] [注释时间 2026-10-25] */
@@ -4461,8 +4811,8 @@ function mnRow(c,key,live){
             /* [位置:phone-talk.js·watchStatus tick 续显刷新] [生成中重进的就地对账] [原来每个 tick 都 rebuildSoon 整页重画：重进续显路径每 1.5 秒整页重建一次（实时路径没有这毛病），重画打断手指滚动、上方图片反复重载把视口往上顶，表现为「重进后无法滚动、一直弹回顶」；现在实时区已在页面上就走 liveFrame（与实时帧同一条就地对账路），不在（首画）才 rebuildSoon] [注释时间 2026-10-27] */
             liveFrame(); }
           if(++n<200) stT=setTimeout(tick,3000); return; }
-        if(LIVE.byStatus){ LIVE.busy=false; LIVE.byStatus=false; ST=null; LIVE.dw=null; }
-        if(j&&j.active&&!j.done&&fresh&&++n<200){ stT=setTimeout(tick,3000); return; }
+        var wasBy=LIVE.byStatus; clearByStatus();
+        if(j&&j.done&&j.phase==='failed'&&wasBy){ toast('他这次没回成'+(j.error?'：'+failWhy({message:j.error}):'，点重试再来一次')); }
         if(!(noReload&&first)&&(!first||(j&&j.done))) reload();
       },function(){
         /* [位置:phone-talk.js·watchStatus 请求失败] [查不到状态不等于空闲] [11-13 审查：原来请求一失败就清 busy，发送键从「停止」切回「发送」，用户会以为他没在回而重复发；现在首次失败仍然 reload 一次（拉开页面就断网的情况），之后保持现状、3 秒后重试，真收尾靠 SSE/下一次 tick 确认] [注释时间 2026-11-13] */
@@ -5114,10 +5464,12 @@ function mnRow(c,key,live){
             /* [位置:phone-talk.js·SSE model_fallback] [会话设的模型用不了、后台回退到默认] [以前只写后台日志，聊天页看不出来；现在弹提示说清设的是什么、实际用什么、为什么] [注释时间 2026-10-22] */
             if(d&&d.type==='model_fallback'&&d.text){ toast(d.text); buzz([20,40,20]); } };
         }
-        /* [位置:phone-talk.js·SSE 生命周期] [切后台断开] [2026-10-29 性能批：原先切后台也保持长连接，服务端每 25s 心跳持续唤醒基带；现在 hidden 立即关，回前台重连并补一次续显对账（status 全量 + history after）] [注释时间 2026-10-29] */
-        function esVis(){ if(!win.isConnected){ document.removeEventListener('visibilitychange',esVis); return; } if(document.hidden){ esClose(); } else { esOpen(); watchStatus(true); markChatSeen(); reloadDelta(); } }
-        esOpen(); document.addEventListener('visibilitychange',esVis);
-        var chk=setInterval(function(){ if(!win.isConnected){ esClose(); clearInterval(chk); clearTimeout(stT); document.removeEventListener('visibilitychange',esVis); } },4000); }catch(e){} },
+        /* [位置:phone-talk.js·SSE 生命周期与软失败复核] [切后台断开、回前台/恢复联网自动复核] [2026-10-29 性能批：切后台立即关 SSE，回前台重连并补对账；2026-12-01 补：有 softNet 软失败时回前台或恢复联网走完整 reload 自动去重清理已落盘消息] [注释时间 2026-12-01 改] */
+        function hasSoftFail(){ return (LIVE.fails||[]).some(function(m){ return m&&m._fail&&m._fail.softNet; }); }
+        function esVis(){ if(!win.isConnected){ document.removeEventListener('visibilitychange',esVis); return; } if(document.hidden){ esClose(); } else { esOpen(); watchStatus(true); markChatSeen(); if(hasSoftFail()) reload(); else reloadDelta(); } }
+        function onNetOnline(){ if(!win.isConnected){ window.removeEventListener('online',onNetOnline); return; } if(hasSoftFail()){ watchStatus(true); reload(); } }
+        esOpen(); document.addEventListener('visibilitychange',esVis); window.addEventListener('online',onNetOnline);
+        var chk=setInterval(function(){ if(!win.isConnected){ esClose(); clearInterval(chk); clearTimeout(stT); document.removeEventListener('visibilitychange',esVis); window.removeEventListener('online',onNetOnline); } },4000); }catch(e){} },
       function(){ if(LD){ LD.done(); LD=null; } if((LIVE.fails||[]).length){ (LIVE.fails||[]).forEach(function(m){ if(m&&LIVE.raw.indexOf(m)<0) LIVE.raw.push(m); }); rbForce=true; rebuild(); } toast('没连上后台'); });
   }
 

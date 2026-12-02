@@ -199,67 +199,139 @@ def _gateway(method, path, params=None, body=None, timeout=15):
         return {"ok": False, "error": "调网关失败：%s" % e}
 
 
+# [位置:vision_tools.py·subagent 原子工具拆解] [拆为 subagent_run/report/log/stop 并透传 model 与 parent_session] [未出报告时自动附运行状态，保留旧 subagent 进 _LEGACY_TOOLS] [注释时间 2026-12-01]
+def tool_subagent_run(args):
+    a = args or {}
+    t = str(a.get("task") or "").strip()
+    if not t:
+        return {"ok": False, "error": "缺少 task（任务提示词）"}
+    body = {"task": t, "parent_session": str(a.get("session_id") or a.get("parent_session") or "").strip()}
+    sid = str(a.get("subagent_id") or "").strip()
+    if sid:
+        body["session_id"] = sid
+    preset = str(a.get("preset") or "").strip()
+    if preset:
+        body["preset"] = preset
+    model = str(a.get("model") or "").strip()
+    if model:
+        body["model"] = model
+    r = _gateway("POST", "/internal/subagent/start", body=body, timeout=60)
+    if isinstance(r, dict) and r.get("ok"):
+        return {"ok": True, "subagent_id": r.get("subagent_id")}
+    return r
+
+
+def tool_subagent_report(args):
+    a = args or {}
+    sid = str(a.get("subagent_id") or "").strip()
+    if not sid:
+        return {"ok": False, "error": "缺少 subagent_id"}
+    r = _gateway("GET", "/internal/subagent/report", params={"session_id": sid, "tag": str(a.get("tag") or "").strip()})
+    if isinstance(r, dict) and not r.get("ok"):
+        st = _gateway("GET", "/internal/subagent/status", params={"session_id": sid})
+        if isinstance(st, dict) and st.get("ok") and st.get("status") is not None:
+            r = dict(r)
+            r["status"] = st.get("status")
+    return r
+
+
+def tool_subagent_log(args):
+    a = args or {}
+    sid = str(a.get("subagent_id") or "").strip()
+    if not sid:
+        return {"ok": False, "error": "缺少 subagent_id"}
+    params = {"session_id": sid, "start_line": int(a.get("start_line") or 1)}
+    if int(a.get("end_line") or 0) > 0:
+        params["end_line"] = int(a.get("end_line"))
+    r = _gateway("GET", "/internal/subagent/log", params=params)
+    if isinstance(r, dict) and r.get("ok"):
+        return {k: v for k, v in r.items() if k not in ("subagent_id", "range")}
+    return r
+
+
+def tool_subagent_stop(args):
+    a = args or {}
+    sid = str(a.get("subagent_id") or "").strip()
+    if not sid:
+        return {"ok": False, "error": "缺少 subagent_id"}
+    return _gateway("POST", "/internal/subagent/stop", body={"session_id": sid})
+
+
 def tool_subagent(args):
-    act = str(args.get("action") or "").strip()
-    sid = str(args.get("subagent_id") or "").strip()
+    a = args or {}
+    act = str(a.get("action") or "").strip().lower()
     if act == "run":
-        t = str(args.get("task") or "").strip()
-        if not t:
-            return {"ok": False, "error": "缺少 task（任务提示词）"}
-        body = {"task": t, "parent_session": ""}
-        if sid: body["session_id"] = sid
-        if str(args.get("preset") or "").strip(): body["preset"] = str(args["preset"]).strip()
-        r = _gateway("POST", "/internal/subagent/start", body=body, timeout=60)
-        # [位置:vision_tools.py·subagent run 返回] [批3精简（11-05）：model/status/reused/hint 对派活的 AI 无增量信息，只留 ok+subagent_id] [注释时间 2026-11-05]
-        if isinstance(r, dict) and r.get("ok"):
-            return {"ok": True, "subagent_id": r.get("subagent_id")}
-        return r
+        return tool_subagent_run(a)
     if act == "report":
-        return _gateway("GET", "/internal/subagent/report", params={"session_id": sid, "tag": str(args.get("tag") or "").strip()})
+        return tool_subagent_report(a)
     if act == "log":
-        params = {"session_id": sid, "start_line": int(args.get("start_line") or 0)}
-        if int(args.get("end_line") or 0) > 0: params["end_line"] = int(args["end_line"])
-        r = _gateway("GET", "/internal/subagent/log", params=params)
-        # [位置:vision_tools.py·subagent log 返回] [批3精简（11-05）：subagent_id/range 是入参回显砍；status/total/items/has_more/hint 保留] [注释时间 2026-11-05]
-        if isinstance(r, dict) and r.get("ok"):
-            return {k: v for k, v in r.items() if k not in ("subagent_id", "range")}
-        return r
-    return {"ok": False, "error": "action 只支持 run / report / log"}
+        return tool_subagent_log(a)
+    if act == "stop":
+        return tool_subagent_stop(a)
+    if act == "status":
+        sid = str(a.get("subagent_id") or "").strip()
+        return _gateway("GET", "/internal/subagent/status", params={"session_id": sid} if sid else None)
+    return {"ok": False, "error": "action 只支持 run / report / log / stop / status"}
 
 
-SCREENSHOT_DESC = "给网页截图并直接返回图片，图前附一行页面信息（实际网址、主题、视口；失败时附实际停留的网址）。url：http(s) 地址，或服务器上的文件路径（项目目录 / tmp 下）。默认手机尺寸 390x844；width/height 即视口也是截图尺寸，想省上下文就小一点或只截 selector。dark=true 只改浏览器的系统深色偏好，本站日夜不听它：截小手机白天/夜晚用 local_storage={\"ph_appear\":\"day\"} 或 {\"ph_appear\":\"night\"}，也可用它预置其它本地状态（返回只列键名，不列值）。click=依次点击的 CSS 选择器列表（先点开菜单/弹窗再截）；selector 只截某个元素；full_page 截整页长图；scale 1~2（2=高清，图更大）；wait_ms 等待毫秒。本站页面自动带登录态并自动解开锁屏，直接截到登录后的样子；auth=false 截未登录的样子，unlock=false 截锁屏本身。"
-VIEW_IMAGE_DESC = "看服务器上的本地图片（png/jpg/gif/webp；项目目录 / tmp 下）并直接返回图片。max_width / max_height 是返回图的最大宽高（默认 1280 / 2400），超过就等比缩小；想看清细节调大，想省上下文调小。"
-SUBAGENT_DESC = "派子智能体干杂活（用「新建会话预设」开的独立会话，人设/模型/工具在预设里配，默认预设「子会话」；不占你的上下文）。run：task 必填（写清楚要干什么，并交代不可重启网关）；subagent_id 可选（传=续用那个子会话，不传=新建）；preset 可选（新建时用哪个预设，缺省「子会话」）；立刻返回任务 id，不等待。子智能体较慢，派完用 wake 定个几分钟后的唤醒，到点再 report。report：subagent_id 必填；tag 可选（缺省=最新一份 report_NN，也可填 report_02）；没找到=还未完成。log：subagent_id + start_line 必填（从 1 起），end_line 可选（缺省=start_line+39）；内容是 AI 正文全文与每次工具调用（名+完整参数，出错附错误信息），不含工具结果与思考；长内容按约 1800 字切块。你和子智能体都禁止重启网关，需要重启在报告里说明，由用户决定。"
+SCREENSHOT_DESC = "截取网页图片并附一行页面信息。支持 http(s) 或项目/tmp 路径，默认 390x844 自动带登录态与解锁；切本站日夜用 local_storage={\"ph_appear\":\"day\"|\"night\"}。"
+VIEW_IMAGE_DESC = "查看服务器本地图片（png/jpg/gif/webp，限项目目录或 /tmp），超限时按 max_width/max_height 等比缩小。"
+SUBAGENT_RUN_DESC = "派子智能体在独立会话后台执行任务（立刻返回 subagent_id，不等待；可配合 wake 到点取报告）。禁止重启网关。"
+SUBAGENT_REPORT_DESC = "获取子智能体报告（默认最新一份 report_NN）；未完成时自动附带当前运行状态。"
+SUBAGENT_LOG_DESC = "按行号分段查看子智能体执行过程记录（AI 正文与工具调用）。"
+SUBAGENT_STOP_DESC = "终止正在运行的子智能体任务。"
 
 SCHEMAS = {
     "screenshot": {"type": "object", "properties": {
-        "url": {"type": "string", "description": "http(s):// 地址，或服务器上的文件路径"},
-        "width": {"type": "integer", "description": "视口宽，默认 390"}, "height": {"type": "integer", "description": "视口高，默认 844"},
-        "full_page": {"type": "boolean", "description": "截整页长图"}, "dark": {"type": "boolean", "description": "只改浏览器系统深色偏好；本站日夜用 local_storage 的 ph_appear"},
+        "url": {"type": "string", "description": "http(s):// 地址或本地文件路径"},
+        "width": {"type": "integer", "description": "视口宽，默认 390"},
+        "height": {"type": "integer", "description": "视口高，默认 844"},
+        "full_page": {"type": "boolean", "description": "截整页长图"},
+        "dark": {"type": "boolean", "description": "浏览器系统深色偏好（本站日夜用 local_storage）"},
         "wait_ms": {"type": "integer", "description": "加载后等待毫秒，默认 800"},
         "click": {"type": "array", "items": {"type": "string"}, "description": "依次点击的 CSS 选择器"},
-        "selector": {"type": "string", "description": "只截这个元素"}, "scale": {"type": "number", "description": "1~2，默认 1"},
-        "auth": {"type": "boolean", "description": "本站页面自动带登录态，默认 true；false 截未登录的样子"},
-        "unlock": {"type": "boolean", "description": "自动解开小手机锁屏，默认 true；false 截锁屏本身"},
-        "local_storage": {"type": "object", "description": "截图前注入页面 localStorage 的键值（如 {\"ph_appear\":\"night\"} 切夜间）；在页面脚本执行前写入，只回显键名不回显值"}},
-        "required": ["url"]},
+        "selector": {"type": "string", "description": "只截指定元素"},
+        "scale": {"type": "number", "description": "1~2，默认 1"},
+        "auth": {"type": "boolean", "description": "本站自动登录态，默认 true"},
+        "unlock": {"type": "boolean", "description": "自动解开锁屏，默认 true"},
+        "local_storage": {"type": "object", "description": "页面脚本前注入的 localStorage 键值"}
+    }, "required": ["url"]},
     "view_image": {"type": "object", "properties": {
-        "path": {"type": "string", "description": "图片的服务器路径"},
-        "max_width": {"type": "integer", "description": "最大宽，默认 1280"}, "max_height": {"type": "integer", "description": "最大高，默认 2400"}},
-        "required": ["path"]},
-    "subagent": {"type": "object", "properties": {
-        "action": {"type": "string", "enum": ["run", "report", "log"], "description": "run=派活；report=取报告；log=看过程记录"},
-        "task": {"type": "string", "description": "run：任务提示词"},
-        "subagent_id": {"type": "string", "description": "run：续用的子会话；report / log：目标子会话"},
-        "preset": {"type": "string", "description": "run：新建时用的预设名，缺省「子会话」"},
-        "tag": {"type": "string", "description": "report：报告标签（如 report_02），缺省=最新"},
-        "start_line": {"type": "integer", "description": "log：起始记录序号（从 1 起）"},
-        "end_line": {"type": "integer", "description": "log：结束记录序号，缺省 start_line+39"}},
-        "required": ["action"]},
+        "path": {"type": "string", "description": "本地图片路径"},
+        "max_width": {"type": "integer", "description": "最大宽，默认 1280"},
+        "max_height": {"type": "integer", "description": "最大高，默认 2400"}
+    }, "required": ["path"]},
+    "subagent_run": {"type": "object", "properties": {
+        "task": {"type": "string", "description": "任务说明（写清目标，并交代不可重启网关）"},
+        "subagent_id": {"type": "string", "description": "可选：续用已有子会话 ID，不传则新建"},
+        "preset": {"type": "string", "description": "可选：预设名，默认「子会话」"},
+        "model": {"type": "string", "description": "可选：覆盖本次任务模型名"}
+    }, "required": ["task"]},
+    "subagent_report": {"type": "object", "properties": {
+        "subagent_id": {"type": "string", "description": "子智能体 ID"},
+        "tag": {"type": "string", "description": "可选：指定旧报告标签如 report_02，默认最新"}
+    }, "required": ["subagent_id"]},
+    "subagent_log": {"type": "object", "properties": {
+        "subagent_id": {"type": "string", "description": "子智能体 ID"},
+        "start_line": {"type": "integer", "description": "起始序号（从 1 起）"},
+        "end_line": {"type": "integer", "description": "可选：结束序号，默认 start_line+39"}
+    }, "required": ["subagent_id", "start_line"]},
+    "subagent_stop": {"type": "object", "properties": {
+        "subagent_id": {"type": "string", "description": "要终止的子智能体 ID"}
+    }, "required": ["subagent_id"]},
 }
 
 
-def register(TOOLS):
+def register(TOOLS, LEGACY=None):
     TOOLS["screenshot"] = {"description": SCREENSHOT_DESC, "inputSchema": SCHEMAS["screenshot"], "handler": tool_screenshot}
     TOOLS["view_image"] = {"description": VIEW_IMAGE_DESC, "inputSchema": SCHEMAS["view_image"], "handler": tool_view_image}
-    TOOLS["subagent"] = {"description": SUBAGENT_DESC, "inputSchema": SCHEMAS["subagent"], "handler": tool_subagent}
+    TOOLS["subagent_run"] = {"description": SUBAGENT_RUN_DESC, "inputSchema": SCHEMAS["subagent_run"], "handler": tool_subagent_run}
+    TOOLS["subagent_report"] = {"description": SUBAGENT_REPORT_DESC, "inputSchema": SCHEMAS["subagent_report"], "handler": tool_subagent_report}
+    TOOLS["subagent_log"] = {"description": SUBAGENT_LOG_DESC, "inputSchema": SCHEMAS["subagent_log"], "handler": tool_subagent_log}
+    TOOLS["subagent_stop"] = {"description": SUBAGENT_STOP_DESC, "inputSchema": SCHEMAS["subagent_stop"], "handler": tool_subagent_stop}
+    if isinstance(LEGACY, dict):
+        LEGACY["subagent"] = {
+            "description": "（已拆分为 subagent_run/report/log/stop，此为旧名兜底入口）",
+            "inputSchema": {"type": "object", "properties": {}},
+            "handler": tool_subagent,
+        }

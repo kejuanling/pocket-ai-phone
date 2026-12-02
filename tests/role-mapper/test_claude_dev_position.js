@@ -60,12 +60,27 @@ ok(out[1].role === 'user' && out[1].content === '她好', '真实 user 消息不
 });
 ok(out[2].role === 'assistant', 'assistant 不动');
 
-// default 出口不受影响：developer 原位转 system（旧行为）
+// default 出口（2026-11-30 统一口径）：头部 developer 并入首条 system，对话中 developer 原位转 user + 前缀
 const d = mapMessagesForProvider('default', msgs);
-ok(d.length === 9, 'default 条数不变');
-ok(d[1].role === 'system' && d[1].content === '头部注入块A（永久上下文）', 'default：developer 原位转 system（旧口径）');
-ok(d[5].role === 'system' && d[5].content === WAKE, 'default：唤醒块仍在原位（转 system，旧行为）');
-ok(d.every(m => m._fromDeveloper === undefined), 'default 不带转换标记');
+ok(d.length === 7, 'default：消息条数 9→7（头部 developer 并入 system）');
+ok(d[0].role === 'system' && d[0].content.indexOf('人设正文') >= 0 && d[0].content.indexOf('头部注入块A') >= 0, 'default：system=人设+头部注入块');
+ok(d[3].role === 'user' && d[3].content === '[系统唤醒] ' + WAKE + '\n\n', 'default：中段唤醒块原位转 user + [系统唤醒] 前缀');
+ok(d[4].role === 'user' && d[4].content === '[系统回执] ' + RCV + '\n\n', 'default：中段回执原位转 user + [系统回执] 前缀');
+ok(d[5].role === 'user' && d[5].content === '[系统消息] ' + OTHER + '\n\n', 'default：其余中段 developer 原位转 user + [系统消息] 前缀');
+ok(d[3]._fromDeveloper === true && d[4]._fromDeveloper === true && d[5]._fromDeveloper === true, 'default：转换消息带 _fromDeveloper 标记');
+ok(d[1].role === 'user' && d[1]._fromDeveloper === undefined, 'default：真实 user 不带转换标记');
+
+// 动态注入（世界书 <dynamic_injection> 与日记召回 ## Possibly Relevant Memories）在 default 下同样原位转 user
+const dynOut = mapMessagesForProvider('default', [
+  { role: 'system', content: '人设' },
+  { role: 'user', content: '你好' },
+  { role: 'assistant', content: '在呢' },
+  { role: 'developer', content: '## Possibly Relevant Memories\n2026-11-06 日记片段' },
+  { role: 'developer', content: '<dynamic_injection>\n### 规则\n保持口语化\n</dynamic_injection>' },
+  { role: 'user', content: '今天喝奶茶' },
+]);
+ok(dynOut[3].role === 'user' && dynOut[3].content.indexOf('[系统消息] ## Possibly Relevant Memories') === 0 && dynOut[3]._fromDeveloper === true, 'default：日记/记忆动态召回原位转 user');
+ok(dynOut[4].role === 'user' && dynOut[4].content.indexOf('[系统消息] <dynamic_injection>') === 0 && dynOut[4]._fromDeveloper === true, 'default：世界书动态注入原位转 user');
 
 // gemini 出口与 claude 同款（2026-11-12 产品确定）：对话中 developer 原位转 user + 前缀
 const g = mapMessagesForProvider('gemini', msgs);
@@ -152,9 +167,10 @@ ok(gDrop[2].role === 'assistant' && gDrop[2].reasoning === undefined && gDrop[2]
 ok(gDrop[3].role === 'assistant' && gDrop[3].reasoning_content === undefined, 'grok：dropHistReasoning 不再补空串');
 ok(gDrop[4].role === 'user' && gDrop[4].content.indexOf('[系统唤醒] ') === 0, 'grok：dropHistReasoning 不改变中段唤醒块转 user');
 const dThink = mapMessagesForProvider('default', thinkMsgs);
-ok(dThink[4].role === 'system' && dThink[4].content === WAKE, 'default 不回归：唤醒块仍原位转 system');
+ok(dThink[2].role === 'assistant' && dThink[2].reasoning_content === '旧字段思考', 'default：保留 assistant.reasoning_content 归一');
+ok(dThink[4].role === 'user' && dThink[4].content.indexOf('[系统唤醒] ') === 0, 'default：中段唤醒块原位转 user');
 
-// 端到端：grok 映射 + Responses 转换后，中段唤醒块不进 instructions，以 user 形态留在 input 原位
+// 端到端：grok/default 映射 + Responses 转换后，中段唤醒块不进 instructions，以 user 形态留在 input 原位
 const gr = require('../../lib/grok-responses');
 const grokWakeShape = [
   { role: 'system', content: '人设正文' },
@@ -169,8 +185,8 @@ ok(typeof grokReq.instructions === 'string' && grokReq.instructions.indexOf('人
 ok(grokReq.instructions.indexOf('这是一次系统唤醒') < 0 && grokReq.instructions.indexOf('[系统唤醒]') < 0, 'grok Responses：instructions 不含中段唤醒块');
 ok(lastIn && lastIn.role === 'user' && typeof lastIn.content === 'string' && lastIn.content.indexOf('[系统唤醒] ') === 0 && lastIn.content.indexOf('这是一次系统唤醒') >= 0, 'grok Responses：input 末条是带 [系统唤醒] 前缀的 user');
 const defWakeReq = gr.toResponsesRequest({ model: 'grok-4.7', messages: mapMessagesForProvider('default', grokWakeShape) }, 'grok-4.7');
-ok(typeof defWakeReq.instructions === 'string' && defWakeReq.instructions.indexOf('这是一次系统唤醒') >= 0, '对照：default 映射下 Responses 仍会把中段唤醒抽进 instructions');
+ok(typeof defWakeReq.instructions === 'string' && defWakeReq.instructions.indexOf('这是一次系统唤醒') < 0, 'default 映射下 Responses 同样不再把中段唤醒抽进 instructions');
 const defLast = (defWakeReq.input || [])[defWakeReq.input.length - 1];
-ok(!(defLast && defLast.role === 'user' && String(defLast.content || '').indexOf('[系统唤醒]') >= 0), '对照：default 的 input 末条不是 [系统唤醒] user');
+ok(defLast && defLast.role === 'user' && String(defLast.content || '').indexOf('[系统唤醒]') === 0, 'default 的 input 末条也是 [系统唤醒] user');
 
 console.log(process.exitCode ? '存在失败项' : '全部通过');

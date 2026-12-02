@@ -31,6 +31,8 @@ import hmac
 import json
 import os
 import re
+import difflib
+import shutil
 import stat
 import struct
 import subprocess
@@ -77,12 +79,14 @@ DENY_WRITE_ROOTS = [Path(p).resolve() for p in CONFIG.get("deny_write_dirs", [])
 #   3) write_file 拒绝写入带脱敏标记的内容，防止把脱敏后的读取结果整份写回、抹掉真密钥。
 # 边界：run_command 是 root 的 shell，脱敏只挡「不小心读到」，挡不住有意绕过；要硬隔离需让本服务降权运行。
 # 新增 / 轮换 MCP 密钥：用 ${PROJECT_ROOT}/scripts/migrate_mcp_secrets.py（见 docs/密钥管理说明.md）。
-DENY_READ_ROOTS = [Path(p).resolve() for p in (
-    ["/etc/dylan-heartbeat", "/root/oauth", "/root/.ssh", "/root/.git-credentials", "/root/.netrc",
-     "/root/.aws", "/root/.aliyun", "/root/.docker", "/root/.gnupg", "/etc/shadow", "/etc/gshadow",
-     os.path.join(PROJECT_ROOT, ".ssh"), str(BASE_DIR / "config.json")]
-    + list(CONFIG.get("deny_read_dirs", []))
-)]
+_DENY_READ_RAW = [
+    "/etc/dylan-heartbeat", "/root/oauth", "/root/.ssh", "/root/.git-credentials", "/root/.netrc",
+    "/root/.aws", "/root/.aliyun", "/root/.docker", "/root/.gnupg", "/etc/shadow", "/etc/gshadow",
+    os.path.join(PROJECT_ROOT, ".ssh"), str(BASE_DIR / "config.json"),
+] + list(CONFIG.get("deny_read_dirs", []))
+DENY_READ_ROOTS = [Path(p).resolve() for p in _DENY_READ_RAW]
+# run_command 字面子串拦截同时覆盖真实路径与旧软链接前缀，防止软链接绕过
+DENY_CMD_PATTERNS = list(dict.fromkeys([str(p) for p in DENY_READ_ROOTS] + [str(p) for p in _DENY_READ_RAW]))
 
 # 标记在运行时拼出来，源码里不出现完整字面量——否则「含标记即拒写」会连改本文件自己也拦住。
 REDACT_MARK = "\u00ab" + "已脱敏"
@@ -389,28 +393,154 @@ def list_dir(path: str, depth: int = 1, show_hidden: bool = False, max_entries: 
         lines.append(f'…已达到 max_entries={max_entries} 条上限；可缩小 depth 或指定更具体的 path。')
     return _truncate('\n'.join(lines))
 
+# [位置:mcp_server.py·find_files] [智能文件查找] [支持相对路径自动补全、无通配符子串匹配、未命中时返回可能相关的路径] [注释时间 2026-12-01]
+_FIND_BASE_CANDIDATES = (
+    Path(PROJECT_ROOT),
+    Path("/root/workspace"),
+    Path("/opt"),
+)
+
+
+def _find_resolve_target(path: str):
+    """解析 find_files 的搜索起点：支持绝对路径与相对路径（依次按项目根补全）。返回 (target_Path, note)。"""
+    raw = (path or "").strip() or PROJECT_ROOT
+    p = Path(raw).expanduser()
+    if p.is_absolute():
+        return _safe_resolve(str(p)), ""
+    norm = raw.lstrip("./")
+    for base in _FIND_BASE_CANDIDATES:
+        cand = base / norm
+        try:
+            resolved = _safe_resolve(str(cand))
+        except Exception:
+            continue
+        if resolved.exists():
+            return resolved, f"（相对路径 '{raw}' 已自动补全为 {resolved}）"
+    fallback = _safe_resolve(str(Path(PROJECT_ROOT) / norm))
+    return fallback, f"（相对路径 '{raw}' 按项目根解析为 {fallback}）"
+
+
+def _find_fuzzy_suggestions(raw_pattern: str, search_roots: list, skip_dirs: set, is_backup_fn,
+                            include_hidden: bool, include_backups: bool, limit: int = 10) -> list:
+    """在候选根目录里做宽松模糊匹配，返回最可能相关的路径列表。"""
+    cleaned = re.sub(r"[*?\[\]]+", " ", raw_pattern or "").strip()
+    tokens = [t.casefold() for t in re.split(r"[\s/_.-]+", cleaned) if len(t) >= 2]
+    needle = cleaned.casefold()
+    scored = []
+    seen = set()
+    scanned = 0
+    for root in search_roots:
+        if not root or not root.exists() or root.is_file():
+            continue
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            current = Path(dirpath)
+            dirnames[:] = sorted(
+                d for d in dirnames
+                if (include_hidden or not d.startswith("."))
+                and d not in skip_dirs
+                and (include_backups or not is_backup_fn(d))
+                and not (current / d).is_symlink()
+            )
+            for name, is_dir in [(d, True) for d in dirnames] + [(fn, False) for fn in filenames]:
+                if not include_hidden and name.startswith("."):
+                    continue
+                if not include_backups and is_backup_fn(name):
+                    continue
+                scanned += 1
+                if scanned > 15000:
+                    break
+                p = current / name
+                if p.is_symlink() or _is_denied_read(p):
+                    continue
+                p_str = str(p)
+                if p_str in seen:
+                    continue
+                name_low = name.casefold()
+                score = 0.0
+                if needle and needle in name_low:
+                    score = 100.0 + (10.0 if name_low.startswith(needle) else 0.0)
+                elif tokens:
+                    hit_cnt = sum(1 for t in tokens if t in name_low)
+                    if hit_cnt > 0:
+                        score = 40.0 * (hit_cnt / len(tokens)) + hit_cnt * 5.0
+                if score == 0.0 and needle:
+                    ratio = difflib.SequenceMatcher(None, needle, name_low).ratio()
+                    if ratio >= 0.45:
+                        score = ratio * 35.0
+                if score > 0:
+                    seen.add(p_str)
+                    scored.append((score, is_dir, p))
+            if scanned > 15000:
+                break
+    scored.sort(key=lambda item: (item[0], not item[1], -len(str(item[2]))), reverse=True)
+    out = []
+    for _, is_dir, p in scored[:limit]:
+        if is_dir:
+            out.append(f"[DIR]  {p}/")
+        else:
+            try:
+                sz = _fmt_size(p.stat(follow_symlinks=False).st_size)
+                out.append(f"[FILE] {p} ({sz})")
+            except OSError:
+                out.append(f"[FILE] {p}")
+    return out
+
+
 @mcp.tool()
 def find_files(pattern: str, path: str = PROJECT_ROOT, max_results: int = 100,
                include_hidden: bool = False, include_backups: bool = False) -> str:
-    """按文件名或通配符查找文件/目录，不搜索文件内容。默认跳过依赖、缓存和备份；返回路径、类型、大小。"""
-    target = _safe_resolve(path)
-    if not target.exists():
-        return f"错误: 路径不存在: {target}"
-    try:
-        matcher = re.compile(fnmatch.translate(pattern), re.IGNORECASE)
-    except re.error as e:
-        return f"文件名模式错误: {e}"
-    max_results = max(1, min(int(max_results), 500))
+    """按文件名或通配符查找文件/目录（不搜正文）。支持绝对路径或相对路径（自动按项目根补全）；pattern 不带通配符时自动按子串模糊匹配；若路径不存在或未找到，会附带返回可能相关的候选路径。"""
     skip_dirs = {
         ".git", "node_modules", "__pycache__", ".venv", "venv", "env",
         "site-packages", ".cache", ".pytest_cache", ".mypy_cache", ".ruff_cache",
-        ".next", "coverage", "dist", "build"
+        ".next", "coverage", "dist", "build", "mcp_env",
     }
     def is_backup(name: str) -> bool:
         n = name.casefold()
-        return (n.startswith(("backup_", "backup-", "archive_", "recovery_"))
+        return (n in ("备份", "归档", "archives", "backup", "backups")
+                or n.startswith(("backup_", "backup-", "archive_", "recovery_"))
                 or n.endswith((".bak", ".old", ".orig", ".swp", "~", ".tar.gz", ".zip"))
                 or ".bak-" in n or ".bak." in n)
+
+    try:
+        target, path_note = _find_resolve_target(path)
+    except Exception as e:
+        return f"错误: {e}"
+
+    if not target.exists():
+        probe_roots = []
+        anc = target.parent
+        while anc != anc.parent and not anc.exists():
+            anc = anc.parent
+        if anc.exists() and anc.is_dir():
+            try:
+                probe_roots.append(_safe_resolve(str(anc)))
+            except Exception:
+                pass
+        proj_root = Path(PROJECT_ROOT)
+        if proj_root.is_dir() and proj_root not in probe_roots:
+            probe_roots.append(proj_root)
+        missing_hint = target.name or pattern
+        suggestions = _find_fuzzy_suggestions(
+            missing_hint, probe_roots, skip_dirs, is_backup, include_hidden, include_backups, limit=10
+        )
+        lines = [f"错误: 路径不存在: {target}{path_note}"]
+        if suggestions:
+            lines.append("可能相关的路径:")
+            lines.extend(suggestions)
+        return _truncate("\n".join(lines))
+
+    raw_pat = (pattern or "").strip()
+    if not raw_pat:
+        return "错误: pattern 不能为空"
+    has_glob = any(ch in raw_pat for ch in "*?[")
+    eff_pattern = raw_pat if has_glob else f"*{raw_pat}*"
+    try:
+        matcher = re.compile(fnmatch.translate(eff_pattern), re.IGNORECASE)
+    except re.error as e:
+        return f"文件名模式错误: {e}"
+
+    max_results = max(1, min(int(max_results), 500))
     found = []
     scanned = 0
     scan_limit = 20000
@@ -447,7 +577,7 @@ def find_files(pattern: str, path: str = PROJECT_ROOT, max_results: int = 100,
                     continue
                 scanned += 1
                 p = current / name
-                if p.is_symlink():
+                if p.is_symlink() or _is_denied_read(p):
                     continue
                 if matcher.fullmatch(name):
                     add_entry(p, is_dir)
@@ -460,16 +590,27 @@ def find_files(pattern: str, path: str = PROJECT_ROOT, max_results: int = 100,
     else:
         return f"错误: 不支持的路径类型: {target}"
 
-    lines = [f"文件名匹配: {pattern}", f"搜索范围: {target}", f"匹配数量: {len(found)}"]
+    lines = [f"文件名匹配: {raw_pat}" + (f"（按 {eff_pattern} 匹配）" if not has_glob else ""),
+             f"搜索范围: {target}{path_note}",
+             f"匹配数量: {len(found)}"]
     lines.extend(found)
     if len(found) >= max_results:
-        lines.append(f"…已达到 max_results={max_results} 上限")
+        lines.append(f"...已达到 max_results={max_results} 上限")
     if scanned >= scan_limit:
-        lines.append(f"…已扫描 {scan_limit} 项，搜索提前停止；可缩小 path 或使用更具体的 pattern")
+        lines.append(f"...已扫描 {scan_limit} 项，搜索提前停止；可缩小 path 或使用更具体的 pattern")
     if not found:
-        lines.append("没有找到匹配项")
-    return _truncate("\\n".join(lines))
-
+        lines.append("没有找到直接匹配项")
+        fallback_roots = [target]
+        proj_root = Path(PROJECT_ROOT)
+        if proj_root.is_dir() and proj_root != target:
+            fallback_roots.append(proj_root)
+        suggestions = _find_fuzzy_suggestions(
+            raw_pat, fallback_roots, skip_dirs, is_backup, include_hidden, include_backups, limit=10
+        )
+        if suggestions:
+            lines.append("可能相关的路径:")
+            lines.extend(suggestions)
+    return _truncate("\n".join(lines))
 
 @mcp.tool()
 def read_file(path: str, start_line: int = 1, end_line: int = 0) -> str:
@@ -845,28 +986,6 @@ def search_text(pattern: str, path: str = PROJECT_ROOT, file_filter: str = "*", 
     return _truncate(head + chr(10).join(matches))
 
 
-@mcp.tool()
-def file_info(path: str) -> str:
-    """查看文件/目录信息：类型、大小、修改时间、权限。"""
-    try:
-        p = _safe_resolve(path)
-        st = p.stat()
-    except FileNotFoundError:
-        return f"错误: 路径不存在: {path}"
-    except PermissionError as e:
-        return f"错误: 无权访问路径: {path}（{e}）"
-    except OSError as e:
-        return f"读取路径信息失败: {path}（{e}）"
-    kind = "📁 目录" if p.is_dir() else "📄 文件"
-    return (
-        f"路径: {p}\n"
-        f"类型: {kind}\n"
-        f"大小: {_fmt_size(st.st_size)}\n"
-        f"修改时间: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(st.st_mtime))}\n"
-        f"权限: {stat.filemode(st.st_mode)}"
-    )
-
-
 # ===================== 文件占用登记（claim） =====================
 
 # 与网关 lib/claim-locks.js 共用同一份数据（data/claim-locks.json + claim-alerts.json）。
@@ -1075,8 +1194,8 @@ def claim_lock(action: str, files: str = "", name: str = "", target: str = "", s
 def run_command(command: str, cwd: str = "", timeout: int = 30) -> str:
     """在服务器上执行 shell 命令（本地直接执行）。可用 cwd 指定工作目录、timeout 调整超时（最长 300 秒）。"""
     timeout = min(max(int(timeout), 1), 300)
-    for _root in DENY_READ_ROOTS:
-        if str(_root) in (command or ""):
+    for _root in DENY_CMD_PATTERNS:
+        if _root and _root in (command or ""):
             return (f"错误: 命令引用了受保护路径（含密钥）: {_root}。新增/轮换 MCP 密钥请用 "
                     "scripts/migrate_mcp_secrets.py，或让用户自己在终端处理。")
     workdir = None
@@ -1091,7 +1210,7 @@ def run_command(command: str, cwd: str = "", timeout: int = 30) -> str:
             encoding="utf-8", errors="replace",
         )
     except subprocess.TimeoutExpired:
-        return f"⏱️ 命令超时（>{timeout} 秒）已终止。建议缩小操作范围或调大 timeout。"
+        return f"命令超时（>{timeout} 秒）已终止。建议缩小操作范围或调大 timeout。"
     except Exception as e:
         return f"执行出错: {e}"
     stdout = _redact(proc.stdout or "")
@@ -1106,60 +1225,6 @@ def run_command(command: str, cwd: str = "", timeout: int = 30) -> str:
     result = _truncate("\\n\\n".join(sections))
     result += f"\\n\\n退出码: {proc.returncode}"
     return result
-
-
-@mcp.tool()
-def get_server_status() -> str:
-    """查看服务器 CPU、内存、磁盘状态。"""
-    return run_command("echo '=== CPU 负载 ===' && uptime && echo '=== 内存 ===' && free -h && echo '=== 磁盘 ===' && df -h /")
-
-
-# ===================== git 只读工具 =====================
-
-
-def _git_run(path: str, args: list) -> str:
-    p = _safe_resolve(path)
-    if not p.exists():
-        return f"错误: 路径不存在: {p}"
-    # 传单文件时定位到所在目录（git -C 会向上找仓库根），并把 diff/status/log 聚焦到该文件
-    file_part = None
-    if p.is_file():
-        file_part = p.name
-        p = p.parent
-    try:
-        proc = subprocess.run(
-            ["git", "-C", str(p), *args] + (["--", file_part] if file_part else []),
-            capture_output=True, text=True, timeout=20,
-            encoding="utf-8", errors="replace",
-        )
-    except subprocess.TimeoutExpired:
-        return "⏱️ git 操作超时"
-    except Exception as e:
-        return f"git 执行出错: {e}"
-    out = proc.stdout or ""
-    if proc.stderr:
-        out += "\n[stderr]\n" + proc.stderr
-    return _truncate(_redact(out))
-
-
-@mcp.tool()
-def git_status(path: str) -> str:
-    """查看项目的 git 状态：当前分支、已修改/未跟踪文件（只读）。path 传项目目录或单文件（传文件时只显示该文件的状态）。"""
-    return _git_run(path, ["status", "--short", "--branch"])
-
-
-@mcp.tool()
-def git_log(path: str, count: int = 10) -> str:
-    """查看最近提交记录（只读）。count 为条数。path 传项目目录或单文件（传文件时只显示该文件的提交历史）。"""
-    count = max(1, min(int(count), 100))
-    return _git_run(path, ["log", "--oneline", "-n", str(count)])
-
-
-@mcp.tool()
-def git_diff(path: str, staged: bool = False) -> str:
-    """查看工作区改动内容（只读）。staged=True 时查看已暂存（git add 过）的改动。path 传项目目录（整个仓库的改动）或单文件（只看该文件的改动）。"""
-    args = ["diff"] + (["--cached"] if staged else [])
-    return _git_run(path, args)
 
 
 # ===================== 子智能体（2026-10-27 从 8771「工具集合」搬到云服务器） =====================
@@ -1211,14 +1276,14 @@ def _gateway_call(method: str, path: str, params=None, body=None, timeout: int =
 @mcp.tool()
 def subagent(action: str, task: str = "", subagent_id: str = "", tag: str = "",
              start_line: int = 0, end_line: int = 0, preset: str = "", model: str = "") -> str:
-    """subagent：派子智能体干杂活（用「新建会话预设」开的独立会话，人设、模型、工具都在预设里配，默认用名叫「子会话」的预设；不占你的上下文）。action=run（派活，立刻返回任务 id，不等待）：task 必填（任务提示词：写清楚要干什么，并在 task 里交代不可重启网关；不用指定报告标签，子会话会把报告写在 <report_01>…</report_01> 里，第几次任务就是第几号）；subagent_id 可选（传=续用那个子会话，在它里面追加这条提示词，不传=新建）；preset 可选（新建时用哪个预设，填预设名字，缺省「子会话」）。model 可选（本次任务指定用哪个模型：先调 models 工具查启用列表，填查到的模型名；传了就只用它，失败不换预设里的备用模型，跑完还原；不在启用列表会直接报错不派活；续用旧会话时同样生效）。子智能体模型较慢，派完不用原地等：用 wake 工具（或 <wake> 标签）给自己定个几分钟后的唤醒，到点再回来 report 查报告；不设也行，过一会儿自己查。action=report（取报告）：subagent_id 必填；tag 可选（不填=取最新一份 report_NN 报告，也可填 report_02 这样指定某一次，不带尖括号）；没找到=还未完成，中断会提示。action=log（看过程记录）：subagent_id 和 start_line 必填（起始记录序号，从 1 起，写入时自带序号）；end_line 可选（缺省=start_line+39）。记录内容：AI 正文全文与每次工具调用（名+完整参数，出错附错误信息），不含工具结果与思考；长内容自动按约 1800 字切块，块首标注（第x/y块，第a-b字，共N字），按行号取块即可拼出全文或精确跳段。不可自行重启网关——你和子智能体都禁止执行重启网关的命令；派活时在 task 里交代这条，需要重启时在报告里说明，由用户决定。字段归属：task/subagent_id/preset/model→run；subagent_id/tag→report；subagent_id/start_line/end_line→log。
+    """subagent：派子智能体干杂活（用「新建会话预设」开的独立会话，人设、模型、工具都在预设里配，默认用名叫「子会话」的预设；不占你的上下文）。action=run（派活，立刻返回任务 id，不等待）：task 必填（任务提示词：写清楚要干什么，并在 task 里交代不可重启网关；不用指定报告标签，子会话会把报告写在 <report_01>…</report_01> 里，第几次任务就是第几号）；subagent_id 可选（传=续用那个子会话，在它里面追加这条提示词，不传=新建）；preset 可选（新建时用哪个预设，填预设名字，缺省「子会话」）。model 可选（本次任务指定用哪个模型：填网关启用列表里的模型名；传了就只用它，失败不换预设里的备用模型，跑完还原；不在启用列表会直接报错不派活；续用旧会话时同样生效）。子智能体模型较慢，派完不用原地等：用 wake 工具（或 <wake> 标签）给自己定个几分钟后的唤醒，到点再回来 report 查报告；不设也行，过一会儿自己查。action=report（取报告）：subagent_id 必填；tag 可选（不填=取最新一份 report_NN 报告，也可填 report_02 这样指定某一次，不带尖括号）；没找到=还未完成，中断会提示。action=log（看过程记录）：subagent_id 和 start_line 必填（起始记录序号，从 1 起，写入时自带序号）；end_line 可选（缺省=start_line+39）。记录内容：AI 正文全文与每次工具调用（名+完整参数，出错附错误信息），不含工具结果与思考；长内容自动按约 1800 字切块，块首标注（第x/y块，第a-b字，共N字），按行号取块即可拼出全文或精确跳段。不可自行重启网关——你和子智能体都禁止执行重启网关的命令；派活时在 task 里交代这条，需要重启时在报告里说明，由涵决定。字段归属：task/subagent_id/preset/model→run；subagent_id/tag→report；subagent_id/start_line/end_line→log。
 
     Args:
         action: run=派活；report=取报告；log=看过程记录
         task: run：任务提示词。写清楚要干什么，并交代不可重启网关（不用指定报告标签，子会话统一写 <report_NN>）
         subagent_id: 子智能体会话 id（run 复用时=要续用的那个；report/log=目标）
         preset: run 新建时用哪个新建会话预设（填预设名字，缺省「子会话」）；续用已有会话时忽略
-        model: run：可选。指定本次任务用的模型（先用 models 工具查启用列表再填）；不传=用预设配的模型组
+        model: run：可选。指定本次任务用的模型（填网关已启用的模型名）；不传=用预设配的模型组
         tag: report：可选。报告标签名（不带尖括号，如 report_02）；不填=取最新一份 report_NN
         start_line: log：起始记录序号（必填，从 1 起）
         end_line: log：结束记录序号（可选，缺省=start_line+39）
@@ -1249,11 +1314,582 @@ def subagent(action: str, task: str = "", subagent_id: str = "", tag: str = "",
     return json.dumps({"ok": False, "error": "action 只支持 run / report / log"}, ensure_ascii=False)
 
 
-# models：启用中的模型清单（随手记 #24，2026-11-14）——subagent 派活选 model 参数用，转调网关 /internal/models
+# ===================== 文件夹记忆库工具（mem_*） =====================
+# [位置:mcp_server.py·mem_*] [文件夹记忆库工具] [可配置多底座的目录记忆管理、地图概览、检索与安全读写] [注释时间 2026-12-01]
+
+MEM_ROOTS_FILE = BASE_DIR / "mem_roots.json"
+_MEM_DEFAULT_SEED_NAME = "workflow"
+_MEM_DEFAULT_SEED_PATH = str(BASE_DIR.parent / "工作流")
+_MEM_ARCHIVE_DIR_NAMES = {"备份", "归档", "backup", "backups", "archive", "archives"}
+_MEM_BINARY_EXTS = {
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".svgz",
+    ".mp3", ".wav", ".ogg", ".flac", ".m4a", ".mp4", ".webm", ".mov", ".avi",
+    ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar",
+    ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+    ".exe", ".dll", ".so", ".dylib", ".bin", ".o", ".pyc", ".pyo",
+    ".db", ".sqlite", ".sqlite3", ".wal", ".shm", ".woff", ".woff2", ".ttf", ".otf", ".ghf", ".jar", ".bundle",
+}
+_MEM_MAX_SCAN_FILES = 4000
+_MEM_MAX_TEXT_BYTES = 512 * 1024
+
+
+def _mem_save_registry(data: dict) -> None:
+    """原子写入 mem_roots.json，避免并发写损坏。"""
+    MEM_ROOTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".mem_roots_", suffix=".tmp", dir=str(MEM_ROOTS_FILE.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        os.replace(tmp_path, MEM_ROOTS_FILE)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def _mem_load_registry() -> dict:
+    """加载记忆底座注册表；首次不存在时自动初始化并登记现有工作流目录（若存在且在白名单内）。"""
+    if MEM_ROOTS_FILE.exists():
+        try:
+            with open(MEM_ROOTS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and isinstance(data.get("roots"), dict):
+                data.setdefault("default", "")
+                return data
+        except Exception:
+            pass
+
+    data = {"default": "", "roots": {}}
+    try:
+        seed = _safe_resolve(_MEM_DEFAULT_SEED_PATH, for_write=False)
+        if seed.is_dir():
+            data["default"] = _MEM_DEFAULT_SEED_NAME
+            data["roots"][_MEM_DEFAULT_SEED_NAME] = {
+                "path": str(seed),
+                "desc": "默认工作流记忆库",
+            }
+    except Exception:
+        pass
+    _mem_save_registry(data)
+    return data
+
+
+def _mem_resolve_root(root_name: str = "", for_write: bool = False):
+    """按底座名解析目录路径；为空时使用默认底座。返回 (name, Path)。"""
+    reg = _mem_load_registry()
+    roots = reg.get("roots") or {}
+    name = (root_name or "").strip() or (reg.get("default") or "").strip()
+    if not name:
+        raise ValueError("尚未设置默认记忆底座，请先用 mem_roots(action='list' 或 'add' / 'create') 配置")
+    entry = roots.get(name)
+    if not entry:
+        avail = ", ".join(sorted(roots.keys())) or "无"
+        raise ValueError(f"未找到名为 '{name}' 的记忆底座（当前可用: {avail}）")
+    raw_path = entry.get("path", "")
+    resolved = _safe_resolve(raw_path, for_write=for_write)
+    if not resolved.is_dir():
+        raise FileNotFoundError(f"记忆底座目录不存在: {resolved}")
+    return name, resolved
+
+
+def _mem_resolve_rel(root_dir: Path, rel_path: str, for_write: bool = False) -> Path:
+    """将底座内相对路径安全解析为绝对路径，严格禁止绝对路径与 .. 越界逃逸。"""
+    raw = (rel_path or "").strip()
+    if not raw:
+        raise ValueError("相对路径不能为空")
+    norm = raw.replace("\\", "/")
+    if norm.startswith("/") or norm.startswith("~") or (len(norm) >= 2 and norm[1] == ":"):
+        raise ValueError(f"请传底座内的相对路径，不要传绝对路径: {rel_path}")
+    parts = [seg for seg in norm.split("/") if seg not in ("", ".")]
+    if not parts or any(seg == ".." for seg in parts):
+        raise ValueError(f"非法相对路径（禁止包含 '..' 越界）: {rel_path}")
+    candidate = root_dir.joinpath(*parts)
+    resolved = _safe_resolve(str(candidate), for_write=for_write)
+    try:
+        resolved.relative_to(root_dir)
+    except ValueError:
+        raise PermissionError(f"路径越界逃逸出记忆底座: {rel_path}")
+    return resolved
+
+
+def _mem_is_text_file(p: Path) -> bool:
+    """判断是否为可读文本记忆文档（排除二进制、大文件、备份文件）。"""
+    if not p.is_file():
+        return False
+    if _is_backup_file_name(p.name) or p.name.startswith("."):
+        return False
+    if p.suffix.lower() in _MEM_BINARY_EXTS:
+        return False
+    try:
+        st = p.stat()
+        if st.st_size > _MEM_MAX_TEXT_BYTES:
+            return False
+        with open(p, "rb") as f:
+            chunk = f.read(1024)
+        if b"\x00" in chunk:
+            return False
+    except OSError:
+        return False
+    return True
+
+
+def _mem_first_summary(p: Path, max_chars: int = 100) -> str:
+    """提取文档首条有效非空文本行作为简短摘要。"""
+    try:
+        with open(p, "r", encoding="utf-8", errors="replace") as f:
+            for _ in range(15):
+                line = f.readline()
+                if not line:
+                    break
+                s = line.strip().lstrip("#").strip()
+                if not s or set(s) <= {"-", "=", "*", "_", "`"}:
+                    continue
+                s = _redact(s)
+                if len(s) > max_chars:
+                    s = s[:max_chars] + "..."
+                return s
+    except OSError:
+        pass
+    return ""
+
+
+def _mem_entry_priority(name: str):
+    """顶层核心文档排序优先级：AGENTS.md > INDEX.md > README.md > 00* > 其他 .md > 其他文件。"""
+    low = name.lower()
+    if low == "agents.md":
+        return (0, low)
+    if low == "index.md":
+        return (1, low)
+    if low == "readme.md":
+        return (2, low)
+    if low.startswith("00"):
+        return (3, low)
+    if re.match(r"^0[1-9]", low):
+        return (4, low)
+    if low.endswith(".md"):
+        return (5, low)
+    return (6, low)
+
+
+def _mem_skip_dir(dir_name: str, include_archive: bool = False) -> bool:
+    if dir_name.startswith("."):
+        return True
+    low = dir_name.lower()
+    if not include_archive and (dir_name in _MEM_ARCHIVE_DIR_NAMES or low in _MEM_ARCHIVE_DIR_NAMES):
+        return True
+    if dir_name in SEARCH_SKIP_DIRS or low in SEARCH_SKIP_DIRS:
+        if include_archive and (dir_name in _MEM_ARCHIVE_DIR_NAMES or low in _MEM_ARCHIVE_DIR_NAMES):
+            return False
+        return True
+    return False
+
+
+def _mem_walk_docs(base_dir: Path, root_dir: Path, include_archive: bool = False):
+    """遍历目录下所有文本记忆文档，返回 [(rel_posix, Path, mtime, size), ...]。"""
+    docs = []
+    for cur_root, dirs, files in os.walk(base_dir, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if not _mem_skip_dir(d, include_archive=include_archive))
+        for fn in sorted(files):
+            fp = Path(cur_root) / fn
+            if _is_denied_read(fp):
+                continue
+            if not _mem_is_text_file(fp):
+                continue
+            try:
+                st = fp.stat()
+                rel = fp.relative_to(root_dir).as_posix()
+            except (OSError, ValueError):
+                continue
+            docs.append((rel, fp, st.st_mtime, st.st_size))
+            if len(docs) >= _MEM_MAX_SCAN_FILES:
+                return docs
+    return docs
+
+
 @mcp.tool()
-def models() -> str:
-    """查看网关当前启用的 AI 模型清单（给 subagent 派活选 model 用）。返回 providers：按供应商分组的 {id, name, is_default, models:[模型名]}，只列「启用且有凭据」的供应商（与设置页模型下拉同一口径）；subagent 派活时把 models 里的名字填进 model 参数即可。"""
-    return json.dumps(_gateway_call("GET", "/internal/models", timeout=15), ensure_ascii=False)
+def mem_roots(action: str = "list", name: str = "", path: str = "", desc: str = "") -> str:
+    """管理文件夹记忆库底座（不写死路径）。action：list 查看全部底座与默认项；add 登记已有目录；create 在白名单路径下新建空目录并登记（目录结构由 AI 自行组织）；set_default 切换默认底座；remove 仅取消登记，不删磁盘文件。"""
+    act = (action or "list").strip().lower()
+    reg = _mem_load_registry()
+    roots = reg.setdefault("roots", {})
+
+    if act == "list":
+        if not roots:
+            return "当前没有已登记的记忆底座。可用 mem_roots(action='add' 或 'create', name=..., path=...) 添加。"
+        default_name = reg.get("default") or ""
+        lines = [f"已登记记忆底座（共 {len(roots)} 个，默认: {default_name or '未设置'}）："]
+        for k in sorted(roots.keys()):
+            info = roots[k]
+            mark = " [默认]" if k == default_name else ""
+            p_str = info.get("path", "")
+            d_str = info.get("desc", "")
+            exists_note = "" if Path(p_str).is_dir() else "（目录缺失）"
+            desc_part = f" — {d_str}" if d_str else ""
+            lines.append(f"- {k}{mark}: {p_str}{exists_note}{desc_part}")
+        return "\n".join(lines)
+
+    if act in ("add", "create"):
+        n = (name or "").strip()
+        p_raw = (path or "").strip()
+        if not n:
+            return "错误: 缺少底座名称 name"
+        if not re.match(r"^[\w\u4e00-\u9fff.-]{1,64}$", n):
+            return f"错误: 底座名称含非法字符（仅支持中英文、数字、下划线、点、短横线）: {n}"
+        if not p_raw:
+            return "错误: 缺少目录绝对路径 path"
+        if n in roots:
+            return f"错误: 记忆底座 '{n}' 已存在（指向 {roots[n].get('path')}），请换名或先 remove"
+        try:
+            resolved = _safe_resolve(p_raw, for_write=True)
+        except Exception as e:
+            return f"错误: 路径校验失败: {e}"
+        # 防止重复登记同一物理路径
+        for exist_k, exist_v in roots.items():
+            try:
+                if Path(exist_v.get("path", "")).resolve() == resolved:
+                    return f"错误: 该路径已登记为底座 '{exist_k}'（{resolved}）"
+            except OSError:
+                continue
+        if act == "create":
+            if resolved.exists() and not resolved.is_dir():
+                return f"错误: 目标路径已存在且不是目录: {resolved}"
+            try:
+                resolved.mkdir(parents=True, exist_ok=True)
+            except OSError as e:
+                return f"错误: 创建目录失败: {e}"
+        else:
+            if not resolved.exists() or not resolved.is_dir():
+                return f"错误: 目录不存在（若要新建目录请使用 action='create'）: {resolved}"
+        roots[n] = {"path": str(resolved), "desc": (desc or "").strip()}
+        if not reg.get("default"):
+            reg["default"] = n
+        _mem_save_registry(reg)
+        verb = "已创建并登记" if act == "create" else "已登记"
+        desc_note = f"（{desc.strip()}）" if (desc or "").strip() else ""
+        return f"{verb}记忆底座: {n} -> {resolved}{desc_note}\n当前默认底座: {reg['default']}"
+
+    if act == "set_default":
+        n = (name or "").strip()
+        if not n or n not in roots:
+            avail = ", ".join(sorted(roots.keys())) or "无"
+            return f"错误: 未找到记忆底座 '{n}'（当前可用: {avail}）"
+        reg["default"] = n
+        _mem_save_registry(reg)
+        return f"已将默认记忆底座切换为: {n} -> {roots[n].get('path')}"
+
+    if act == "remove":
+        n = (name or "").strip()
+        if not n or n not in roots:
+            return f"错误: 未找到记忆底座 '{n}'"
+        removed = roots.pop(n)
+        if reg.get("default") == n:
+            reg["default"] = sorted(roots.keys())[0] if roots else ""
+        _mem_save_registry(reg)
+        return (
+            f"已取消登记记忆底座: {n}（原路径 {removed.get('path')}，磁盘文件未删除）\n"
+            f"当前默认底座: {reg.get('default') or '无'}"
+        )
+
+    return "错误: action 仅支持 list / add / create / set_default / remove"
+
+
+@mcp.tool()
+def mem_map(root: str = "", subdir: str = "", recent_limit: int = 15) -> str:
+    """查看记忆库地图：自动识别顶层入口文档并提取首行摘要，统计各子目录文档数，并按修改时间列出最近更新的文档（默认跳过备份与归档目录）。不传 root 使用默认底座，传 subdir 可查看指定子目录。"""
+    try:
+        r_name, root_dir = _mem_resolve_root(root, for_write=False)
+        target_dir = _mem_resolve_rel(root_dir, subdir, for_write=False) if (subdir or "").strip() else root_dir
+        if not target_dir.is_dir():
+            return f"错误: 目标不是目录: {subdir}"
+    except Exception as e:
+        return f"错误: {e}"
+
+    recent_limit = max(1, min(int(recent_limit or 15), 50))
+    header = f"记忆底座: {r_name} ({root_dir})"
+    if target_dir != root_dir:
+        header += f" / {target_dir.relative_to(root_dir).as_posix()}"
+
+    # 1. 顶层（当前目录直接子文件）核心文档
+    direct_files = []
+    direct_dirs = []
+    try:
+        for entry in sorted(target_dir.iterdir(), key=lambda x: x.name.lower()):
+            if entry.is_dir():
+                if not _mem_skip_dir(entry.name, include_archive=False):
+                    direct_dirs.append(entry)
+            elif entry.is_file():
+                if not _is_denied_read(entry) and _mem_is_text_file(entry):
+                    direct_files.append(entry)
+    except OSError as e:
+        return f"错误: 读取目录失败: {e}"
+
+    direct_files.sort(key=lambda p: _mem_entry_priority(p.name))
+    out = [header, ""]
+    out.append("[核心文档]")
+    if direct_files:
+        max_core = 15
+        for p in direct_files[:max_core]:
+            st = p.stat()
+            dt = time.strftime("%Y-%m-%d", time.localtime(st.st_mtime))
+            summary = _mem_first_summary(p, max_chars=90)
+            sum_part = f" — {summary}" if summary else ""
+            out.append(f"- {p.name} ({_fmt_size(st.st_size)}, {dt}){sum_part}")
+        if len(direct_files) > max_core:
+            out.append(f"... 另有 {len(direct_files) - max_core} 份直接文档未展开")
+    else:
+        out.append("- （当前目录暂无直接文本文件）")
+
+    # 2. 子目录统计
+    out.append("")
+    out.append("[子目录概览]")
+    if direct_dirs:
+        for d in direct_dirs:
+            sub_docs = _mem_walk_docs(d, root_dir, include_archive=False)
+            child_subs = [
+                c.name for c in sorted(d.iterdir(), key=lambda x: x.name.lower())
+                if c.is_dir() and not _mem_skip_dir(c.name, include_archive=False)
+            ]
+            sub_note = f"，含子目录: {'、'.join(child_subs[:8])}" if child_subs else ""
+            if len(child_subs) > 8:
+                sub_note += f" 等 {len(child_subs)} 个"
+            out.append(f"- {d.name}/ ({len(sub_docs)} 份文档{sub_note})")
+    else:
+        out.append("- （无子目录）")
+
+    # 3. 最近更新文档
+    all_docs = _mem_walk_docs(target_dir, root_dir, include_archive=False)
+    all_docs.sort(key=lambda item: item[2], reverse=True)
+    out.append("")
+    out.append(f"[最近更新（前 {min(recent_limit, len(all_docs))} / 共 {len(all_docs)} 份文档）]")
+    if all_docs:
+        for rel, _, mtime, _ in all_docs[:recent_limit]:
+            dt = time.strftime("%Y-%m-%d", time.localtime(mtime))
+            out.append(f"- {dt}  {rel}")
+    else:
+        out.append("- （暂无文档）")
+
+    return _truncate("\n".join(out))
+
+
+@mcp.tool()
+def mem_search(query: str, root: str = "", subdir: str = "", regex: bool = False,
+               include_archive: bool = False, limit: int = 30) -> str:
+    """在记忆库内检索文档（默认空格多词全命中，regex=true 支持正则）。同时匹配文件名与正文，按文件名命中优先、近期更新优先排序，返回相对路径、修改日期、行号与命中行；默认跳过备份与归档目录。"""
+    q = (query or "").strip()
+    if not q:
+        return "错误: query 不能为空"
+    try:
+        r_name, root_dir = _mem_resolve_root(root, for_write=False)
+        target_dir = _mem_resolve_rel(root_dir, subdir, for_write=False) if (subdir or "").strip() else root_dir
+        if not target_dir.is_dir():
+            return f"错误: 目标不是目录: {subdir}"
+    except Exception as e:
+        return f"错误: {e}"
+
+    limit = max(1, min(int(limit or 30), 80))
+    if regex:
+        try:
+            rx = re.compile(q, re.IGNORECASE)
+        except re.error as e:
+            return f"错误: 正则表达式无效: {e}"
+        terms = []
+    else:
+        rx = None
+        terms = [t.lower() for t in q.split() if t]
+        if not terms:
+            return "错误: query 不能为空"
+
+    docs = _mem_walk_docs(target_dir, root_dir, include_archive=bool(include_archive))
+    hits = []
+    for rel, fp, mtime, _ in docs:
+        rel_low = rel.lower()
+        name_hit = bool(rx.search(rel)) if rx else all(t in rel_low for t in terms)
+
+        content_matches = []
+        body_hit_count = 0
+        try:
+            with open(fp, "r", encoding="utf-8", errors="replace") as f:
+                full_text = f.read()
+        except OSError:
+            continue
+
+        if rx:
+            for idx, line in enumerate(full_text.splitlines(), 1):
+                if rx.search(line):
+                    body_hit_count += 1
+                    if len(content_matches) < 3:
+                        content_matches.append((idx, _redact(line.strip())[:160]))
+        else:
+            full_low = full_text.lower()
+            if all(t in full_low for t in terms):
+                for idx, line in enumerate(full_text.splitlines(), 1):
+                    line_low = line.lower()
+                    if any(t in line_low for t in terms):
+                        body_hit_count += 1
+                        if len(content_matches) < 3:
+                            content_matches.append((idx, _redact(line.strip())[:160]))
+
+        if not name_hit and body_hit_count == 0:
+            continue
+
+        score = (100 if name_hit else 0) + min(body_hit_count, 50)
+        if name_hit and body_hit_count > 0:
+            tag = "文件名+正文命中"
+        elif name_hit:
+            tag = "文件名命中"
+        else:
+            tag = "正文命中"
+        hits.append((score, mtime, rel, tag, content_matches))
+
+    hits.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    scope_note = "含备份与归档" if include_archive else "已跳过备份与归档"
+    if not hits:
+        return f"在底座 {r_name} 未找到匹配 '{q}' 的文档（{scope_note}，共扫描 {len(docs)} 份文档）。"
+
+    lines = [f"在底座 {r_name} 找到 {len(hits)} 份匹配文档（显示前 {min(limit, len(hits))} 份，{scope_note}）："]
+    for i, (_, mtime, rel, tag, snippets) in enumerate(hits[:limit], 1):
+        dt = time.strftime("%Y-%m-%d", time.localtime(mtime))
+        lines.append(f"{i}. [{tag}] {rel} ({dt})")
+        for ln, text in snippets:
+            lines.append(f"   L{ln}: {text}")
+    return _truncate("\n".join(lines))
+
+
+@mcp.tool()
+def mem_read(path: str, root: str = "", start_line: int = 1, end_line: int = 0) -> str:
+    """按相对路径读取记忆库文档（带行号，支持 start_line/end_line 分段读）。不传 root 使用默认底座。"""
+    try:
+        r_name, root_dir = _mem_resolve_root(root, for_write=False)
+        p = _mem_resolve_rel(root_dir, path, for_write=False)
+    except Exception as e:
+        return f"错误: {e}"
+    if not p.exists():
+        return f"错误: 文档不存在: {path}（底座 {r_name}）"
+    if not p.is_file():
+        return f"错误: 目标不是文件: {path}"
+    body = _read_lines(p, start_line, end_line, MAX_OUTPUT)
+    return f"[{r_name}] {p.relative_to(root_dir).as_posix()}\n{body}"
+
+
+def _atomic_write_text(p: Path, text: str) -> None:
+    tmp = p.parent / f".{p.name}.{os.getpid()}.{time.time_ns()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, p)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
+@mcp.tool()
+def mem_write(path: str, content: str, root: str = "", mode: str = "overwrite") -> str:
+    """按相对路径在记忆库内写入文档（自动创建缺失父目录）。mode：overwrite 覆写 / append 末尾追加 / create 仅新建。小改动优先用 mem_edit。"""
+    if REDACT_MARK in (content or ""):
+        return (
+            f"错误: 写入内容里带有脱敏标记（{REDACT_MARK}...），疑似把脱敏后的读取结果写回了文件，"
+            f"已拒绝写入以防覆盖真实配置。"
+        )
+    m = (mode or "overwrite").strip().lower()
+    if m not in ("overwrite", "append", "create"):
+        return "错误: mode 仅支持 overwrite / append / create"
+    try:
+        r_name, root_dir = _mem_resolve_root(root, for_write=True)
+        p = _mem_resolve_rel(root_dir, path, for_write=True)
+    except Exception as e:
+        return f"错误: {e}"
+    if m == "create" and p.exists():
+        return f"错误: 文档已存在（mode='create' 拒绝覆盖）: {path}"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if m == "append":
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(content)
+    else:
+        _atomic_write_text(p, content)
+    rel = p.relative_to(root_dir).as_posix()
+    return f"已写入 [{r_name}] {rel}（mode={m}，当前大小 {_fmt_size(p.stat().st_size)}）"
+
+
+@mcp.tool()
+def mem_edit(path: str, old: str, new: str, root: str = "", replace_all: bool = False) -> str:
+    """按相对路径局部精确修改记忆库已有文档：old 为不含行号的原文（须唯一命中，或 replace_all=true 全部替换），new 传空串即删除 old。"""
+    if REDACT_MARK in (new or ""):
+        return (
+            f"错误: new 里带有脱敏标记（{REDACT_MARK}...），疑似把脱敏后的读取结果写回文件，"
+            f"已拒绝修改。"
+        )
+    if not old:
+        return "错误: old 不能为空（新增或整份覆写请用 mem_write）"
+    try:
+        r_name, root_dir = _mem_resolve_root(root, for_write=True)
+        p = _mem_resolve_rel(root_dir, path, for_write=True)
+    except Exception as e:
+        return f"错误: {e}"
+    if not p.exists() or not p.is_file():
+        return f"错误: 文档不存在: {path}（底座 {r_name}）"
+    text = p.read_text(encoding="utf-8")
+    cnt = text.count(old)
+    if cnt == 0:
+        return f"错误: 未在 [{r_name}] {path} 中找到 old 原文（注意不要带行号前缀，并核对空格换行）"
+    if cnt > 1 and not replace_all:
+        return f"错误: old 在 [{r_name}] {path} 中命中了 {cnt} 处（请多带前后几行使其唯一，或传 replace_all=true）"
+    updated = text.replace(old, new) if replace_all else text.replace(old, new, 1)
+    _atomic_write_text(p, updated)
+    rel = p.relative_to(root_dir).as_posix()
+    return f"已修改 [{r_name}] {rel}（替换 {cnt if replace_all else 1} 处，当前大小 {_fmt_size(p.stat().st_size)}）"
+
+
+@mcp.tool()
+def mem_move(from_path: str, to_path: str, root: str = "", overwrite: bool = False) -> str:
+    """按相对路径重命名或移动记忆库内的文件或目录（自动创建目标父目录并清理源空目录）。默认不覆盖已有目标，传 overwrite=true 允许覆盖。"""
+    try:
+        r_name, root_dir = _mem_resolve_root(root, for_write=True)
+        src_p = _mem_resolve_rel(root_dir, from_path, for_write=True)
+        dst_p = _mem_resolve_rel(root_dir, to_path, for_write=True)
+    except Exception as e:
+        return f"错误: {e}"
+    if not src_p.exists():
+        return f"错误: 源路径不存在: {from_path}（底座 {r_name}）"
+    if src_p == dst_p:
+        return f"无需移动: 源路径与目标路径相同（{from_path}）"
+    if src_p.is_dir():
+        try:
+            dst_p.relative_to(src_p)
+            return f"错误: 不能把目录移动到其自身子目录下: {from_path} -> {to_path}"
+        except ValueError:
+            pass
+    if dst_p.exists():
+        if not overwrite:
+            return f"错误: 目标路径已存在（如需覆盖请传 overwrite=true）: {to_path}"
+        if src_p.is_dir() != dst_p.is_dir():
+            return f"错误: 源与目标类型不一致（文件与目录不能互相覆盖）: {from_path} -> {to_path}"
+        if dst_p.is_dir():
+            shutil.rmtree(dst_p)
+        else:
+            dst_p.unlink()
+    dst_p.parent.mkdir(parents=True, exist_ok=True)
+    old_parent = src_p.parent
+    shutil.move(str(src_p), str(dst_p))
+    cur = old_parent
+    while cur != root_dir and cur.exists():
+        try:
+            if any(cur.iterdir()):
+                break
+            cur.rmdir()
+            cur = cur.parent
+        except OSError:
+            break
+    src_rel = src_p.relative_to(root_dir).as_posix()
+    dst_rel = dst_p.relative_to(root_dir).as_posix()
+    return f"已移动 [{r_name}] {src_rel} -> {dst_rel}"
 
 
 # ===================== 鉴权与 CORS 中间件 =====================
@@ -1286,6 +1922,16 @@ class AuthMiddleware:
 
     def __init__(self, app):
         self.app = app
+        # 记录通过 API Key 鉴权后由服务端下发的有效 /mcp 会话 ID，防伪造 mcp-session-id 绕过鉴权
+        self._valid_sessions = {}
+
+    @staticmethod
+    def _extract_session_id(scope):
+        for raw_k, raw_v in scope.get("headers", []):
+            if raw_k.decode().lower() == "mcp-session-id":
+                sid = raw_v.decode().strip()
+                return sid or None
+        return None
 
     @staticmethod
     def _extract_key(scope):
@@ -1306,17 +1952,31 @@ class AuthMiddleware:
         params = parse_qs(scope.get("query_string", b"").decode())
         return (params.get("X-API-Key") or [None])[0]
 
-    def _authorized(self, scope) -> bool:
-        headers = dict(scope.get("headers", []))
-        if any(k.decode().lower() == "mcp-session-id" and v for k, v in headers.items()):
-            return True
+    def _remember_session(self, sid: str) -> None:
+        if not sid:
+            return
+        now = time.time()
+        self._valid_sessions[sid] = now
+        if len(self._valid_sessions) > 256:
+            oldest = sorted(self._valid_sessions.items(), key=lambda x: x[1])[: len(self._valid_sessions) - 256]
+            for k, _ in oldest:
+                self._valid_sessions.pop(k, None)
+
+    def _authorized(self, scope) -> tuple:
         key = self._extract_key(scope)
-        if not isinstance(key, str):
-            return False
-        try:
-            return hmac.compare_digest(key, API_KEY)
-        except TypeError:
-            return False
+        if isinstance(key, str):
+            try:
+                if hmac.compare_digest(key, API_KEY):
+                    return True, True
+            except TypeError:
+                pass
+        # 仅 /mcp 路径允许复用服务端已鉴权签发的 mcp-session-id；/sse 与 /messages/ 必须始终校验 API Key
+        if scope.get("path", "") == "/mcp":
+            sid = self._extract_session_id(scope)
+            if sid and sid in self._valid_sessions:
+                self._valid_sessions[sid] = time.time()
+                return True, False
+        return False, False
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -1333,8 +1993,9 @@ class AuthMiddleware:
             await send({"type": "http.response.body", "body": b""})
             return
 
-        # 除 /health 外所有路径都要鉴权（堵住此前 POST /sse 匿名直进的洞）
-        if path != "/health" and not self._authorized(scope):
+        # 除 /health 外所有路径都要鉴权（堵住匿名直进 /sse 及伪造 mcp-session-id 绕过）
+        authed, by_key = (True, False) if path == "/health" else self._authorized(scope)
+        if not authed:
             body = b'{"error":"Unauthorized"}'
             headers = [
                 (b"content-type", b"application/json"),
@@ -1346,8 +2007,13 @@ class AuthMiddleware:
 
         async def send_with_cors(event):
             if event["type"] == "http.response.start":
+                raw_headers = list(event.get("headers", []))
+                if by_key and path == "/mcp":
+                    for hk, hv in raw_headers:
+                        if hk.decode().lower() == "mcp-session-id":
+                            self._remember_session(hv.decode().strip())
                 event = dict(event)
-                event["headers"] = list(event.get("headers", [])) + _cors_headers(scope)
+                event["headers"] = raw_headers + _cors_headers(scope)
             await send(event)
 
         await self.app(scope, receive, send_with_cors)

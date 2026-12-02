@@ -1,5 +1,5 @@
 "use strict";
-/* [位置:memory-worker-mcp/server.js] [独立记忆外包工 MCP 服务] [2026-11-28：完全独立于默认工具集的 MCP 服务，专供外包免费 AI 执行每日蒸馏（distill_*）与门卫评分补词（judge_*），监听 127.0.0.1:8772，经 nginx URL 随机密钥路径暴露] [注释时间 2026-11-28] */
+/* [位置:memory-worker-mcp/server.js] [独立记忆外包工 MCP 服务] [完全独立于默认工具集的 MCP 服务，专供外包免费 AI 执行每日蒸馏（distill_*）与门卫评分补词（judge_*），监听 127.0.0.1:8782，经 nginx URL 随机密钥路径暴露] [注释时间 2026-12-02 改] */
 
 const http = require("http");
 const fs = require("fs");
@@ -18,8 +18,33 @@ const { writeJsonAtomic } = require(path.join(ROOT_DIR, "utils", "json_atomic"))
 const timeUtils = require(path.join(ROOT_DIR, "utils", "time_utils"));
 
 const QUEUE_FILE = path.join(ROOT_DIR, "data", "memory_review_queue.json");
+const QUEUE_LOCK_FILE = QUEUE_FILE + ".lock";
 const DISTILL_STATE_FILE = path.join(ROOT_DIR, "data", "memory_distill_state.json");
 const V2_CFG_FILE = path.join(ROOT_DIR, "data", "memory_v2_config.json");
+
+function withQueueLock(fn, timeoutMs) {
+  const limit = timeoutMs === undefined ? 2000 : timeoutMs;
+  const start = Date.now();
+  fs.mkdirSync(path.dirname(QUEUE_LOCK_FILE), { recursive: true });
+  let fd = null;
+  for (;;) {
+    try { fd = fs.openSync(QUEUE_LOCK_FILE, "wx"); break; }
+    catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      if (Date.now() - start > limit) {
+        try { fs.unlinkSync(QUEUE_LOCK_FILE); } catch (_) {}
+        continue;
+      }
+      const buf = new Int32Array(new SharedArrayBuffer(4));
+      Atomics.wait(buf, 0, 0, 10);
+    }
+  }
+  try { return fn(); }
+  finally {
+    try { if (fd !== null) fs.closeSync(fd); } catch (_) {}
+    try { fs.unlinkSync(QUEUE_LOCK_FILE); } catch (_) {}
+  }
+}
 
 const TOOL_RESULT_MAX_CHARS = 800;
 const CONTEXT_EDGE_TURNS = 20;
@@ -223,10 +248,6 @@ async function handleDistillSubmit(args) {
 
   const store = createStore({ rootDir: ROOT_DIR, config: {} });
   const activeSet = new Set(store.list({ status: "active" }).map(e => normText(e.text)));
-  const queue = readJsonSafe(QUEUE_FILE, []);
-  const queueSet = new Set(
-    queue.filter(q => q && q.status === "pending_review" && q.draft && q.draft.text).map(q => normText(q.draft.text))
-  );
 
   let dayMsgs = [];
   if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
@@ -241,50 +262,55 @@ async function handleDistillSubmit(args) {
   const queueIds = [];
   const now = nowIso();
 
-  for (const c of cands) {
-    if (!c || typeof c !== "object") continue;
-    const text = String(c.text || c.content || "").trim();
-    if (!text) continue;
-    const key = normText(text);
-    if (!key || activeSet.has(key) || queueSet.has(key)) {
-      skippedDup++;
-      continue;
-    }
-    queueSet.add(key);
-    const qid = "mq_" + crypto.randomBytes(6).toString("hex");
-    const triggers = parseTriggers(c.triggers);
-    const sourceSession = inferSourceSessionForCandidate(dayMsgs, text, triggers);
-    queue.push({
-      id: qid,
-      status: "pending_review",
-      created_at: now,
-      source: "memory_worker_mcp",
-      reason: "外包 MCP 蒸馏提交（" + (date || "未标日期") + "）",
-      details: ["由独立外包 MCP 蒸馏提交"],
-      judge_status: "pending",
-      judge: null,
-      draft: {
-        text,
-        kind: "event",
-        origin: "promotion",
-        triggers,
-        source_session: sourceSession,
-        search_enabled: true,
-        provenance: {
-          method: "summary_promotion",
-          channel: "dialog_distill",
-          session_id: sourceSession,
-          msg_id: null,
-          quote: null,
-          block_id: null,
+  withQueueLock(() => {
+    const queue = readJsonSafe(QUEUE_FILE, []);
+    const queueSet = new Set(
+      queue.filter(q => q && q.status === "pending_review" && q.draft && q.draft.text).map(q => normText(q.draft.text))
+    );
+    for (const c of cands) {
+      if (!c || typeof c !== "object") continue;
+      const text = String(c.text || c.content || "").trim();
+      if (!text) continue;
+      const key = normText(text);
+      if (!key || activeSet.has(key) || queueSet.has(key)) {
+        skippedDup++;
+        continue;
+      }
+      queueSet.add(key);
+      const qid = "mq_" + crypto.randomBytes(6).toString("hex");
+      const triggers = parseTriggers(c.triggers);
+      const sourceSession = inferSourceSessionForCandidate(dayMsgs, text, triggers);
+      queue.push({
+        id: qid,
+        status: "pending_review",
+        created_at: now,
+        source: "memory_worker_mcp",
+        reason: "外包 MCP 蒸馏提交（" + (date || "未标日期") + "）",
+        details: ["由独立外包 MCP 蒸馏提交"],
+        judge_status: "completed",
+        judge: null,
+        draft: {
+          text,
+          kind: "event",
+          origin: "promotion",
+          triggers,
+          source_session: sourceSession,
+          search_enabled: true,
+          provenance: {
+            method: "summary_promotion",
+            channel: "dialog_distill",
+            session_id: sourceSession,
+            msg_id: null,
+            quote: null,
+            block_id: null,
+          },
         },
-      },
-    });
-    queueIds.push(qid);
-    queued++;
-  }
-
-  if (queued > 0) writeJsonAtomic(QUEUE_FILE, queue);
+      });
+      queueIds.push(qid);
+      queued++;
+    }
+    if (queued > 0) writeJsonAtomic(QUEUE_FILE, queue);
+  });
 
   let marked = false;
   if (markDone && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
@@ -346,12 +372,6 @@ async function handleJudgeSubmit(args) {
   const results = Array.isArray(args.results) ? args.results : [];
   if (!results.length) return { error: "results 必填（非空数组）" };
 
-  const queue = readJsonSafe(QUEUE_FILE, []);
-  const byId = new Map();
-  for (const q of queue) {
-    if (q && q.id) byId.set(q.id, q);
-  }
-
   const autoOn = readAutoApprove();
   const store = createStore({ rootDir: ROOT_DIR, config: {} });
   const now = nowIso();
@@ -359,63 +379,71 @@ async function handleJudgeSubmit(args) {
   let autoApproved = 0;
   const notFound = [];
 
-  for (const r of results) {
-    if (!r || typeof r !== "object") continue;
-    const qid = String(r.queue_id || r.id || "").trim();
-    const rec = byId.get(qid);
-    if (!rec || rec.status !== "pending_review") {
-      if (qid) notFound.push(qid);
-      continue;
+  withQueueLock(() => {
+    const queue = readJsonSafe(QUEUE_FILE, []);
+    const byId = new Map();
+    for (const q of queue) {
+      if (q && q.id) byId.set(q.id, q);
     }
-    const wNum = r.worth == null ? null : Number(r.worth);
-    const worth = (wNum != null && Number.isFinite(wNum) && wNum >= 0 && wNum <= 1)
-      ? Math.round(wNum * 100) / 100
-      : null;
-    const worthReason = String(r.worth_reason || "").slice(0, 200) || null;
-    const rel = String(r.relation || "coexist").trim();
-    const relReason = String(r.relation_reason || "").slice(0, 200) || null;
-    const triggers = r.triggers !== undefined ? parseTriggers(r.triggers) : null;
 
-    if (triggers && triggers.length && rec.draft) {
-      rec.draft.triggers = triggers;
-    }
-    const existingSim = (rec.judge && Array.isArray(rec.judge.similar)) ? rec.judge.similar : [];
-    rec.judge = {
-      worth,
-      worth_reason: worthReason,
-      volatility: null,
-      volatility_reason: null,
-      suggested_kind: null,
-      suggested_kind_reason: null,
-      similar: existingSim.length ? existingSim.map(s => Object.assign({}, s, { relation: rel, relation_reason: relReason })) : [],
-    };
-    rec.judge_status = "completed";
-    rec.judge_error = null;
-    rec.details = ["外包 MCP 门卫评分完成（relation=" + rel + (worth != null ? ", worth=" + worth : "") + "）"];
-    updated++;
+    for (const r of results) {
+      if (!r || typeof r !== "object") continue;
+      const qid = String(r.queue_id || r.id || "").trim();
+      const rec = byId.get(qid);
+      if (!rec || rec.status !== "pending_review") {
+        if (qid) notFound.push(qid);
+        continue;
+      }
+      const wNum = r.worth == null ? null : Number(r.worth);
+      const worth = (wNum != null && Number.isFinite(wNum) && wNum >= 0 && wNum <= 1)
+        ? Math.round(wNum * 100) / 100
+        : null;
+      const worthReason = String(r.worth_reason || "").slice(0, 200) || null;
+      const rel = String(r.relation || "coexist").trim();
+      const relReason = String(r.relation_reason || "").slice(0, 200) || null;
+      const triggers = r.triggers !== undefined ? parseTriggers(r.triggers) : null;
 
-    if (autoOn && rel !== "duplicate" && worth != null && worth >= 0.6 && rec.draft && rec.draft.text) {
-      const created = store.create({
-        text: rec.draft.text,
-        kind: "event",
-        origin: rec.draft.origin || "promotion",
-        triggers: Array.isArray(rec.draft.triggers) ? rec.draft.triggers : [],
-        source_session: rec.draft.source_session || null,
-        search_enabled: true,
+      if (triggers && triggers.length && rec.draft) {
+        rec.draft.triggers = triggers;
+      }
+      const existingSim = (rec.judge && Array.isArray(rec.judge.similar)) ? rec.judge.similar : [];
+      rec.judge = {
         worth,
         worth_reason: worthReason,
-        provenance: rec.draft.provenance || { method: "summary_promotion", channel: "dialog_distill" },
-      });
-      if (created && created.ok) {
-        rec.status = "approved";
-        rec.resolved_at = now;
-        rec.entry_id = created.entry.id;
-        autoApproved++;
+        volatility: null,
+        volatility_reason: null,
+        suggested_kind: null,
+        suggested_kind_reason: null,
+        similar: existingSim.length ? existingSim.map(s => Object.assign({}, s, { relation: rel, relation_reason: relReason })) : [],
+      };
+      rec.judge_status = "completed";
+      rec.judge_error = null;
+      rec.details = ["外包 MCP 门卫评分完成（relation=" + rel + (worth != null ? ", worth=" + worth : "") + "）"];
+      updated++;
+
+      if (autoOn && rel !== "duplicate" && worth != null && worth >= 0.6 && rec.draft && rec.draft.text) {
+        const created = store.create({
+          text: rec.draft.text,
+          kind: "event",
+          origin: rec.draft.origin || "promotion",
+          triggers: Array.isArray(rec.draft.triggers) ? rec.draft.triggers : [],
+          source_session: rec.draft.source_session || null,
+          search_enabled: true,
+          worth,
+          worth_reason: worthReason,
+          provenance: rec.draft.provenance || { method: "summary_promotion", channel: "dialog_distill" },
+        });
+        if (created && created.ok) {
+          rec.status = "approved";
+          rec.resolved_at = now;
+          rec.entry_id = created.entry.id;
+          autoApproved++;
+        }
       }
     }
-  }
 
-  if (updated > 0) writeJsonAtomic(QUEUE_FILE, queue);
+    if (updated > 0) writeJsonAtomic(QUEUE_FILE, queue);
+  });
   return { ok: true, updated, auto_approved: autoApproved, auto_approve_enabled: autoOn, not_found: notFound };
 }
 
@@ -684,7 +712,7 @@ const TOOLS = [
   },
   {
     name: "distill_get_day",
-    description: "拉取指定日期（YYYY-MM-DD）的打包对话原文：已自动排除归档与不参与检索的会话组，包含前一天末尾 20 轮参考 + 当天全部对话 + 后一天开头 20 轮参考，单条工具记录截断于 800 字。严格只提取当天发生的客观事件（格式：YYYY-MM-DD HH:mm 或时间范围 + 事实，不加评价）。内容较长时按 part 分段拉取。",
+    description: "拉取指定日期（YYYY-MM-DD）的打包对话原文：已自动排除归档与不参与检索的会话组，包含前一天末尾 20 轮参考 + 当天全部对话 + 后一天开头 20 轮参考，单条工具记录截断于 800 字。严格只按事件提炼当天值得留存的具体事情（格式：事件主题（YYYY-MM-DD 时段或时间）：具体事实，不记流水账）。内容较长时按 part 分段拉取。",
     inputSchema: {
       type: "object",
       properties: {
@@ -698,18 +726,18 @@ const TOOLS = [
   },
   {
     name: "distill_submit",
-    description: "提交某一天提取好的客观事件数组到待审队列（自动去重、统一落事件类），并可将该日期标记为已蒸馏。",
+    description: "提交某一天提取好的事件数组直接进入待审队列（仅做基础同文去重、不走门卫拦截），并可将该日期标记为已蒸馏。",
     inputSchema: {
       type: "object",
       properties: {
         date: { type: "string", description: "对应日期，格式 YYYY-MM-DD" },
         candidates: {
           type: "array",
-          description: "客观事件候选数组",
+          description: "事件候选数组",
           items: {
             type: "object",
             properties: {
-              text: { type: "string", description: "事件正文：YYYY-MM-DD HH:mm（或时间范围）+ 客观事实，无主观评价" },
+              text: { type: "string", description: "事件正文：事件主题（YYYY-MM-DD 时段或时间）：具体事实，可带少量有信息量的原话" },
               triggers: { type: "array", items: { type: "string" }, description: "1-4 个具体检索关键词" },
             },
             required: ["text"],
@@ -940,24 +968,41 @@ const server = http.createServer((req, res) => {
     return;
   }
   let raw = "";
+  let tooLarge = false;
   req.on("data", chunk => {
+    if (tooLarge) return;
     raw += chunk;
-    if (raw.length > 10 * 1024 * 1024) { req.destroy(); }
+    if (raw.length > 10 * 1024 * 1024) {
+      tooLarge = true;
+      res.writeHead(413, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Payload Too Large" } }));
+      req.destroy();
+    }
   });
   req.on("end", async () => {
-    let msg;
-    try { msg = JSON.parse(raw); } catch (_) {
-      res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-      res.end(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }));
-      return;
+    if (tooLarge) return;
+    try {
+      let msg;
+      try { msg = JSON.parse(raw); } catch (_) {
+        res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }));
+        return;
+      }
+      const out = await handleRpc(msg);
+      if (out === null) {
+        res.writeHead(202);
+        res.end();
+        return;
+      }
+      sendRpc(req, res, out);
+    } catch (err) {
+      if (!res.headersSent) {
+        res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32603, message: String((err && err.message) || err) } }));
+      } else if (!res.writableEnded) {
+        try { res.end(); } catch (_) {}
+      }
     }
-    const out = await handleRpc(msg);
-    if (out === null) {
-      res.writeHead(202);
-      res.end();
-      return;
-    }
-    sendRpc(req, res, out);
   });
 });
 

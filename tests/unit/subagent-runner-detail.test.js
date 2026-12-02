@@ -6,13 +6,14 @@ const path = require("path");
 // 影子目录隔离：所有记录、时间线和归档都只写 /tmp，不碰 gateway 正在使用的 data/。
 const SRC = process.env.SUBAGENT_RUNNER_SRC || path.join(__dirname, "..", "..", "lib", "subagent-runner.js");
 const TMP = fs.mkdtempSync("/tmp/subagent-detail-test-");
-for (const d of ["lib", "mcp", "data/subagent", "timeline_data"]) fs.mkdirSync(path.join(TMP, d), { recursive: true });
+for (const d of ["lib", "mcp", "utils", "data/subagent", "timeline_data"]) fs.mkdirSync(path.join(TMP, d), { recursive: true });
 let source = fs.readFileSync(SRC, "utf8");
 const exported = "return { start, report, log, statusOf, statusAll, _running, findReportInTimeline, stop, detail, ensureSubPersona };";
 if (!source.includes(exported)) throw new Error("subagent-runner 导出入口已变化，请同步测试锚点");
 // 只在测试副本里暴露 _run/_activity，生产文件不增加测试接口。
 source = source.replace(exported, "return { start, report, log, statusOf, statusAll, _running, _activity, _run, findReportInTimeline, stop, detail, ensureSubPersona };");
 fs.writeFileSync(path.join(TMP, "lib", "subagent-runner.js"), source);
+fs.copyFileSync(path.join(__dirname, "..", "..", "utils", "json_atomic.js"), path.join(TMP, "utils", "json_atomic.js"));
 fs.writeFileSync(path.join(TMP, "mcp", "mcp-client.js"), "exports.loadConfig=()=>[]; exports.McpServerClient=function(){};");
 fs.writeFileSync(path.join(TMP, "lib", "timeline-dir.js"), "const p=require('path'); exports.timelineDirOf=b=>p.join(b,'timeline_data');");
 

@@ -175,7 +175,7 @@ function repairToolCallPairs(msgs) {
           break;
         }
       }
-      console.log(`⚠️ 自动修复：移除不完整的 tool_calls (索引 ${i})`);
+      console.log(`[chat-context] 自动修复：移除不完整的 tool_calls (索引 ${i})`);
     }
   }
 
@@ -199,7 +199,7 @@ function repairToolCallPairs(msgs) {
     }
     if (!hasMatchingToolCalls) {
       removeSet.add(i);
-      console.log(`⚠️ 自动修复：移除孤立的 tool 消息 (索引 ${i})`);
+      console.log(`[chat-context] 自动修复：移除孤立的 tool 消息 (索引 ${i})`);
     }
   }
 

@@ -41,36 +41,26 @@ function testAppend() {
   } catch (e) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e2) {} throw e; }
 }
 
-// ---------- P2：从 server.js 抽出 syncDiaryTimelineMessages，注入 mock 执行 ----------
-function extractFn(name) {
-  const src = fs.readFileSync(ROOT + "server.js", "utf8");
-  const head = "function " + name + "(";
-  const i = src.indexOf(head);
-  assert.ok(i !== -1, "server.js 里找不到 " + name);
-  const open = src.indexOf("{", i);
-  let depth = 0, j = open;
-  for (; j < src.length; j++) {
-    if (src[j] === "{") depth++;
-    else if (src[j] === "}") { depth--; if (depth === 0) { j++; break; } }
-  }
-  const body = src.slice(i, j);
-  return new Function("loadTimeline", "saveTimeline", "sseNotify",
-    body + "\nreturn " + name + ";");
+// ---------- P2：直接调用 lib/timeline.js 的 syncDiaryTimelineMessages，注入 mock 执行 ----------
+const { createTimeline } = require(ROOT + "lib/timeline");
+function makeSyncFn(loadTimeline, saveTimeline, sseNotify) {
+  return createTimeline({
+    _loadTimeline: loadTimeline,
+    _saveTimeline: saveTimeline,
+    sseNotify,
+  }).syncDiaryTimelineMessages;
 }
 
 function testSync() {
   return (async () => {
-    const syncDiaryTimelineMessages = extractFn("syncDiaryTimelineMessages");
-
     await test("P2a 按 diary_id 定点更新，其它消息不动", async () => {
-      const fn = extractFn("syncDiaryTimelineMessages");
       const tl = [
         { id: "m1", role: "assistant", content: "普通消息", position: 1 },
         { id: "m2", role: "assistant", kind: "diary", diary_id: 7, content: "[DIARY]旧文[/DIARY]", position: 2.5 },
         { id: "m3", role: "assistant", kind: "diary", diary_id: 8, content: "[DIARY]别的日记[/DIARY]", position: 3.5 }
       ];
       let saved = null, notified = 0;
-      const r = fn((sid) => tl, (t) => { saved = t; }, () => { notified++; })("s_x", 7, "[DIARY]新文[/DIARY]");
+      const r = makeSyncFn((sid) => tl, (t) => { saved = t; }, () => { notified++; })("s_x", 7, "[DIARY]新文[/DIARY]");
       assert.deepStrictEqual(r, { patched: 1, missing: false });
       assert.strictEqual(saved[1].content, "[DIARY]新文[/DIARY]");
       assert.strictEqual(saved[1].diary_id, 7, "外键保留");
@@ -80,34 +70,19 @@ function testSync() {
     });
 
     await test("P2b 无匹配 → missing:true，不落盘", async () => {
-      const fn = extractFn2("syncDiaryTimelineMessages");
       const tl = [{ id: "m1", role: "assistant", kind: "diary", diary_id: 9, content: "[DIARY]x[/DIARY]" }];
       let saved = null;
-      const r = fn((sid) => tl, (t) => { saved = t; }, () => {})("s_x", 777, "[DIARY]y[/DIARY]");
+      const r = makeSyncFn((sid) => tl, (t) => { saved = t; }, () => {})("s_x", 777, "[DIARY]y[/DIARY]");
       assert.deepStrictEqual(r, { patched: 0, missing: true }, "应报 missing");
       assert.strictEqual(saved, null, "不应落盘");
     });
 
     await test("P2c diaryId 为 null（旧消息无外键）→ 直接 missing，不读盘", async () => {
-      const fn = extractFn2("syncDiaryTimelineMessages");
       let loaded = 0;
-      const r = fn(() => { loaded++; return []; }, () => {}, () => {})("s_x", null, "[DIARY]y[/DIARY]");
+      const r = makeSyncFn(() => { loaded++; return []; }, () => {}, () => {})("s_x", null, "[DIARY]y[/DIARY]");
       assert.deepStrictEqual(r, { patched: 0, missing: true });
       assert.strictEqual(loaded, 0, "不应读时间线");
     });
-
-    function extractFn2(name) {
-      const src = fs.readFileSync(ROOT + "server.js", "utf8");
-      const i = src.indexOf("function " + name + "(");
-      const o = src.indexOf("{", i);
-      let d = 0, end = -1;
-      for (let k = o; k < src.length; k++) {
-        if (src[k] === "{") d++;
-        else if (src[k] === "}") { d--; if (!d) { end = k + 1; break; } }
-      }
-      const body = src.slice(i, end);
-      return new Function("loadTimeline", "saveTimeline", "sseNotify", body + "\nreturn " + name + ";");
-    }
   })();
 }
 

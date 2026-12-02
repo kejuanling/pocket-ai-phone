@@ -271,8 +271,7 @@ function scanTimelineGuard() {
     }
   } catch (e) { console.warn("[timeline-guard] 扫描异常:", e.message); }
 }
-setInterval(scanTimelineGuard, TIMELINE_GUARD_SCAN_MS).unref();
-scanTimelineGuard(); // 启动兜底先扫一次
+// scanTimelineGuard 定时与启动首扫已下移至 createTimeline 初始化之后（见下文批 7b）
 
 // ========================
 // 幂等回放：同一 client_msg_id 的重复请求直接回放上次已生成的回复，
@@ -721,7 +720,7 @@ const { safeSessionToken } = require("./lib/session-token");
 const upstreamAlert = require("./lib/upstream-alert"); // 2026-09-28 上游 402（余额不足）提醒
 upstreamAlert.setPushFn(function (opts) { return sendPushNotification(opts); });
 
-// 1021：Claude 订阅的出海线路看护。每 5 分钟探一次出口，断了且已配置可选集成时重连；
+// 1021：Claude 订阅的出海线路看护。每 5 分钟探一次出口，断了就重连火种 US-V18；
 // 连续 3 次失败就停手并发 Bark，把状态交回给人。只影响 Claude 那条供应商，
 // 出口守卫会继续拦着不让裸奔，其它聊天完全不受影响。
 try {
@@ -951,29 +950,38 @@ function normalizeMessageForTimeline(msg) {
 }
 
 
-/* [位置:server.js·getContextHiddenDiaryIds / formatTimelineDiaryForLLM] [时间线日记按 id 隐藏与展示 id] [按 diary.json mtime 缓存 context_hidden 集合；发给模型前过滤掉已取消上下文固定展示的时间线日记（不影响聊天记录和检索），未隐藏的在日记时间行补带 id 供 AI 识别] [注释时间 2026-11-24] */
-let _diaryCtxHiddenCache = { mtimeMs: -1, ids: new Set() };
-function getContextHiddenDiaryIds() {
+/* [位置:server.js·getTimelineKeepLetterIds / isAssistantTimelineDiaryMsg / formatTimelineDiaryForLLM] [时间线日记移出模型上下文、仅保留信封] [按 diary.json mtime 缓存未隐藏且未 context_hidden 的信封（kind=letter）id 集合；发给模型前将本会话时间线里的普通日记（role=assistant 且 kind=diary 或历史 [DIARY] 块）直接过滤出上下文，仅信封保留在上下文并补带 id；不动跨窗口 Earlier Days 与 developer 通知] [注释时间 2026-12-01] */
+const _TIMELINE_DIARY_WRAP_RE = /^\s*(?:（(?:\d{4}-\d{2}-\d{2} \d{2}:\d{2}\s+)?diary(?:\s*·\s*id:\s*\d+)?）\s*)?\[DIARY\]/i;
+let _diaryLetterKeepCache = { mtimeMs: -1, ids: new Set() };
+function getTimelineKeepLetterIds() {
   try {
     const p = diaryStore.storePath(__dirname);
     const st = fs.statSync(p);
-    if (st.mtimeMs === _diaryCtxHiddenCache.mtimeMs) return _diaryCtxHiddenCache.ids;
+    if (st.mtimeMs === _diaryLetterKeepCache.mtimeMs) return _diaryLetterKeepCache.ids;
     const entries = diaryStore.listEntries(__dirname);
     const ids = new Set();
     for (const e of entries) {
-      if (e && (e.context_hidden === true || e.hidden === true)) ids.add(String(e.id));
+      if (e && e.kind === "letter" && e.hidden !== true && e.context_hidden !== true) ids.add(String(e.id));
     }
-    _diaryCtxHiddenCache = { mtimeMs: st.mtimeMs, ids };
+    _diaryLetterKeepCache = { mtimeMs: st.mtimeMs, ids };
     return ids;
   } catch (e) {
-    return _diaryCtxHiddenCache.ids;
+    return _diaryLetterKeepCache.ids;
   }
 }
 
+function isAssistantTimelineDiaryMsg(msg) {
+  if (!msg || msg.role !== "assistant") return false;
+  if (msg.kind === "diary") return true;
+  if (typeof msg.content === "string" && _TIMELINE_DIARY_WRAP_RE.test(msg.content)) return true;
+  return false;
+}
+
 function formatTimelineDiaryForLLM(msg) {
-  if (!msg || msg.kind !== "diary" || msg.diary_id == null) return msg;
+  if (!isAssistantTimelineDiaryMsg(msg)) return msg;
+  if (msg.diary_id == null) return null;
   const idStr = String(msg.diary_id);
-  if (getContextHiddenDiaryIds().has(idStr)) return null;
+  if (!getTimelineKeepLetterIds().has(idStr)) return null;
   if (typeof msg.content !== "string" || !msg.content) return msg;
   const firstLine = msg.content.split("\n")[0] || "";
   if (/\bid:\s*\d+/i.test(firstLine)) return msg;
@@ -993,7 +1001,7 @@ function prepareMessageForLLM(msg) {
     let content = stripKelivoSystemBloat(normalizeContentToText(msg.content));
     return { ...msg, content };
   }
-  if (msg.kind === "diary" && msg.diary_id != null) {
+  if (isAssistantTimelineDiaryMsg(msg)) {
     const formatted = formatTimelineDiaryForLLM(msg);
     if (!formatted) return null;
     msg = formatted;
@@ -1104,170 +1112,44 @@ function createContentTagFilter() {
 // 调用方（appendMessages/appendRequestMessages/历史接口等）原地增删改的是克隆，
 // 绝不污染缓存里的共享数组，避免跨请求/跨异步共享可变引用导致串扰。
 // 任何 saveTimeline 都会改动文件 mtime/size → 指纹变化 → 下次自动重读，无需显式失效。
-const _timelineCache = new Map(); // sessionId -> { fp, data, cost }；Map 插入顺序即 LRU 顺序（最旧在前）
-const _TIMELINE_CACHE_MAX = 60;
-// 1111 内存治理：除条数外再按「文件字节」设预算。原先只限 60 条，时间线 JSON.parse 后堆占用约为文件的 2.1 倍，
-// top60 文件合计 129MB → 缓存写满可吃 ~270MB，是 gateway 反复顶到 900M 被 pm2 杀的主因之一。
-// 48MB 文件字节 ≈ 100MB 堆。单个文件超预算则不进缓存（每次直接读盘，慢一点但不占常驻）。
-const _TIMELINE_CACHE_MAX_BYTES = 48 * 1024 * 1024;
-let _timelineCacheBytes = 0;
-function _timelineCacheDrop(sessionId) {
-  const old = _timelineCache.get(sessionId);
-  if (old) { _timelineCacheBytes -= old.cost; _timelineCache.delete(sessionId); }
-}
-function _timelineCachePut(sessionId, fp, data) {
-  _timelineCacheDrop(sessionId);
-  const cost = parseInt(fp, 10) || 0;   // fp 形如 size:mtime:ctime:ino，首段即文件字节数，零额外 IO
-  if (cost > _TIMELINE_CACHE_MAX_BYTES) return;
-  _timelineCache.set(sessionId, { fp, data, cost });
-  _timelineCacheBytes += cost;
-  while (_timelineCache.size > _TIMELINE_CACHE_MAX || _timelineCacheBytes > _TIMELINE_CACHE_MAX_BYTES) {
-    const firstKey = _timelineCache.keys().next().value;
-    if (firstKey === undefined) break;
-    _timelineCacheDrop(firstKey);
-  }
-}
-// 1111：每 5 分钟记一行内存快照（RSS/堆/堆外/缓存），下次再顶内存时能直接看出是谁在涨。
-setInterval(() => {
-  try {
-    const m = process.memoryUsage(), mb = n => Math.round(n / 1048576);
-    console.log("[mem] rss=" + mb(m.rss) + "MB heapUsed=" + mb(m.heapUsed) + "MB heapTotal=" + mb(m.heapTotal) +
-      "MB external=" + mb(m.external) + "MB arrayBuffers=" + mb(m.arrayBuffers) +
-      "MB timelineCache=" + _timelineCache.size + "条/" + mb(_timelineCacheBytes) + "MB(文件字节)");
-  } catch (e) { /* 自检日志失败不影响主流程 */ }
-}, 5 * 60 * 1000).unref();
-const _corruptBackupDone = new Set(); // 已做过 .corrupt-* 备份的文件：同一轮损坏只备份一次，防反复 load 堆积备份
-// 时间线文件指纹（size:mtime:ctime:ino）：读缓存失效与写守卫「过期快照拒写」共用。
-// 2026-09-22 审查 M8：原只用 size:mtimeMs，同毫秒内等长编辑指纹不变 → 读缓存返回陈旧数据、
-// 写守卫失效。补 ctimeMs 与 ino（同一次 statSync 拿，零额外 IO）。
-function timelineFingerprint(file) {
-  try {
-    const st = fs.statSync(file);
-    return st.size + ":" + st.mtimeMs + ":" + st.ctimeMs + ":" + st.ino;
-  } catch (e) { return ""; }
-}
-// 时间线深拷贝（structuredClone 优先，退 JSON 往返）
-function cloneTimeline(data) {
-  try { return structuredClone(data); } catch (e) { return JSON.parse(JSON.stringify(data)); }
-}
-// 盘上是否已存在与该文件**内容相同**的 .corrupt-* 备份（2026-09-23 审查 M9）：
-// 内存去重集 _corruptBackupDone 在进程重启后清空，若文件仍损坏会再备份一份、逐次堆积；
-// 改为比对最近一份备份的内容哈希——同内容跳过，内容不同（新损坏）仍会新建备份。
-function hasSameCorruptBackup(file) {
-  try {
-    const dir = path.dirname(file);
-    const prefix = path.basename(file) + ".corrupt-";
-    const cands = fs.readdirSync(dir).filter(n => n.startsWith(prefix)).sort();   // 名字含 ISO 时间戳，字典序＝时间序
-    if (!cands.length) return false;
-    const last = path.join(dir, cands[cands.length - 1]);
-    const h = f => crypto.createHash("md5").update(fs.readFileSync(f)).digest("hex");
-    return h(file) === h(last);
-  } catch (e) {
-    return false;   // 异常按「没有同内容备份」处理——宁可多备一份，也不漏掉损坏现场
-  }
-}
-// 守卫标记（2026-09-19 审查 P1-2 配套）：loadTimeline 返回的克隆统一在「clone 之后」挂 __fp
-// （load 时刻的盘上指纹），因此 structuredClone 与 JSON fallback 两条克隆路径拿到的快照都带
-// 标记。数组自定义属性不进 JSON.stringify，不会落盘污染文件；saveTimeline 据此识别过期快照。
-function tagTimelineSnapshot(cloned, fp) {
-  try { cloned.__fp = fp; } catch (e) { /* client/stream cleanup */ }
-  return cloned;
-}
-function loadTimeline(sessionId) {
-  const file = timelineFileFor(sessionId);
-  if (!fs.existsSync(file)) return [];
-  const fp = timelineFingerprint(file);
-  const hit = _timelineCache.get(sessionId);
-  if (hit && hit.fp === fp) {
-    _timelineCache.delete(sessionId); _timelineCache.set(sessionId, hit);   // 命中则挪到队尾（LRU）
-    return tagTimelineSnapshot(cloneTimeline(hit.data), fp);
-  }
-  if (hit) _timelineCacheDrop(sessionId);   // 指纹变了：旧数据已过期，立即释放，别等淘汰
-  try {
-    const data = fs.readJsonSync(file);
-    _corruptBackupDone.delete(file); // 文件能正常解析＝已从损坏中恢复，下次再损坏要重新备份
-    _timelineCachePut(sessionId, fp, data);
-    return tagTimelineSnapshot(cloneTimeline(data), fp);
-  } catch (err) {
-    /* [位置:server.js·loadTimeline 读取失败] [先落一条 warn 再按损坏处理] [11-15 护栏测试踩到：代码缺陷（ReferenceError/TypeError，例如 11-11 内存治理新增的缓存符号没同步进测试的 parts 清单）也会落进这个 catch，被当成「文件损坏」备一份再返回空时间线——整个错误静默成 return []，除了一条 13 个月没人看的日志没有任何信号。这里补一条 warn 把错误名带出来；损坏分支的判定与行为一律不动] [注释时间 2026-11-15] */
-    console.warn("[timeline] 读取时间线失败（按损坏处理）: " + ((err && err.name) || "Error") + ": " + ((err && err.message) || String(err)) + " | file=" + file);
-    // 文件损坏：先备份（同一文件只备一次），返回带 __corrupt 标记的空时间线——
-    // saveTimeline 见标记且原文件仍在即拒写，绝不能用空数组覆盖损坏的历史文件。
-    if (!_corruptBackupDone.has(file)) {
-      try {
-        // 2026-09-23 审查 M9：去重集只在内存，进程重启后清空 → 文件仍损坏时会重复备份、
-        // .corrupt-* 逐次堆积。补一层「盘上已有同内容备份则跳过」（比对最近一份的 md5）。
-        if (!hasSameCorruptBackup(file)) {
-          const bak = file + ".corrupt-" + new Date().toISOString().replace(/[:.]/g, "-");
-          fs.copySync(file, bak);
-          console.error("[timeline] 时间线文件损坏，已备份到 " + bak + "，本次按空时间线处理；该文件的后续写入将被拒绝直至人工恢复:", err.message);
-          notifyTimelineWriteRejected("时间线文件损坏已备份(.corrupt-*)，该会话后续写入将被拒", sessionId);
-        } else {
-          console.error("[timeline] 时间线文件损坏，盘上已有同内容 .corrupt-* 备份，跳过重复备份；本次按空时间线处理:", err.message);
-        }
-        _corruptBackupDone.add(file);   // 本轮已处理（同内容备份已存在时也标记，避免反复扫盘）
-      } catch (bakErr) {
-        console.error("[timeline] 时间线文件损坏且备份失败（写入守卫仍会拒绝覆盖）:", err.message, "|", bakErr.message);
-      }
-    }
-    const empty = [];
-    try { empty.__corrupt = true; } catch (e) { /* client/stream cleanup */ }
-    return empty;
-  }
-}
+// 时间线核心读写与守卫：2026-12-02 批 7b 拆到 lib/timeline.js
+const {
+  loadTimeline,
+  saveTimeline,
+  isSessionTombstoned,
+  markSessionDeleted,
+  extractTimestampWithMemory,
+  isSpecialEvent,
+  isRealMessageForTimeline,
+  buildTimeline,
+  appendMessages,
+  appendMessage,
+  patchMessage,
+  diaryBodyOnly,
+  syncDiaryTimelineMessages,
+  tailHasReply,
+  appendRequestMessages,
+  handleSnapshotAfterTailCut,
+  appendSpecialEvent,
+} = require("./lib/timeline").createTimeline({
+  baseDir: __dirname,
+  timelineFileFor,
+  guardTimelineCopy,
+  contextReplacements,
+  normalizeContentToText,
+  normalizeMessageForTimeline,
+  isImageContentPart,
+  sseNotify,
+  resolveSessionSystemPrompt,
+  sessionPromptBackupId,
+  unarchiveSession,
+  sendPushNotification: (...args) => sendPushNotification(...args),
+  enableMemLog: true,
+});
 
-// ── 会话删除墓碑（2026-09-20 审查 F-3 配套）──
-// 删除会话后，迟到的写入（生成中回复收尾/唤醒事件等）会用「空时间线+新消息」把已删会话
-// 以残骸文件复活。删除时在此记墓碑（相对路径，与 TIMELINE_FILE 同一 cwd 约定），saveTimeline
-// 见墓碑且文件不存在即拒写；TTL 过期自动失效（此后同 id 重建不再拦截）。单用户场景 cap 50 条。
-const TOMBSTONE_FILE = path.join("data", "deleted_sessions.json");
-const SESSION_TOMBSTONE_TTL_MS = 24 * 60 * 60 * 1000;
-function readDeletedSessionsMap() {
-  try {
-    const v = fs.readJsonSync(TOMBSTONE_FILE);
-    return (v && typeof v === "object" && !Array.isArray(v)) ? v : {};
-  } catch (e) { return {}; }
-}
-function writeDeletedSessionsMap(map) {
-  try {
-    fs.mkdirSync(path.dirname(TOMBSTONE_FILE), { recursive: true });
-    atomicWriteJsonSync(TOMBSTONE_FILE, map);
-  } catch (e) { console.warn("[timeline] 写会话删除墓碑失败:", e.message); }
-}
-function pruneDeletedSessions(map, now) {
-  const out = {};
-  for (const k of Object.keys(map)) {
-    const t = Number(map[k]);
-    if (Number.isFinite(t) && now - t < SESSION_TOMBSTONE_TTL_MS) out[k] = t;
-  }
-  return out;
-}
-function isSessionTombstoned(token, now) {
-  if (!token || token === "default") return false;
-  const map = readDeletedSessionsMap();
-  const t = Number(map[token]);
-  return Number.isFinite(t) && (now || Date.now()) - t < SESSION_TOMBSTONE_TTL_MS;
-}
-function markSessionDeleted(sessionId) {
-  const token = safeSessionToken(sessionId);
-  if (!token || token === "default") return false;
-  const now = Date.now();
-  const map = pruneDeletedSessions(readDeletedSessionsMap(), now);
-  map[token] = now;
-  const keys = Object.keys(map);
-  if (keys.length > 50) {
-    keys.sort((a, b) => map[a] - map[b]);
-    for (let i = 0; i < keys.length - 50; i++) delete map[keys[i]];
-  }
-  writeDeletedSessionsMap(map);
-  return true;
-}
-
-// 原子写入：先写临时文件再 rename，避免进程被杀/崩溃时把 JSON 写坏。
-// 2026-09-30 V10 收敛：实现统一委托 json_atomic.writeJsonAtomic（七份重复实现唯一来源），函数名保留。
-function atomicWriteJsonSync(file, data) {
-  _writeJsonAtomicBase(file, data);
-}
+// 启动时间线守护巡检（原 273-274 行，下移至 createTimeline 之后以确保 isSessionTombstoned 与 TIMELINE_DIR_NAME 均已就绪）
+setInterval(scanTimelineGuard, TIMELINE_GUARD_SCAN_MS).unref();
+scanTimelineGuard(); // 启动兜底先扫一次
 
 function atomicWriteFileSync(file, content) {
   const tmp = file + "." + process.pid + "." + Date.now() + ".tmp";
@@ -1280,691 +1162,6 @@ function atomicWriteFileSync(file, content) {
   } finally {
     try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch (e) { console.warn('[server.js:1049] cleanup failed:', e.message); }
   }
-}
-
-
-
-
-// ========================
-// 保存 timeline（保留 SP）
-// ========================
-// 2026-09-21 审查 H3②+H4：拒写/损坏对管理员必须可见——此前只有 console.error，
-// 调用方又不检查 saveTimeline 返回值，会话冻结/消息丢弃完全静默。Bark 推送 fire-and-forget。
-function notifyTimelineWriteRejected(reason, sessionId) {
-  try {
-    sendPushNotification({
-      title: "⚠️ 时间线写入被拒",
-      body: `会话 ${sessionId || "default"}：${reason}。该会话可能已冻结/消息未落盘，请尽快人工处理。`,
-      channel: "bark"
-    }).catch(e => console.error("[timeline] 拒写告警推送失败:", e.message));
-  } catch (e) { console.error("[timeline] 拒写告警推送异常:", e.message); }
-}
-function saveTimeline(messages, sessionId) {
-  const file = timelineFileFor(sessionId);
-  // ── 写守卫（2026-09-19 审查 P1-2 配套）：两条拒写规则，先 corrupt 后过期快照。──
-  // 1) 损坏守卫：loadTimeline 因文件损坏返回的空时间线（带 __corrupt）绝不能写回，
-  //    否则一次普通 append 就把整份历史覆盖成「空 + 新消息」（原文件已有 .corrupt-* 备份）。
-  if (messages && messages.__corrupt === true && fs.existsSync(file)) {
-    console.error("[timeline] 拒绝写入：会话 " + (sessionId || "default") + " 的时间线文件此前读取损坏（.corrupt-* 已备份），本次写入已丢弃以保护原文件。请人工核对恢复后重试。");
-    notifyTimelineWriteRejected("时间线文件损坏，写入被拒（会话冻结中）", sessionId);
-    return false;
-  }
-  // 2) 过期快照守卫：克隆数组带 __fp（load 时刻的盘上指纹）。盘上指纹已变＝load 与 save
-  //    之间发生过其他写入（跨 await 携带旧快照的调用方式），放行会覆盖掉那些新写入——
-  //    拒写并要求重新 load。现有同步原语（load→改→save 无 await）指纹必然一致，不受影响。
-  if (messages && messages.__fp !== undefined && fs.existsSync(file)) {
-    const curFp = timelineFingerprint(file);
-    if (curFp && curFp !== messages.__fp) {
-      console.error("[timeline] 拒绝写入：会话 " + (sessionId || "default") + " 的快照已过期（load 时指纹 " + messages.__fp + " ≠ 盘上当前 " + curFp + "，期间有其他写入）。本次写入已丢弃以避免覆盖新消息，请重新 loadTimeline 后再修改。");
-      notifyTimelineWriteRejected("快照过期冲突，写入被拒（本条修改未落盘）", sessionId);
-      return false;
-    }
-  }
-  // 3) 墓碑守卫：文件已删除且仍在墓碑期内 → 拒绝重建（防迟到写入复活已删会话，见 markSessionDeleted）
-  if (!fs.existsSync(file)) {
-    if (isSessionTombstoned(safeSessionToken(sessionId))) {
-      console.error("[timeline] 拒绝写入：会话 " + (sessionId || "default") + " 已删除且在墓碑期内，本次写入已丢弃（防迟到写入复活已删会话）。");
-      notifyTimelineWriteRejected("会话已删除（墓碑期），迟到写入被拒", sessionId);
-      return false;
-    }
-  }
-  // 稳定 id：任何写盘路径都保证每条消息有唯一 id（老数据首次被写时补齐），
-  // 供「编辑/删除 diff 协议」按 id 定点 patch，position 不动、不再重排。system 也统一给 id。
-  for (const m of messages) { if (m && !m.id) m.id = crypto.randomUUID(); }
-  // 1007-17 日记版本化（gitid）：日记消息 id 稳定，但正文会经 /xie-diary 编辑后同步回时间线
-  // （syncDiaryTimelineMessages 改 content、不动 id）。只按 id 认就察觉不到内容变了。
-  // 统一放在写盘出口补：覆盖全部创建路径（对话/MCP/唤醒）+ 编辑同步路径，不会漏打。
-  // 指纹是确定性的：内容没变时重算值不变，重复写盘不会产生假变更。
-  for (const m of messages) {
-    if (!m || m.kind !== "diary") continue;
-    try {
-      const _dt = (typeof m.content === "string") ? m.content : normalizeContentToText(m.content);
-      const _dh = contextReplacements.contentRevHash ? contextReplacements.contentRevHash(_dt) : "";
-      if (_dh) m.diaryRev = "diary:" + ((m.diary_id != null) ? String(m.diary_id) : "") + ":" + _dh;
-    } catch (e) { /* 单条失败不阻断写盘 */ }
-  }
-  const sp = messages.find(m => m.role === "system");
-  const nonSP = messages.filter(m => m.role !== "system");
-  // 兜底：任何写入路径都补齐缺失的 time（system 除外），避免历史消息/特殊事件缺时间
-  backfillMissingTimes(nonSP);
-  // 不再截断：完全保留客户端发送的全部消息（仅将 SP 放在首位）
-  const final = sp ? [sp, ...nonSP] : nonSP;
-  // 1010-21 写时保护：同步副本到 data/timeline_guard/（watchdog 巡检自动恢复，防误删）
-  try { guardTimelineCopy(file, JSON.stringify(final)); } catch (e) { console.warn("[timeline-guard] 写保护失败:", e.message); }
-  atomicWriteJsonSync(file, final);
-  return true;
-}
-
-// ========================
-// 提取时间戳（支持多种格式）
-// 2026-09-30 V4 收敛：以下四个解析函数的本地实现已删，统一从 time_utils 引入
-// （见顶部 require 的别名映射：parseTimestampLabel/extractTimestamp/extractTrailingTimestampLabel/
-// extractCurrentTimeTagLabel）。extractTimestampWithMemory 的调用链保持不变。
-// ========================
-
-// 消息时间解析：优先 time 字段（客户端已传）→ <current_time> 标签 → 末尾时间缀 → 开头时间戳（AI 抄的）
-function extractTimestampWithMemory(msg) {
-  if (msg && msg.time) {
-    const d = new Date(msg.time);
-    if (!isNaN(d.getTime())) return d;
-  }
-  const text = normalizeContentToText(msg.content);
-  // 特殊事件：优先取内容【开头】的墙上时间（事件发生时间），
-  // 避免末尾「，且设定了主动唤醒时间：…」被误当成消息末尾的时间缀，导致事件被排到上下文最底部。
-  if (typeof isSpecialEvent === "function" && isSpecialEvent(msg)) {
-    const fromContent = extractTimestamp(text);
-    if (fromContent) return fromContent;
-  }
-  const fromTag = extractCurrentTimeTagLabel(text);
-  if (fromTag) return fromTag;
-  const fromTrailing = extractTrailingTimestampLabel(text);
-  if (fromTrailing) return fromTrailing;
-  const fromContent = extractTimestamp(text);
-  if (fromContent) return fromContent;
-  return null;
-}
-
-// 共影记录是整段观影的合并消息，开头是「（共影）2026-08-14 23:31 一起看《…》」；
-// 用首行时间作为整段记录的起始时间，注入主上下文时按这个时间落位，避免被推到末尾
-function extractCoRecordEventTime(msg) {
-  if (!msg || typeof msg.content !== "string") return null;
-  const m = msg.content.match(/^（共影）\s*(\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[ T]?)\d{1,2}[:：]\d{2})/);
-  return m ? parseTimestampLabel(m[1]) : null;
-}
-
-// ========================
-// 消息判断
-// ========================
-function isSpecialEvent(msg) {
-  // 结构化识别：与 context-replacements / context-compactor 统一，避免把真实对话里提到“记忆碎片/自动写了日记/推送”等词误判成事件
-  return contextReplacements.isSpecialEvent(msg);
-}
-
-// 特殊事件注入分类：一个事件可能命中多类，返回命中的所有分类 key
-// 「真实对话消息」判定（时间线写入/计数/搜索的统一口径）：排除 system、工具调用、
-// 特殊事件、<system> 开头的 user 伪装消息，只认 user/assistant
-function isRealMessageForTimeline(msg) {
-  if (msg.role === "system") return false;
-  // 1018：新建会话时从上一个会话原样复制来的对话（只给 AI 看）——不显示、不计数、不参与合并/分支下标
-  if (msg.kind === "recent_inherit") return false;
-  if (msg.tool_calls) return false;
-  if (isSpecialEvent(msg)) return false;
-  const contentText = normalizeContentToText(msg.content);
-  if (msg.role === "user" && contentText.trim().startsWith("<system>")) return false;
-  return msg.role === "user" || msg.role === "assistant";
-}
-
-// ========================
-// 补齐缺失 time 字段
-// 规则：优先取紧随其后的用户消息时间（末尾时间缀），没有就取前面最近一条用户消息时间，再兜底服务器当前时间。
-// 只补一次（此后由 oldByContent 保持稳定），保证所有消息（含特殊事件）都有时间，可按时间段定位与压缩。
-// ========================
-function backfillMissingTimes(messages) {
-  const arr = Array.isArray(messages) ? messages : [];
-  const n = arr.length;
-  // 每条消息“后面最近一条用户消息的时间”
-  const nextUserTime = new Array(n).fill(null);
-  let pending = null;
-  for (let i = n - 1; i >= 0; i--) {
-    nextUserTime[i] = pending;
-    const m = arr[i];
-    if (m && m.role === "user" && m.time) {
-      const d = new Date(m.time);
-      if (!isNaN(d.getTime())) pending = d;
-    }
-  }
-  let prevUserTime = null;
-  for (let i = 0; i < n; i++) {
-    const m = arr[i];
-    if (!m) continue;
-    if (m.time) {
-      const d = new Date(m.time);
-      if (m.role === "user" && !isNaN(d.getTime())) prevUserTime = d;
-      continue;
-    }
-    const pick = nextUserTime[i] || prevUserTime || new Date();
-    m.time = pick instanceof Date ? pick.toISOString() : String(pick);
-  }
-  return arr;
-}
-
-// ========================
-// 构建 Timeline
-// ========================
-function buildTimeline(kelivoMessages, sessionId) {
-  const oldTimeline = loadTimeline(sessionId);
-  // position → 旧时间线消息，用于找回已保存的 time，避免历史消息每次都回落为服务器时间
-  // 按 role+content 匹配旧时间线找回已保存的 time（position 在客户端增删后会错位，内容匹配更鲁棒）
-  const oldByContent = new Map();
-  for (const m of oldTimeline) {
-    if (!m.time) continue;
-    const key = m.role + "\u0000" + cardCanon(normalizeContentToText(m.content));   /* 11-06：与 keyOf 同口径 */
-    if (!oldByContent.has(key)) oldByContent.set(key, m);
-  }
-  // 本批最后一条实时 user 消息的下标（接收时刻≈真实时间，供唤醒判断使用）；
-  // 用下标而不是对象引用：map 展开后是新对象，引用比较永远为 false
-  let lastUserFallbackIdx = -1;
-  function toValidDate(value) {
-    if (!value) return null;
-    const d = new Date(value);
-    return isNaN(d.getTime()) ? null : d;
-  }
-  function resolveMessageTime(msg, idx) {
-    const direct = toValidDate(msg.time);
-    if (direct) return direct;
-    const old = oldByContent.get(msg.role + "\u0000" + cardCanon(normalizeContentToText(msg.content)));
-    const oldTime = toValidDate(old && old.time);
-    if (oldTime) return oldTime;
-    const fromContent = extractTimestampWithMemory(msg);
-    if (fromContent) return fromContent;
-    // 只有本批最后一条实时 user 消息才回填服务器接收时刻（Kelivo 实时推送≈真实时间）；
-    // 其余消息不再盖伪时间，避免历史消息全部堆在同一时刻导致时间感失真
-    if (idx != null && idx === lastUserFallbackIdx) return new Date();
-    return null;
-  }
-  function timeIsoOrUndefined(msg) {
-    const d = resolveMessageTime(msg);
-    return d ? d.toISOString() : undefined;
-  }
-  const newSystemMessages = kelivoMessages
-    .filter(msg => msg.role === "system")
-    .map(normalizeMessageForTimeline);
-  const latestSP = newSystemMessages.length > 0 ? newSystemMessages[newSystemMessages.length - 1] : null;
-  const oldSP = oldTimeline.find(msg => msg.role === "system");
-
-  // 时间线图片原样保留：不裁剪、不压 [图片] 占位（2026-09-08）
-  const realForTimeline = kelivoMessages.filter(isRealMessageForTimeline);
-  const hasAnyImagePart = function (msg) { return Array.isArray(msg && msg.content) && msg.content.some(p => p && isImageContentPart(p)); };
-  // 提前算好"本批最后一条实时 user 消息"的下标：resolveMessageTime 在下面 map 时就要用它，
-  // 原实现赋值晚于使用导致回填分支永不生效
-  lastUserFallbackIdx = -1;
-  for (let i = realForTimeline.length - 1; i >= 0; i--) {
-    if (realForTimeline[i].role === "user") { lastUserFallbackIdx = i; break; }
-  }
-  // 2026-09-08：时间线图片原样保留，不做历史裁剪/占位（keep_recent_image_turns 已移除）
-  const newRealMessages = realForTimeline
-    .map(function (m) {
-      if (hasAnyImagePart(m)) return { ...m, content: m.content };      // 保留真实 image_url
-      return normalizeMessageForTimeline(m);
-    })
-    .map(function (m, i) { return { ...m, _t: resolveMessageTime(m, i) }; });
-
-  const oldSpecialEvents = oldTimeline.filter(isSpecialEvent).sort((a, b) => {
-    const timeA = extractTimestampWithMemory(a);
-    const timeB = extractTimestampWithMemory(b);
-    if (timeA && timeB) return timeA - timeB;
-    return 0;
-  });
-
-  const merged = [...newRealMessages];
-  for (const event of oldSpecialEvents) {
-    const eventTime = extractTimestampWithMemory(event);
-    if (!eventTime) { merged.push(event); continue; }
-    let inserted = false;
-    for (let i = 0; i < merged.length; i++) {
-      const msgTime = merged[i]._t || extractTimestampWithMemory(merged[i]);
-      if (msgTime && msgTime >= eventTime) {
-        merged.splice(i, 0, event);
-        inserted = true;
-        break;
-      }
-    }
-    if (!inserted) merged.push(event);
-  }
-
-  const seen = new Set();
-  const unique = merged.filter(msg => {
-    const key = JSON.stringify({ role: msg.role, content: msg.content });
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-
-  // lastUserFallback 已在上方（map 之前）提前计算，这里不再赋值（原赋值晚于使用，是死代码）
-
-  const result = [];
-  if (latestSP) result.push({ ...latestSP, position: 0, time: timeIsoOrUndefined(latestSP) });
-  else if (oldSP) result.push({ ...oldSP, position: 0, time: timeIsoOrUndefined(oldSP) });
-
-  let realPos = 1;
-  const finalMessages = [];
-  let pendingSpecial = [];
-  for (const msg of unique) {
-    if (isSpecialEvent(msg)) {
-      pendingSpecial.push(msg);
-    } else {
-      if (pendingSpecial.length > 0) {
-        const prevRealPos = realPos - 1;
-        const step = 1 / (pendingSpecial.length + 1);
-        for (let i = 0; i < pendingSpecial.length; i++) {
-          const { _t: _t1, ...cleanEvent } = pendingSpecial[i];
-      finalMessages.push({ ...cleanEvent, position: parseFloat((prevRealPos + step * (i + 1)).toFixed(4)), time: timeIsoOrUndefined(pendingSpecial[i]) });
-        }
-        pendingSpecial = [];
-      }
-      const { _t, ...cleanMsg } = msg;
-      finalMessages.push({ ...cleanMsg, position: realPos, time: timeIsoOrUndefined(msg) });
-      realPos++;
-    }
-  }
-  if (pendingSpecial.length > 0) {
-    const lastRealPos = realPos - 1;
-    for (let i = 0; i < pendingSpecial.length; i++) {
-      const { _t: _t3, ...cleanEventTail } = pendingSpecial[i];
-      finalMessages.push({ ...cleanEventTail, position: parseFloat((lastRealPos + 0.3 * (i + 1)).toFixed(4)), time: timeIsoOrUndefined(pendingSpecial[i]) });
-    }
-  }
-
-  result.push(...finalMessages);
-  return backfillMissingTimes(result);
-}
-
-
-/* [位置:server.js·cardCanon] [卡片 JSON 归一（一切按正文比对的地方都过它）] [11-06选方案B：落库前把 AI 写坏的卡片 JSON 修好再存。改正文会牵动按内容比对的逻辑（重试防重 tailHasReply、请求对齐 appendRequestMessages 的 keyOf、buildTimeline 按 role+content 找回旧时间）——客户端手里可能还拿着没修的原文，不归一会「盘上修过的回复在请求里找不到」而被当成被换掉的旧回复清尾。统一口径：比对前两边都过 cardCanon] [注释时间 2026-11-06] */
-function cardCanon(s) {
-  if (typeof s !== "string" || s.indexOf("<card") < 0) return s;
-  const r = phoneTags.fixCardTags(s);
-  return r ? r.text : s;
-}
-/* [位置:server.js·repairMessageCards] [落库前修正卡片 JSON] [11-06：AI 写卡片偶发漏最外层 }（全量历史 195 张卡里 17 张语法错），此前只有前端渲染时就地兜，正文与历史数据一直是坏的、还会回灌给 AI 自己看。落库处修一遍再存：只修能修好的、掩码（代码块/反引号讲解里的示例）不动；修不好原样保留（前端照旧在正文留提示）。content / segments / stream_timeline 文本节点同口径] [注释时间 2026-11-06] */
-function repairMessageCards(msg) {
-  if (!msg || msg.role !== "assistant") return 0;   /* 只改 AI 回复：用户正文里的字不许动 */
-  let n = 0;
-  const fixOne = function (s) { const r = phoneTags.fixCardTags(s); if (!r) return s; n += r.fixed; return r.text; };
-  if (typeof msg.content === "string") msg.content = fixOne(msg.content);
-  if (Array.isArray(msg.segments)) msg.segments = msg.segments.map(function (s) { return typeof s === "string" ? fixOne(s) : s; });
-  if (Array.isArray(msg.stream_timeline)) msg.stream_timeline = msg.stream_timeline.map(function (nd) { return (nd && nd.type === "text" && typeof nd.text === "string") ? Object.assign({}, nd, { text: fixOne(nd.text) }) : nd; });
-  return n;
-}
-// ========================
-// 追加消息（增量原语）
-// ========================
-// 方案二核心：把「每次写时间线 = 整文件重建覆盖」拆成「只往后追加」。
-// 批量版一次读盘/写盘/通知；新消息 position 依次 maxPos+0.5+i，绝不改动已有消息的
-// position —— 增量写入后 position 单调稳定，可作后续 patch 定位键。
-// opts.silent=true 时不推送前端；任一非 hidden 消息落库才会 sseNotify（与特殊事件 hidden 语义一致）。
-function appendMessages(sessionId, msgs, opts) {
-  opts = opts || {};
-  const list = (Array.isArray(msgs) ? msgs : [msgs]).filter(Boolean);
-  if (!list.length) return [];
-  const timeline = loadTimeline(sessionId);
-  let maxPos = 0;
-  for (const m of timeline) {
-    if (m && m.position && m.position > maxPos) maxPos = m.position;
-  }
-  const out = list.map(function (m, i) {
-    const nm = { time: new Date().toISOString(), ...m, position: maxPos + 0.5 + i, id: m.id || crypto.randomUUID() };
-    /* [位置:server.js·appendMessages·trace] [11-08 产品确定 trace 落盘保留（显示给 AI）：正文里的 <trace>…</trace> 原样留在时间线，AI 后续上下文看得到自己写过的此刻；提取照旧挂 nm.trace（前端气泡）+ 整句存 data/trace_notes.json 并带 msg_id（召回）。前端显示不变——流式 srv:drop 与历史渲染 fe:drop 照剥，只显 ✦ 气泡。keepBody 第三参在 lib/trace.js；回滚=去掉第三参（原版 data/backups/trace-keep-20261108/，git 上一个提交也可回）；失败不影响落盘] [注释时间 2026-11-08] */
-    try { if (nm.role === "assistant" && typeof nm.content === "string" && nm.content.indexOf("<trace") >= 0) { if (traceLib.extractFromMessage(nm, sessionId, true) && nm.trace && nm.trace.content) { try { traceNotes.add({ content: nm.trace.content, session_id: sessionId, msg_id: nm.id, at: nm.trace.at || nm.time }); } catch (_) {} } } } catch (e) { console.warn("[trace] 剥离失败:", e.message); }
-    /* [位置:server.js·appendMessages·card] [落库前修卡片 JSON] [11-06 方案B：实现见 repairMessageCards；只处理 assistant，修不好原样存] [注释时间 2026-11-06] */
-    try { const _cf = repairMessageCards(nm); if (_cf) console.log("[card] 落库前修好 " + _cf + " 段卡片 JSON session=" + (sessionId || "default")); } catch (e) { console.warn("[card] 落库前修卡片失败:", e && e.message); }
-    timeline.push(nm);
-    return nm;
-  });
-  saveTimeline(timeline, sessionId);
-  unarchiveSession(sessionId);   // 新消息落库 → 自动取消归档
-  if (!opts.silent && out.some(m => !m.hidden)) sseNotify(sessionId);
-  return out;
-}
-
-function appendMessage(sessionId, msg, opts) {
-  return appendMessages(sessionId, [msg], opts)[0] || null;
-}
-
-// 按稳定 id 定点修改一条消息（编辑同步）——只改这一条，保留其余消息 position，不重排。
-// patch 只覆盖传入的键（前端 diff 只发 {op:'edit', id, newContent} 类，不传 position/id）。
-function patchMessage(sessionId, id, patch) {
-  if (!id) return null;
-  const timeline = loadTimeline(sessionId);
-  const idx = timeline.findIndex(m => m && m.id === id);
-  if (idx < 0) return null;
-  timeline[idx] = { ...timeline[idx], ...patch, id };
-  saveTimeline(timeline, sessionId);
-  sseNotify(sessionId);
-  return timeline[idx];
-}
-
-// 剥掉日记正文开头的「## 时间」头行（时间线 [DIARY] 消息从不带该头，见 lib/diary.js 落库格式）
-function diaryBodyOnly(content) {
-  return String(content || "").replace(/^##[^\n]*\n+/, "").trim();
-}
-
-// 日记 ↔ 时间线同步（2026-10-19，替代恒返回 0 的 syncDiarySpecialEvents）：按 diary_id 外键
-// 定点更新时间线里的 kind=diary 消息正文。页面编辑/恢复日记后调用，保证「聊天上下文」面
-// 与「谢的日记页面」面一致（跨窗口注入面直接读 diary.json，天然同步；隐藏按拍板不动时间线）。
-// 时间线消息不存在（存量未回填/旧消息无外键）时返回 missing:true，由调用方决定是否提示。
-function syncDiaryTimelineMessages(sessionId, diaryId, newWrappedContent) {
-  if (diaryId == null) return { patched: 0, missing: true };
-  try {
-    const sid = sessionId || "default";
-    const timeline = loadTimeline(sid);
-    let patched = 0;
-    const next = timeline.map(function (m) {
-      if (m && m.kind === "diary" && m.diary_id === diaryId) {
-        patched++;
-        return Object.assign({}, m, { content: newWrappedContent });
-      }
-      return m;
-    });
-    if (!patched) return { patched: 0, missing: true };
-    saveTimeline(next, sid);
-    sseNotify(sid);
-    console.log("[diary] 已按 diary_id=" + diaryId + " 同步时间线 " + patched + " 条消息");
-    return { patched: patched, missing: false };
-  } catch (e) {
-    console.warn("[diary] 时间线同步失败 (diary_id=" + diaryId + "):", e.message);
-    return { patched: 0, missing: true, error: e.message };
-  }
-}
-
-// 工具调用记录消息判定（服务器写入格式：assistant + 「【工具调用记录】」开头）
-function isToolNoteMessage(m) {
-  return !!m && m.role === "assistant" && typeof m.content === "string" && m.content.startsWith("【工具调用记录】");
-}
-
-// 盘尾最后一条真实回复是否与新回复同内容（重试/断线重发防重：命中则跳过追加，不重复写）
-function tailHasReply(sessionId, content) {
-  const timeline = loadTimeline(sessionId);
-  for (let i = timeline.length - 1; i >= 0; i--) {
-    const m = timeline[i];
-    if (!m || m.role === "system") continue;
-    if (isToolNoteMessage(m)) continue;
-    if (isSpecialEvent(m)) continue;
-    const _c0 = normalizeContentToText(content);
-    const _c = cardCanon((typeof _c0 === "string" && _c0.indexOf("<trace") >= 0) ? traceLib.stripTrace(_c0).text : _c0);   /* 11-06：落库时卡片 JSON 已修，比对前两边都过 cardCanon，防重不失效 */
-    return m.role === "assistant" && cardCanon(traceLib.stripTrace(normalizeContentToText(m.content)).text) === _c;   /* 11-08：trace 落盘保留原文（产品确定），库存新消息正文含 <trace>，比对前两边都剥（旧数据正文无 trace，剥=原样），重试防重不失效 */
-  }
-  return false;
-}
-
-// 剥离前端为「给上游模型看」而拼进 content 的工具记录段（buildMessages 加的「【本回复前调用工具记录】…」）。
-// 只应存在于转发给上游时，绝不落进时间线（否则刷新后会当正文显示、工具胶囊丢失）。
-function stripFrontendToolNote(content) {
-  if (typeof content !== "string") return content;
-  const idx = content.indexOf("\n\n【本回复前调用工具记录】");
-  if (idx < 0) return content;
-  return content.slice(0, idx);
-}
-
-// 以盘上为基同步「请求消息」：人设同步 + 去重补齐 + 尾部对齐，替代拿请求全量重建覆盖。
-// 用于发消息首保存 / MCP 写回：盘上永远是完整历史，请求里缺的补、多的（重生成换掉的旧回复）按覆盖语义清尾。
-function appendRequestMessages(sessionId, reqMsgs, opts) {
-  opts = opts || {};
-  const existing = loadTimeline(sessionId);
-  const reqList = Array.isArray(reqMsgs) ? reqMsgs : [];
-  const keyOf = function (m) { return m.role + "\u0000" + cardCanon(normalizeContentToText(m.content)); };   /* 11-06：卡片 JSON 落库时已修，键也归一，客户端拿原文也能对上 */
-  const reqReal = reqList.filter(function (m) {
-    return m && !m.tool_calls && !m.tool_call_id && !isSpecialEvent(m) && (m.role === "user" || m.role === "assistant");
-  }).map(function (m) {
-    // 落盘前剥离前端拼段，避免污染时间线（content 保持干净，刷新靠 tools 富字段渲染胶囊）
-    const c = stripFrontendToolNote(m.content);
-    return c === m.content ? m : { ...m, content: c };
-  });
-  const reqKeys = new Set(reqReal.map(keyOf));
-  const reqLastReal = reqReal.length ? reqReal[reqReal.length - 1] : null;
-  let changed = false;
-
-  // 0) 重生成锚点截断（2026-09-23 新增）
-  //    语义：移除锚点 user 消息**之后的全部时间线内容**（含特殊事件，用户拍板），保留锚点本身。
-  //    为什么必须新增：下方第 2 步的「尾部对齐」按内容键匹配且**遇到 user 就停**
-  //    （原设计是为防止局部窗口请求误删历史——请求只带尾部 UPLOAD_WINDOW 条时，
-  //     前面消息都不在 reqKeys 里，一路清到底会误删）。副作用是**从中间重生成清不干净**：
-  //    盘上会残留被移除的旧回复及其后的 user 消息，刷新/SSE 补拉时它们会「复活」并插到新回复之后。
-  //    改为由前端显式上报锚点 id、服务端按 id 硬截断：边界明确、与上传窗口无关、不会误删历史。
-  //    防御：锚点须存在、须是 user（只删「该 user 之后的回复」）、且不能在盘尾（无内容可删则跳过）。
-  //    不传该参数时行为与改动前**完全一致**（旧客户端/第三方客户端不受影响）。
-  /* [位置:server.js·appendRequestMessages 步骤0·版本存档] [重新生成 / 编辑后重新生成：截断前把旧内容存成一个版本] [11-10：opts.regenVersion 为真（前端显式「重新生成」或「编辑后重新生成」才传；发送失败的重试不传，免得残缺回复被存成版本）时，截断前把「锚点用户消息内容 + 它之后的整段」记入 pendingArchive，等时间线落盘成功后再写 lib/timeline-versions；opts.regenEdit 是编辑后的新内容，存档后换到锚点上。锚点之后已有压缩块则不存档（照旧截断，避免版本里带着对不上的压缩区间）。同一次请求的第二次调用（MCP 写回）尾巴已空且内容已是新的，不会重复存档] [注释时间 2026-11-10] */
-  const _anchorId = String(opts.regenAnchorId || "").trim();
-  let _regenAnchorIdx = null;   // 2026-10-08 方案A：重生成锚点 index（清尾后快照处理用）
-  let _regenRemoved = 0;
-  let _regenEdited = false;
-  let _pendingArchive = null;
-  if (_anchorId) {
-    const _ai = existing.findIndex(function (m) { return m && m.id === _anchorId; });
-    const _anchorOk = _ai >= 0 && existing[_ai].role === "user";
-    const _hasEdit = _anchorOk && opts.regenEdit !== undefined && opts.regenEdit !== null;
-    const _editChanged = _hasEdit && JSON.stringify(opts.regenEdit) !== JSON.stringify(existing[_ai].content);
-    if (_anchorOk && (_ai < existing.length - 1 || _editChanged)) {
-      const _removed = existing.length - (_ai + 1);
-      if (opts.regenVersion) {
-        let _blocked = false;
-        try {
-          const _rg = contextReplacements.locateEnabledRanges ? contextReplacements.locateEnabledRanges(sessionId, existing) : [];
-          _blocked = _rg.some(function (r) { return !r.hidden && r.e > _ai; });
-        } catch (e) { _blocked = true; }
-        if (!_blocked) _pendingArchive = { anchorId: _anchorId, content: existing[_ai].content, tail: existing.slice(_ai + 1), mode: _editChanged ? "user" : "ai" };
-        else console.warn("[regen] 锚点之后有压缩块，本次不存版本: session=" + (sessionId || "default") + " anchor=" + _anchorId.slice(0, 8));
-      }
-      if (_editChanged) { existing[_ai] = Object.assign({}, existing[_ai], { content: opts.regenEdit }); _regenEdited = true; }
-      existing.splice(_ai + 1);
-      _regenAnchorIdx = _ai;
-      _regenRemoved = _removed;
-      changed = true;
-      console.log("[regen] 按锚点 id 截断时间线: session=" + (sessionId || "default") +
-        " anchor=" + _anchorId.slice(0, 8) + " 移除=" + _removed + (_regenEdited ? " 已换新内容" : "") + (_pendingArchive ? " 存版本" : ""));
-    } else if (_ai >= 0) {
-      console.warn("[regen] 锚点不合法，忽略截断（回退原尾部对齐）: idx=" + _ai +
-        " role=" + (existing[_ai] && existing[_ai].role) + " len=" + existing.length);
-    } else {
-      console.warn("[regen] 锚点 id 未在盘上找到，忽略截断: " + _anchorId.slice(0, 8));
-    }
-  }
-
-  // 1) 人设同步（2026-09-24 B 方案）：以服务端权威 system 为准写盘上，忽略请求里带的 system。
-  //    旧逻辑拿前端拼的 system 覆盖盘上，前端异步加载/换设备/备份缺失时会把会话专属人设冲成全局。
-  //    现在权威来源是 session-prompts.json -> prompt-backups.json -> chat-settings.json，前端带什么都不再改盘上。
-  const authoritativeSP = (typeof resolveSessionSystemPrompt === "function")
-    ? (resolveSessionSystemPrompt(sessionId) || "") : "";
-  if (authoritativeSP.trim()) {
-    // 1007-17 人设版本化（gitid）：人设是原地改 content、id 不变的（见下面 diskSP.content = ...），
-    // 只按消息 id 认不出「人设换过了」。故打 spRev = 备份标识 + 内容指纹：
-    // 换人设（backupId 变）/ 编辑同一份备份的正文（指纹变）都会落成不同版本。
-    // 该字段在出口被 sanitizeForUpstream 剥掉，不进上游；只供内部识别版本。
-    const _spGit = "sp:" + (sessionPromptBackupId(sessionId) || "global") + ":"
-      + (contextReplacements.contentRevHash ? contextReplacements.contentRevHash(authoritativeSP) : "");
-    const diskSP = existing.find(function (m) { return m && m.role === "system"; });
-    if (!diskSP) {
-      existing.unshift({ role: "system", content: authoritativeSP, position: 0, spRev: _spGit });
-      changed = true;
-    } else if (normalizeContentToText(diskSP.content) !== authoritativeSP) {
-      diskSP.content = authoritativeSP;
-      diskSP.spRev = _spGit;
-      changed = true;
-    } else if (diskSP.spRev !== _spGit) {
-      // 内容一致但标识缺失或过期（存量数据 / 换了备份但正文恰好相同）→ 只补标识，不动内容
-      diskSP.spRev = _spGit;
-      changed = true;
-    }
-  }
-
-  // 2) 尾部对齐（重生成覆盖语义）：仅当请求最后一条真实消息是 user（用户在等一条新回复）才做；
-  //    连播/后台续写（请求尾是 assistant）不对齐，历史原样保留。
-  //    从盘尾往前收集「不在请求键集的 assistant 真实回复」（【工具调用记录】视为附属一并入段），
-  //    遇到请求内消息 / user / 特殊事件即停。收集到的整段只有在其前一条锚点消息属于请求键集
-  //    （= 重生成：user 消息双方都在，仅回复被换掉）时才清除；锚点也不在请求集
-  //    （= 跨设备/局部请求滞后，别端刚写的回复）则原样保留，绝不误删。
-  let cut = existing.length;
-  let anchor = -1;   // 1010-31 紧急修复：原 let 声明在内层块、下方 _tailAnchorIdx = anchor 外层引用
-                     // → 尾部切割一旦发生必抛 ReferenceError: anchor is not defined → 聊天请求 500（消息"秒没了"）
-  if (reqLastReal && reqLastReal.role === "user") {
-    for (let i = existing.length - 1; i >= 0; i--) {
-      const m = existing[i];
-      if (!m || m.role === "system") continue;
-      if (m.kind === "recent_inherit") break;   // 1018：承接来的原消息是边界，绝不当作「被换掉的旧回复」清掉
-      if (isToolNoteMessage(m)) continue;
-      if (m.role === "assistant" && !isSpecialEvent(m) && !reqKeys.has(keyOf(m))) { cut = i; continue; }
-      break;
-    }
-    if (cut < existing.length) {
-      anchor = -1;
-      for (let i = cut - 1; i >= 0; i--) {
-        const m = existing[i];
-        if (!m || m.role === "system" || isToolNoteMessage(m) || isSpecialEvent(m)) continue;
-        anchor = i;
-        break;
-      }
-      const anchorInReq = anchor >= 0 && reqKeys.has(keyOf(existing[anchor]));
-      if (!anchorInReq) cut = existing.length;
-    }
-  }
-  let removedTail = 0;
-  let _tailAnchorIdx = null;   // 2026-10-08 方案A：尾部对齐场景的锚点 index（清尾后快照处理用）
-  if (cut < existing.length) {
-    removedTail = existing.length - cut;
-    _tailAnchorIdx = anchor;
-    existing.splice(cut);
-    changed = true;
-  }
-
-  // 3) 去重补齐：请求里盘上还缺的真实消息按序追加（user 与 assistant 都补，防旧缓存设备回补丢消息）。
-  //    按 id 防重优先：有 id 的消息只按 id 判存在（真正重复消息跳过；连发同句两条不同 id 都保留，
-  //    不再被 role+content 键并掉）；无 id 的请求消息（前端未赋 id）回退 role+content 键防重（保留旧行为）。
-  const diskById = new Set(existing.filter(function (m) { return m && m.id; }).map(function (m) { return m.id; }));
-  // 1018：承接来的原消息不参与内容键防重（新会话第一句恰好与它同文时不被吞）
-  const diskKeys = new Set(existing.filter(function (m) { return m && m.content != null && m.kind !== "recent_inherit"; }).map(keyOf));
-  const appended = [];
-  for (const m of reqReal) {
-    if (m.id && diskById.has(m.id)) continue;
-    const k = keyOf(m);
-    if (!m.id && diskKeys.has(k)) continue;
-    if (m.id) diskById.add(m.id);
-    diskKeys.add(k);
-    appended.push(m);
-  }
-  if (appended.length) {
-    let maxPos = 0;
-    for (const m of existing) {
-      if (m && m.position && m.position > maxPos) maxPos = m.position;
-    }
-    for (let i = 0; i < appended.length; i++) {
-      existing.push({ time: new Date().toISOString(), ...appended[i], position: maxPos + 0.5 + i });
-    }
-    changed = true;
-  }
-
-  if (changed) {
-    const _saved = saveTimeline(existing, sessionId);
-    /* 版本存档：时间线落盘成功才写（落盘被拒时版本文件保持原样，不会出现「存了版本但时间线没变」）；存档失败只记日志，不挡重新生成 */
-    if (_pendingArchive && _saved !== false) {
-      try {
-        const _tv = require("./lib/timeline-versions");
-        const _store = _tv.load(__dirname, sessionId);
-        const _r = _tv.archive(_store, _pendingArchive.anchorId, { content: _pendingArchive.content, tail: _pendingArchive.tail }, _pendingArchive.mode);
-        _tv.save(__dirname, sessionId, _store);
-        console.log("[regen] 版本已存档: session=" + (sessionId || "default") + " anchor=" + _pendingArchive.anchorId.slice(0, 8) + " level=" + _r.level + " 共" + _r.count + "个版本");
-      } catch (e) { console.warn("[regen] 版本存档失败（不影响重新生成）:", e && e.message); }
-    }
-    unarchiveSession(sessionId);   // 新消息落库 → 自动取消归档
-    sseNotify(sessionId);
-    // 2026-10-08 方案A：清尾（重生成）后按锚点位置处理快照——
-    // 尾部区 → 无操作（读取侧收缩自愈）；content 区且其后无 rep 块 → 截断；其后有 rep 块 → 全量重建。
-    const _cutAnchor = (_regenAnchorIdx !== null) ? _regenAnchorIdx : _tailAnchorIdx;
-    if ((_regenRemoved > 0 || _regenEdited || removedTail > 0) && _cutAnchor !== null) {
-      handleSnapshotAfterTailCut(sessionId, existing, _cutAnchor);
-    }
-  }
-  return { appended: appended.length, removedTail: removedTail, changed: changed };
-}
-
-// 2026-10-08 方案A：清尾（重生成截断/尾部对齐）后的 v2 快照处理。
-// 语义：重生成删掉了锚点之后的消息。若锚点在 content 区 → 冻结内容里残留旧回复，必须截断/重建；
-// 若在尾部区 → 快照不含尾部，只需在时间线变短时收缩 snap_point（写回保持自洽）。
-function handleSnapshotAfterTailCut(sessionId, timeline, anchorIdx) {
-  try {
-    const sv2 = require("./context/context-snapshot-v2");
-    const snap = sv2.loadSnapshot(__dirname, sessionId);
-    if (!snap || !Array.isArray(snap.content) || !Number.isFinite(snap.snap_point)) return;
-    const sp = Number(snap.snap_point);
-    const tl = Array.isArray(timeline) ? timeline : [];
-    if (anchorIdx === null || anchorIdx === undefined || anchorIdx < 0) {
-      sv2.markStale(__dirname, sessionId, "tail-cut-no-anchor");
-      return;
-    }
-    if (anchorIdx < sp) {
-      // content 区：其后有 rep 块 → 全量重建（避免摘要丢失）；否则截断
-      const ranges = (contextReplacements.locateEnabledRanges ? contextReplacements.locateEnabledRanges(sessionId, tl) : []);
-      const hasRepAfter = ranges.some(function (r) { return !r.hidden && r.e > anchorIdx; });
-      if (hasRepAfter) {
-        sv2.markStale(__dirname, sessionId, "regen-content-rep");
-        console.log("[ctx-snapshot-v2] 清尾后快照全量重建（锚点后仍有 rep 块） session=" + (sessionId || 'default') + " anchor=" + anchorIdx);
-        return;
-      }
-      const keepIds = [];
-      for (let i = 0; i < anchorIdx && i < tl.length; i++) { const m = tl[i]; if (m && m.id) keepIds.push(m.id); }
-      const okT = sv2.truncateSnapshot(__dirname, sessionId, keepIds, anchorIdx);
-      console.log(okT
-        ? ("[ctx-snapshot-v2] 清尾快照已截断 session=" + (sessionId || 'default') + " snap_point=" + anchorIdx)
-        : ("[ctx-snapshot-v2] 清尾快照截断失败（读取侧自愈兜底） session=" + (sessionId || 'default')));
-    } else if (tl.length < sp) {
-      // 尾部区删除且时间线变短 → 收缩 snap_point 写回（保持快照自洽，读取侧不再每次收缩）
-      snap.snap_point = tl.length;
-      sv2.saveSnapshot(__dirname, sessionId, snap);
-      console.log("[ctx-snapshot-v2] 清尾后 snap_point 收缩 " + sp + "→" + tl.length + " session=" + (sessionId || 'default'));
-    }
-    // anchorIdx >= sp 且时间线未短于快照点 → 尾部区操作，无处理
-  } catch (e) {
-    console.warn("[ctx-snapshot-v2] 清尾快照处理失败:", e && e.message);
-  }
-}
-
-// ========================
-// 追加特殊事件
-// ========================
-function appendSpecialEvent(content, extra, sessionId) {
-  let newEvent;
-  // 按事件内容自带的墙上时间戳插位（唤醒/日记/推送回显/共影首段时间），
-  // 而不是一律追加到末尾——否则事件落库晚于其后消息时会被排到错误时间位置。
-  // 容量提醒（（容量提醒）…）不带开段时间戳，解析失败回退原 appendMessage 行为。
-  const evTime = extractTimestamp(content) || extractCoRecordEventTime({ content });
-  if (evTime && !isNaN(evTime.getTime())) {
-    const evMs = evTime.getTime();
-    const timeline = loadTimeline(sessionId);
-    let insertAt = timeline.length;
-    for (let i = 0; i < timeline.length; i++) {
-      const m = timeline[i];
-      if (!m) continue;
-      const mt = extractTimestampWithMemory(m) || extractCoRecordEventTime(m);
-      if (mt && !isNaN(mt.getTime()) && mt.getTime() >= evMs) { insertAt = i; break; }
-    }
-    const prev = insertAt > 0 ? timeline[insertAt - 1] : null;
-    const next = insertAt < timeline.length ? timeline[insertAt] : null;
-    let pos;
-    if (prev && next) pos = (Number(prev.position || 0) + Number(next.position || 0)) / 2;
-    else if (prev) pos = Number(prev.position || 0) + 0.5;
-    else if (next) pos = Math.max(0, Number(next.position || 0) - 0.5);
-    else pos = 1;
-    const msg = { time: evTime.toISOString(), role: "assistant", content, ...(extra || {}), position: pos, id: crypto.randomUUID ? crypto.randomUUID() : (String(Date.now()) + '-' + Math.random().toString(36).slice(2)) };
-    timeline.splice(insertAt, 0, msg);
-    saveTimeline(timeline, sessionId);
-    newEvent = msg;
-  } else {
-    newEvent = appendMessage(sessionId, { role: "assistant", content, ...(extra || {}) });
-  }
-  // 插位分支已手动触发保存，此处需按 hidden 决定是否推前端刷新；
-  // appendMessage 分支已在其内部处理过 sseNotify，不再重复。
-  if (evTime && !(newEvent && newEvent.hidden)) sseNotify(sessionId);
-  // 特殊事件（唤醒/日记/共影/推送）落库后只保留长度日志（可能含推送正文，避免泄漏）。
-  console.log(`\n已记录特殊事件 (session ${sessionId || "default"}, position ${newEvent.position}, chars ${normalizeContentToText(content).length})\n`);
 }
 
 
@@ -2004,7 +1201,6 @@ function stripPosition(messages) {
 let wakeUpLastHeartbeat = null;
 let lastLLMMessages = null;
 let lastLLMCaptureTime = null;
-let lastLoggedContextCaptureTime = null; // 后台活动页同一份上下文只记一次，避免反复打开重复落盘
 // 供拆到 routes/chat.js 的 /v1/chat/completions 回写「当前请求上下文」捕获，
 // 保持与 server.js 内的 lastLLMMessages/lastLLMCaptureTime 同一引用(管理台 /admin/logs/context 读取)。
 // 1021：捕获落盘（data/last_llm_context.json），网关重启后「当前请求上下文」不再是空的。异步写，失败不影响聊天。
@@ -2823,11 +2019,28 @@ async function handleMcpRequest(body, reply, req, messages, sessionId, kelivoMes
   // 方案2：工具循环逐轮即时回传。onEvent 把「本轮正文/思考 + 每工具 start/end」实时写成 SSE，
   // 前端据此渲染工具卡与正文交错 + running→done 状态；显式停止也复用同一快照落盘。
   let streamStarted = false;
+  const _mcpRid = (typeof body.reply_msg_id === "string" && body.reply_msg_id.trim()) ? body.reply_msg_id.trim().slice(0, 64) : "";
+  const _mcpUid = (() => {
+    const arr = Array.isArray(body && body.messages) ? body.messages : [];
+    for (let i = arr.length - 1; i >= 0; i--) {
+      if (arr[i] && arr[i].role === "user" && typeof arr[i].id === "string" && arr[i].id.trim()) return arr[i].id.trim().slice(0, 64);
+    }
+    return "";
+  })();
   // 新一轮先清空旧快照，避免“刚点停止、尚未收到首个 token”时误存上一轮回复。
+  /* [位置:server.js·MCP生成快照合并] [复用早占位保留 userMsgId 与 startedAt] [避免无条件覆盖 chat.js 提前写入的早占位导致 userMsgId 丢失或引用切换] [注释时间 2026-12-01] */
   if (sessionId) {
-    // 1025 补 replyMsgId：此处无条件先建快照，onEvent 的 lazy init（对象已存在非 done）永远走不到，
-    // 上一轮只修 lazy init 不生效——生成中退出重进拿 status 的 reply_msg_id 仍为空，前端停不了（根修）
-    activeGenMap.set(sessionId, { text: "", reasoning: "", tools: [], ts: Date.now(), startedAt: Date.now(), done: false, persisted: false, phase: "waiting", phaseAt: Date.now(), replyMsgId: (typeof body.reply_msg_id === "string" && body.reply_msg_id.trim()) ? body.reply_msg_id.trim().slice(0, 64) : "" });
+    const _prevAg = activeGenMap.get(sessionId);
+    const _mcpNow = Date.now();
+    if (_prevAg && !_prevAg.done && _prevAg._early && (!_prevAg.replyMsgId || !_mcpRid || _prevAg.replyMsgId === _mcpRid)) {
+      _prevAg._early = false;
+      _prevAg.ts = _mcpNow;
+      _prevAg.phaseAt = _mcpNow;
+      if (_mcpRid && !_prevAg.replyMsgId) _prevAg.replyMsgId = _mcpRid;
+      if (_mcpUid && !_prevAg.userMsgId) _prevAg.userMsgId = _mcpUid;
+    } else {
+      activeGenMap.set(sessionId, { text: "", reasoning: "", tools: [], ts: _mcpNow, startedAt: _mcpNow, done: false, persisted: false, phase: "waiting", phaseAt: _mcpNow, replyMsgId: _mcpRid, userMsgId: _mcpUid });
+    }
   }
   /* [位置:server.js·streamDelta 非流式静默] [非流式请求不写 SSE，但进度照常更新] [2026-11-01：子会话派单是 stream:false，原来 onEvent 只挂给流式请求，非流式时 activeGenMap 的 chars/ts 从头到尾不动，上游其实在正常吐字，看门狗却按「180 秒没数据」把整轮掐掉，时间线一个字不落 -> 前端零响应；手动「继续」是流式请求，所以正常。现在 onEvent 恒挂（_ag 有进度、状态页/抽屉可见、被掐也能存半截），SSE 只在流式时写] [注释时间 2026-11-01] */
   const streamDelta = (deltaObj) => {
@@ -2942,7 +2155,7 @@ async function handleMcpRequest(body, reply, req, messages, sessionId, kelivoMes
     let _ag = activeGenMap.get(sessionId);
     // 1025：lazy init 补 replyMsgId——生成中退出重进的前端靠 /v1/chat/status 吐的 reply_msg_id 调 /v1/chat/stop；
     // 此前只有直通路径（routes/chat.js _partialGen）带 id，工具路径快照一直没有，重进后停止必失效（用户 1025：暂停任何时候都要能停）
-    if (!_ag || _ag.done) { _ag = { text: "", reasoning: "", tools: [], ts: Date.now(), startedAt: Date.now(), done: false, phase: "waiting", phaseAt: Date.now(), replyMsgId: (typeof body.reply_msg_id === "string" && body.reply_msg_id.trim()) ? body.reply_msg_id.trim().slice(0, 64) : "" }; activeGenMap.set(sessionId, _ag); }
+    if (!_ag || _ag.done) { _ag = { text: "", reasoning: "", tools: [], ts: Date.now(), startedAt: Date.now(), done: false, phase: "waiting", phaseAt: Date.now(), replyMsgId: _mcpRid, userMsgId: _mcpUid }; activeGenMap.set(sessionId, _ag); }
     try {
       if (evt.type === "text") {
         // 逐段正文先剥标签/工具回声再下发，保证用户看不到 <memory> 等标签与模型自抄的工具结果；
@@ -3004,12 +2217,13 @@ async function handleMcpRequest(body, reply, req, messages, sessionId, kelivoMes
 
   /* [位置:server.js·上游空闲看门狗] [上游一段时间没有任何数据就主动断开，已写的正文落库] [10-23：glm 在「写完正文要调工具」这一步会卡住，网关傻等到 undici 的 5 分钟才断，前端干等还丢了消息；现在 60 秒（环境变量 GEN_IDLE_ABORT_MS，0=关）没有任何数据就中断：正文、思考、工具参数、工具结果任何一种都算有数据；等首字阶段放宽到 180 秒，有工具在跑放宽到 300 秒（工具自己有超时）；中断后走和 terminated 一样的失败收尾（落已写的正文、标 failed），前端提示重试] [注释时间 2026-10-23] */
   let _idleAborted = false;
+  let _idleT = null;
   const _idleLimit = (process.env.GEN_IDLE_ABORT_MS !== undefined && process.env.GEN_IDLE_ABORT_MS !== "" && Number.isFinite(Number(process.env.GEN_IDLE_ABORT_MS))) ? Number(process.env.GEN_IDLE_ABORT_MS) : 60000;
   if (_idleLimit > 0 && sessionId && req && req.chatAbortController) {
-    const _idleT = setInterval(() => {
+    _idleT = setInterval(() => {
       try {
         const g = activeGenMap.get(sessionId), ac = req.chatAbortController;
-        if (!g || g.done || ac.signal.aborted) { clearInterval(_idleT); return; }
+        if (!g || g.done || ac.signal.aborted) { clearInterval(_idleT); _idleT = null; return; }
         const idle = Date.now() - (g.ts || 0);
         const running = (g.tools || []).some(t => t && t.status === "running");
         /* [位置:server.js·上游空闲看门狗 子会话放宽] [子会话首字/工具阶段放宽到 10 分钟] [2026-11-01：子会话是异步任务，派单时主会话/唤醒常在同一账号上生成，上游首字被排队 3 分钟以上就撞 180 秒阈值被掐断，failover 再从零等一轮 -> 时间线只有 user 没有 assistant，前端看着就是零响应；子会话没人盯着界面，放宽到 10 分钟（30 分钟绝对超时仍在）] [注释时间 2026-11-01] */
@@ -3019,6 +2233,7 @@ async function handleMcpRequest(body, reply, req, messages, sessionId, kelivoMes
           _idleAborted = true;
           console.warn("[gen-idle] 上游 " + Math.round(idle / 1000) + " 秒没有任何数据，主动中断 session=" + sessionId + " phase=" + g.phase + " chars=" + String(g.text || "").length + " tools=" + (g.tools || []).length);
           clearInterval(_idleT);
+          _idleT = null;
           ac.abort();
         }
       } catch (e) { /* 看门狗自己出错不影响生成 */ }
@@ -3028,6 +2243,7 @@ async function handleMcpRequest(body, reply, req, messages, sessionId, kelivoMes
   const _idleErr = () => new Error("上游 " + Math.round(_idleLimit / 1000) + " 秒没有任何数据，已中断（已写出的部分已保存）");
   const _subUpstreamTimeoutMs = /^s_sub_/.test(String(sessionId || "")) ? 600000 : undefined;   // 子会话派单等首字放宽（2026-11-01）
   let r;
+  try {
     // 2026-09-09 工具路径改流式：优先走 streamToolLoop（全程 stream:true，正文/思考链实时回传，
     // 工具就地执行并继续流式），避免「检测到工具就整轮非流式等待」导致的慢。失败则回退 runWithTools（非流式兜底）。
     try {
@@ -3079,7 +2295,12 @@ async function handleMcpRequest(body, reply, req, messages, sessionId, kelivoMes
         model,
         messages: messages || body.messages || [],
         serverClients: clients,
+        temperature: body.temperature,
+        top_p: body.top_p,
+        max_tokens: body.max_tokens,
         reasoningEffort: _reasoningEffort,
+        pullInjected: function () { return sendQueue.take(sessionId); },
+        hasInjected: function () { return sendQueue.status(sessionId).pending.length > 0; },
         onEvent,
         sessionId,
         onDiaryWritten: onDiaryToolWritten,
@@ -3099,6 +2320,9 @@ async function handleMcpRequest(body, reply, req, messages, sessionId, kelivoMes
         throw fallbackErr;
       }
     }
+  } finally {
+    if (_idleT) { clearInterval(_idleT); _idleT = null; }
+  }
 
   // 1004-05 兜底：不管本轮有没有正文，生成结束就把快照标 done（空回复/异常也别让前端一直轮询）。
   // 有正文时上面落盘块会用最终 r.text 覆盖；这里先按已累积的 text 收尾。
@@ -3188,9 +2412,9 @@ async function handleMcpRequest(body, reply, req, messages, sessionId, kelivoMes
         /* [位置:server.js·reply-done 推送] [回复完成推送默认关闭] [10-23：正在聊天页里聊，回复完成后仍收到系统通知（服务端只看 SSE 订阅判断在不在看，小手机页面不一定挂订阅，判不准）；先关掉，.env 设 REPLY_DONE_PUSH=1 才恢复；判断方案见需求文档] [注释时间 2026-10-23] */
         if (!_watching && readEnvValue("REPLY_DONE_PUSH") === "1" && !/^s_sub_/.test(String(sessionId || ""))) {   // 2026-10-27：子会话回复不推送（第 12 项）
           const _pushBody = String(r.text || "").replace(/<[^>]+>/g, "").replace(/[#*`>\n]/g, " ").trim().slice(0, 200);
-          if (_pushBody) sendPushNotification({ title: "", body: _pushBody, sessionId, channel: "webpush" }).then(function (pr) { console.log("[push] 结果 " + JSON.stringify(pr)); }).catch(function (e) { console.error('[server.js:2541] push failed:', e.message || e); });
+          if (_pushBody) sendPushNotification({ title: "", body: _pushBody, sessionId, channel: "webpush" }).then(function (pr) { console.log("[push] 结果 " + JSON.stringify(pr)); }).catch(function (e) { console.error('[mcp-push] push failed:', e.message || e); });
         }
-      } catch (e) { console.error('[server.js:2547]', e.message || e); }
+      } catch (e) { console.error('[mcp-push] check failed:', e.message || e); }
       // 方案二增量：以盘上为基同步请求差量（人设同步/去重补齐/重生成尾部对齐），
       // 不再拿请求消息数组全量重建覆盖——前端只带局部历史（分页/懒加载）也不会丢服务器完整历史。
       const reqMsgs = Array.isArray(kelivoMessages) && kelivoMessages.length
@@ -3226,12 +2450,15 @@ async function handleMcpRequest(body, reply, req, messages, sessionId, kelivoMes
           const _diarySaved = diaryLib.appendDiaryEntry(_diaryResult.diaryContent, sessionId);
           toAppend.push({ role: "assistant", content: diaryLib.wrapDiaryTag(_diaryResult.diaryContent), kind: "diary", diary_id: (_diarySaved && _diarySaved.id) || undefined });
         }
+        const _drMeta = req && req._diaryRecallMeta;
         toAppend.push({
           id: replyMsgId || undefined,
           // 1005 改：后端流水账落原始完整文本（r.text 含[DIARY]标签），不剥；下发前端时剥。
           role: "assistant", content: (r && r.text) ? r.text : aiClean, reasoning: r.reasoning || "", tools: r.toolHistory || [], tokens: r.usage || null,
           segments: (r.toolHistory && r.toolHistory.length) ? (r.segments || []).map(function(s){ return stripToolEchoBlocks(tagParser.stripTags(s)); }) : undefined,
-          stream_timeline: finalTimelinePayload   // 真实事件时间线：刷新时按 text/tool 原顺序重建（与终止帧下发同一份）
+          stream_timeline: finalTimelinePayload,   // 真实事件时间线：刷新时按 text/tool 原顺序重建（与终止帧下发同一份）
+          recalled_diaries: (_drMeta && Array.isArray(_drMeta.hits) && _drMeta.hits.length) ? _drMeta.hits : undefined,
+          diary_recall_debug: (_drMeta && _drMeta.debug) ? _drMeta.debug : undefined
         });
       }
       if (toAppend.length) { appendMessages(sessionId, toAppend); if (_tagNotes.length) appendMessages(sessionId, [{ role: "developer", content: _tagNotes.join("\n") }]); }
@@ -3411,7 +2638,7 @@ app.post("/internal/timeline-event", async (req, reply) => {
         if (!m || m.role !== "developer" || m.kind !== "diary") return false;
         // 新数据带 event_ref → 按 entry_id 精确匹配；老数据无 event_ref → 回退按时间标签匹配
         if (refKey) return m.event_ref === refKey;
-        if (undoLabel) return String(m.content || "").indexOf("写了日记（" + undoLabel + "）") !== -1;
+        if (undoLabel) return String(m.content || "").indexOf("涵写了日记（" + undoLabel + "）") !== -1;
         return false;
       });
       console.log("[timeline-event] diary_undo entry_id=" + (undoEid || "-") + " 会话 " + undoSid + " 撤回=" + removed);
@@ -3426,18 +2653,16 @@ app.post("/internal/timeline-event", async (req, reply) => {
     const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ""));
     let content = "";
     let eventRef = "";   // 可回溯标记：删日记时据此精确撤回本条通知
-    const { getUserDisplayName } = require("./lib/display-names");
-    const userLabel = getUserDisplayName();
     if (type === "han_diary") {
-      content = "[小世界] " + userLabel + "写了日记（" + fmtEventDateTime(timeIso) + "）";
+      content = "[小世界] 涵写了日记（" + fmtEventDateTime(timeIso) + "）";
       if (body.entry_id != null && String(body.entry_id) !== "") eventRef = "han_diary:" + String(body.entry_id);
     } else if (type === "period_start") {
       if (!isDate(body.start)) return reply.code(400).send({ error: "start 日期格式应为 YYYY-MM-DD" });
-      content = "[小世界] " + userLabel + "记录了经期开始（" + String(body.start).slice(5) + "）";
+      content = "[小世界] 涵记录了经期开始（" + String(body.start).slice(5) + "）";
     } else if (type === "period_end") {
       if (!isDate(body.start) || !isDate(body.end)) return reply.code(400).send({ error: "start/end 日期格式应为 YYYY-MM-DD" });
       const days = Math.round((new Date(body.end) - new Date(body.start)) / 86400000) + 1;
-      content = "[小世界] " + userLabel + "记录了经期结束（" + String(body.start).slice(5) + "～" + String(body.end).slice(5) + "，共 " + days + " 天）";
+      content = "[小世界] 涵记录了经期结束（" + String(body.start).slice(5) + "～" + String(body.end).slice(5) + "，共 " + days + " 天）";
     } else {
       return reply.code(400).send({ error: "未知事件类型：" + type });
     }
@@ -3707,7 +2932,7 @@ function mobileAuth(req, reply, done) {
 // 使用 Basic 认证的脚本/客户端不受影响；登录接口与 /internal/ 内部工具接口不参与校验。
 app.addHook("preHandler", (req, reply, done) => {
   const url = req.url || "";
-  const isAdmin = url.startsWith("/admin") || url.startsWith("/heartbeat/admin") || url.startsWith("/v1/");
+  const isAdmin = url.startsWith("/admin") || url.startsWith("/heartbeat/admin") || url.startsWith("/v1/") || url.startsWith("/papers/api/") || url.startsWith("/xie-diary/api/");
   if (!isAdmin) return done();
   const method = (req.method || "").toUpperCase();
   if (!["POST", "PUT", "DELETE", "PATCH"].includes(method)) return done();
@@ -4001,49 +3226,7 @@ require("./routes/netease-admin")(app, { basicAuth, readNetEaseEnv, readNeteaseS
 // ========================
 // 管理页一键重启
 // ========================
-app.post("/admin/restart", { preHandler: basicAuth }, async (req, reply) => {
-  const restartCommand = readRestartCommand();
-
-  // 立即回复，避免重启时连接中断
-  reply.send({ success: true, output: `重启指令已发送：${restartCommand}` });
-  
-  // 稍后重启。默认只重启本项目的两个进程；可通过 RESTART_COMMAND 自定义。
-  // 安全校验：允许白名单内的重启命令，也允许「cd <指定目录> && <白名单命令>」形式。
-  // 管理台重启按钮使用  pm2 restart ...，确保在项目目录下执行，pm2 能可靠找到进程。
-  const ALLOWED_RESTART_DIRS = [PROJECT_ROOT];
-  const ALLOWED_RESTART_CMDS = ["pm2 restart ", "pm2 reload ", "systemctl restart ", "service restart ", "supervisorctl restart "];
-  const trimmedCmd = String(restartCommand || "").trim();
-  // 若为「cd <dir> && <cmd>」形式，拆分校验：目录必须在白名单内，且后续命令须为白名单命令
-  const cdMatch = trimmedCmd.match(/^cd\s+([^\s&]+)\s*&&\s*(.+)$/);
-  if (cdMatch) {
-    const dir = cdMatch[1];
-    const rest = cdMatch[2].trim();
-    if (!ALLOWED_RESTART_DIRS.includes(dir) || !ALLOWED_RESTART_CMDS.some(prefix => rest.startsWith(prefix))) {
-      console.error("重启命令不在白名单内，已拒绝:", trimmedCmd);
-      return;
-    }
-  } else if (!ALLOWED_RESTART_CMDS.some(prefix => trimmedCmd.startsWith(prefix))) {
-    console.error("重启命令不在白名单内，已拒绝:", trimmedCmd);
-    return;
-  }
-  // 剥掉「cd <dir> && 」前缀后，剩余命令不允许再出现命令拼接/管道/替换符（2>&1 重定向除外）：
-  // 否则 "pm2 restart gateway && <任意命令>" 可借前缀白名单绕过校验
-  const execPart = (cdMatch ? cdMatch[2] : trimmedCmd).replace(/2>&1/g, "");
-  if (/[;&|`]|\$\(/.test(execPart)) {
-    console.error("重启命令含拼接/管道等非法片段，已拒绝:", trimmedCmd);
-    return;
-  }
-  // 经 sh -c 执行：支持 cd && 与 2>&1 重定向；白名单已在上方校验，避免任意命令注入。
-  const { spawn } = require("child_process");
-  const child = spawn("sh", ["-c", trimmedCmd], { cwd: PROJECT_ROOT });
-  let out = "", errOut = "";
-  child.stdout.on("data", d => out += d);
-  child.stderr.on("data", d => errOut += d);
-  child.on("close", code => {
-    if (code !== 0) console.error("重启失败:", errOut || String(code));
-    else console.log("服务已重启:", out);
-  });
-});
+// POST /admin/restart 已于 2026-12-01 批 6a 拆到 routes/admin-ops.js（与 alerts/backup 一起挂载）
 
 // ========================
 
@@ -4060,180 +3243,6 @@ app.post("/admin/restart", { preHandler: basicAuth }, async (req, reply) => {
 
 
 
-/* [位置:server.js·/internal/context-search] [只按日期 / 最近 N 条取原文，不做关键词检索] [11-09：AI 的 context 工具按关键词找原文走 /internal/search（和手机同一套），这个接口现在只剩「time_prefix 按日期定位」「latest 最近 N 条」两种用法；原来的 q / mode / threshold / use_latest_user（没传 q 时拿最新用户消息当检索词）都没有调用方了，连同老检索一起删。单条正文上限默认 500 字，可用 cap= 覆盖。归档、子会话、「不参与检索」组的会话读不到（context-replacements.loadAllSessionTimelines 统一排除）] [注释时间 2026-11-09] */
-app.get("/internal/context-search", async (req, reply) => {
-  try {
-    const allSessions = req.query.all_sessions === "1" || req.query.all_sessions === "true";
-    const limit = Number(req.query.limit) || undefined;
-    const timePrefix = req.query.time_prefix !== undefined ? String(req.query.time_prefix) : undefined;
-    const latest = req.query.latest !== undefined ? Number(req.query.latest) : 0;
-    const contentCap = Number(req.query.cap) || 500;
-    const result = await contextReplacements.searchContextEnhanced("", { allSessions, limit, timePrefix, latest, contentCap });
-    reply.send(result);
-  } catch (err) {
-    console.error("[GET /internal/context-search] error:", err.message);
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-
-/* [位置:server.js·/internal/memory-pool/retrieve & tags] [记忆工具纯正文多词检索（参考笔记本 queryPapers）+ 修改标签接口] [2026-11-28：记忆工具收口为 search（按空格拆多词全词命中正文 text，支持 limit/offset 分页及按序号 id 单查）和 tags（按序号 id 覆盖更新 triggers 关键词）] [注释时间 2026-11-28] */
-app.get("/internal/memory-pool/retrieve", async (req, reply) => {
-  try {
-    const { createStore } = require("./memory/memory-v2");
-    const store = createStore({ config: {} });
-    const byId = String(req.query.id || "").trim();
-    if (byId) {
-      const e = store.get(byId);
-      return reply.send(e
-        ? { ok: true, total: 1, items: [{ id: e.seq != null ? e.seq : e.id, content: e.text, tags: Array.isArray(e.triggers) ? e.triggers : [], worth: e.worth, status: e.status, created_at: e.created_at }] }
-        : { ok: true, total: 0, items: [] });
-    }
-    const q = String(req.query.q || "").trim();
-    let limit = parseInt(req.query.limit, 10);
-    if (!Number.isInteger(limit) || limit < 1) limit = 10;
-    if (limit > 50) limit = 50;
-    let offset = parseInt(req.query.offset, 10);
-    if (!Number.isInteger(offset) || offset < 0) offset = 0;
-
-    let rows = store.list({ status: "active" });
-    const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
-    if (terms.length) {
-      rows = rows.filter(e => {
-        const hay = String(e.text || "").toLowerCase();
-        return terms.every(t => hay.includes(t));
-      });
-    }
-    const page = rows.slice(offset, offset + limit).map(e => ({
-      id: e.seq != null ? e.seq : e.id,
-      content: e.text,
-      tags: Array.isArray(e.triggers) ? e.triggers : [],
-      worth: e.worth,
-    }));
-    reply.send({ ok: true, total: rows.length, items: page });
-  } catch (err) {
-    console.error("[GET /internal/memory-pool/retrieve] error:", err.message);
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-app.post("/internal/memory-pool/tags", async (req, reply) => {
-  try {
-    const { createStore } = require("./memory/memory-v2");
-    const b = req.body || {};
-    const id = String(b.id == null ? "" : b.id).trim();
-    if (!id) return reply.code(400).send({ error: "id 必填：记忆序号 id" });
-    const raw = b.tags !== undefined ? b.tags : b.keywords;
-    let tags = [];
-    if (Array.isArray(raw)) {
-      tags = raw.map(x => String(x || "").trim()).filter(Boolean);
-    } else if (typeof raw === "string") {
-      tags = raw.split(/[,，、;\s]+/).map(x => x.trim()).filter(Boolean);
-    } else {
-      return reply.code(400).send({ error: "tags 必填（关键词数组或逗号分隔字符串）" });
-    }
-    const store = createStore({ config: {} });
-    const e = store.get(id);
-    if (!e) return reply.code(404).send({ error: "找不到这条记忆：id=" + id });
-    const r = store.updateFields(e.id, { triggers: tags });
-    if (!r.ok) return reply.code(400).send({ error: r.error });
-    reply.send({ ok: true, id: e.seq != null ? e.seq : e.id, tags: r.entry.triggers || [] });
-  } catch (err) {
-    console.error("[POST /internal/memory-pool/tags] error:", err.message);
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-// 记忆池新增记忆：MCP 工具 memory_add 用（x-internal-key 鉴权）
-// 0918 起：v2 总闸任一开启时改道 V2 admission（tool 入口），双闸全关时原路直灌旧池（回滚通道）
-app.post("/internal/memory-pool/add", async (req, reply) => {
-  try {
-    const b = req.body || {};
-    const content = String(b.content || "").trim();
-    if (!content) return reply.code(400).send({ error: "content 必填" });
-    if (memoryV2Admission) {
-      const v2 = await memoryV2Admission.submitMemoryAdd(
-        { content, kind: b.kind || b.category, vibe: b.vibe, triggers: b.triggers },
-        { sessionId: String(b.session_id || "").trim() }
-      );
-      if (v2.action === "review") {
-        return reply.send({
-          success: true, v2: true, action: v2.action,
-          id: v2.candidate && v2.candidate.id || null,
-          queue_id: v2.queue_id || null,
-          note: "已进入人工待审队列，门卫评分在后台进行",
-        });
-      }
-      if (v2.action === "reject") return reply.code(400).send({ error: "记忆未受理", validation: v2.validation || null });
-      if (v2.action === "error") return reply.code(500).send({ error: v2.error || "记忆提交失败" });
-    }
-    // 2026-09-28：V1 记忆池删除，旧池直灌回滚通道移除——V2 admission 不可用即失败
-    reply.code(503).send({ error: "V2 记忆通道未就绪" });
-  } catch (err) {
-    console.error("[POST /internal/memory-pool/add] error:", err.message);
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-// 记忆池按 id 置顶/取消置顶：MCP 工具 memory_pin 用（x-internal-key 鉴权）
-// 0919 换新：写 V2 anchor（memory_search 数据源已切 V2，返回 V2 集合条目 id，迁移条目保留 mp_ 原id）；anchor=注入层常驻标记
-app.post("/internal/memory-pool/pin", async (req, reply) => {
-  try {
-    const b = req.body || {};
-    const id = String(b.id || "").trim();
-    if (!id) return reply.code(400).send({ error: "id 必填：记忆 id（memory_search 返回）" });
-    const store = require("./memory/memory-v2").createStore({ config: {} });
-    // 0920 扩展：可选 sunk（true=沉底 archive，false=恢复 revive）；pinned 缺省 true 保持旧契约
-    if (b.sunk !== undefined) {
-      const r = store.updateStatus(id, b.sunk ? "archived" : "active", { reason: b.sunk ? "archived" : "revive" });
-      if (!r.ok) return reply.code(404).send({ error: "找不到这条记忆：id=" + id });
-      const e0 = r.entry;
-      let e = e0;
-      if (b.pinned !== undefined) {
-        const r2 = store.updateFields(id, { anchor: !!b.pinned });
-        if (r2.ok) e = r2.entry;
-      }
-      return reply.send({ success: true, entry: { id: e.id, content: e.text, pinned: e.anchor === true, sunk: e.status === "archived" } });
-    }
-    const pinned = b.pinned === undefined ? true : !!b.pinned;
-    const r = store.updateFields(id, { anchor: pinned });
-    if (!r.ok) return reply.code(404).send({ error: "找不到这条记忆：id=" + id });
-    const e = r.entry;
-    reply.send({ success: true, entry: { id: e.id, content: e.text, pinned: e.anchor === true, sunk: e.status === "archived" } });
-  } catch (err) {
-    console.error("[POST /internal/memory-pool/pin] error:", err.message);
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-// 记忆池按 id 改写正文：MCP 工具 memory_update 用（x-internal-key 鉴权）
-// 1018 用户拍板：不再直接覆盖——新正文与原记忆一起进待审（backfill.action=update，待审页改前改后对照），
-// 批准 = 新条入池 + 原条沉底（superseded/updated，与老数据重跑同一通道）；驳回 = 原条不动。
-app.post("/internal/memory-v2/update", async (req, reply) => {
-  try {
-    const b = req.body || {};
-    const id = String(b.id || "").trim();
-    const content = String(b.content || "").trim();
-    if (!id) return reply.code(400).send({ error: "id 必填：记忆 id（memory_search 返回）" });
-    if (!content) return reply.code(400).send({ error: "content 必填：覆盖后的记忆正文" });
-    const old = require("./memory/memory-v2").createStore({ config: {} }).get(id);
-    if (!old) return reply.code(404).send({ error: "找不到这条记忆：id=" + id });
-    if (old.status !== "active") return reply.code(400).send({ error: "这条记忆不是生效状态（" + old.status + "），不能改写" });
-    if (content === String(old.text || "").trim()) return reply.send({ success: true, unchanged: true, entry: { id: old.id, content: old.text } });
-    if (!memoryV2Admission || !memoryV2Admission.executorMain) return reply.code(503).send({ error: "memory-v2 admission 未初始化" });
-    const draft = { text: content, backfill: { action: "update", target_id: old.id, old_text: old.text, reason: "AI 通过 memory_update 提议改写" } };
-    for (const k of ["kind", "direction", "origin", "provenance", "established_at", "sensitive", "triggers", "vibe", "worth", "worth_reason", "volatility", "volatility_reason"]) {
-      if (old[k] !== undefined && old[k] !== null) draft[k] = old[k];
-    }
-    const q = memoryV2Admission.executorMain.review(draft, "memory_update 提议改写；须人工审核（通过后原记忆沉底）", { details: ["memory_update"], source: "memory_update" });
-    if (!q || !q.ok) return reply.code(500).send({ error: "进待审失败：" + ((q && q.error) || "unknown") });
-    reply.send({ success: true, queued: true, queue_id: q.queue_id, entry: { id: old.id, content: old.text } });
-  } catch (err) {
-    console.error("[POST /internal/memory-v2/update] error:", err.message);
-    reply.code(500).send({ error: err.message });
-  }
-});
-
 
 // ========================
 // 记忆池（8 分类结构化记忆）管理
@@ -4248,6 +3257,11 @@ try {
 } catch (err) {
   console.warn("[memory-v2] admission 初始化失败，V2 停用:", err.message);
 }
+
+require("./routes/memory-internal")(app, {
+  contextReplacements,
+  getMemoryV2Admission: () => memoryV2Admission,
+});
 
 // 按 msg_id 直捞时间线原文（11-08：蒸馏出处抓拍、重跑查证共用；时间线快照会被清理，活着的才能捞到）
 const { createMessageLookup } = require("./lib/message-lookup");
@@ -4350,7 +3364,7 @@ require("./routes/memory-pipelines")(app, { basicAuth, memoryDistill, memorySumm
 // 解析推送回显内容
 // 2026-09-22 审查 R19：注入 loadTimeline/saveTimeline，让推送编辑/删除走时间线四道守卫 + 快照指纹
 // 2026-10-06 1006-03 恢复：df1b765 误删 routes/push-events.js 与挂载行，前端推送管理卡仍在调用，恢复挂载
-require("./routes/push-events")(app, { basicAuth, baseDir: __dirname, loadTimeline, saveTimeline });
+require("./routes/push-events")(app, { basicAuth, baseDir: __dirname, loadTimeline, saveTimeline, sendPushNotification });
 // 10-20 第十七轮：小手机「AI 在做什么」卡只读接口（唤醒回执 + 最近工具调用，无写副作用）
 require("./routes/phone-activity")(app, { basicAuth, baseDir: __dirname });
 // 1021：小手机设置页「网络」分组后端（火种 VPN 登录 + 机场订阅导入）；凭证只在服务端流动，状态接口不回显
@@ -4381,7 +3395,6 @@ require("./routes/trace-notes")(app, { loadTimeline, normalizeContentToText, isR
 /* [位置:server.js·挂载] [命中页接口] [11-14 随手记15：召回命中记录列表（context-v2-runtime 钩子月度 jsonl + 时间线历史浮现增量索引），给小手机痕迹页「命中」分段；上下文窗口复用上面 trace-notes 的 /v1/trace-context（新增 at 时间锚定）] [注释时间 2026-11-14] */
 require("./routes/recall-hits")(app, { loadTimeline, normalizeContentToText, isRealMessageForTimeline });
 // 2026-10-23 唤醒订阅（第 9 条）：手机「唤醒设置」的开关接口，数据与规则见 lib/wake-subs.js
-require("./routes/wake-subs")(app, { wakeScheduler });   // 2026-10-28：/v1/wake-next 要读调度器
 // 2026-10-23 语音消息：千问 Omni 转写+标注（豆包识别下线），见 lib/voice-msg.js
 require("./routes/voice-msg")(app, { auth: mcpManageAuth });
 // 2026-10-27 图片转写：用途模型走 /admin/model-roles，这里只管提示词
@@ -4395,11 +3408,7 @@ try { const mg = require("./lib/wake-subs").migrateSleepIntoEvent(); if (mg && m
 const wakeEvents = require("./lib/wake-events")({ baseDir: __dirname, wakeSubs: require("./lib/wake-subs"), fire: wakeScheduler.fireEvent });   // 2026-11-10 去掉合并窗口：事件一来立刻叫（lib/wake-events.js）
 try { require("./lib/location-detect")({ baseDir: __dirname, notify: function (k) { return wakeEvents.notify(k); }, getToken: function () { return readEnvValue("PHONE_STATE_TOKEN") || ""; } }).start(); } catch (e) { console.warn("[location-detect] 启动失败:", e.message); }   // 11-04 位置变了叫醒（1 小时内最多一次）
 // 2026-11-09：lib/sleep-detect.js（按手机 App 记录猜睡着/醒来）不再启动——手机上报不准，睡眠改由聊天判断（睡眠唤醒，见 wake-scheduler 的 getSleepStart），醒来改为她自己设的每天闹钟。文件保留备查。
-app.post("/internal/wake-event", async (req, reply) => {
-  const r = wakeEvents.notify(String((req.body && req.body.key) || ""));
-  if (r && r.ok === false) reply.code(400);
-  reply.send(r);
-});
+require("./routes/wake-subs")(app, { wakeScheduler, wakeEvents, wakeSchedule, parseWakeTarget, formatDateTimeInTimeZone, TIME_ZONE, baseDir: __dirname }); // 批 6a 并入 wake-event 与 wake-alarms
 try {
   require("./lib/album").get().onChange(function (ev) { if (ev && ev.type === "add" && ev.item && ev.item.by === "her") wakeEvents.notify("album"); });
 } catch (e) { console.warn("[wake-events] 相册事件挂接失败:", e.message); }
@@ -4423,122 +3432,11 @@ const subagentPreset = require("./lib/subagent-preset-runner")({
   getGen: (sid) => activeGenMap.get(sid)
 });
 const subagentRunner = require("./lib/subagent-engine")({ legacy: subagentLegacy, preset: subagentPreset, baseDir: __dirname });
-app.post("/internal/subagent/start", async (req, reply) => {
-  const b = (req.body && typeof req.body === "object") ? req.body : {};
-  const r = await subagentRunner.start({ task: b.task, session_id: b.session_id, parent_session: b.parent_session, preset: b.preset, model: b.model });   // 11-14 随手记 #24：model 透传给引擎（两套引擎各自校验+覆盖）
-  if (r && r.ok === false) reply.code(400);
-  reply.send(r);
-});
-app.get("/internal/subagent/report", async (req, reply) => {
-  reply.send(subagentRunner.report({ session_id: (req.query || {}).session_id, tag: (req.query || {}).tag }));
-});
-app.get("/internal/subagent/log", async (req, reply) => {
-  reply.send(subagentRunner.log({ session_id: (req.query || {}).session_id, start_line: (req.query || {}).start_line, end_line: (req.query || {}).end_line }));
-});
-/* [位置:server.js·GET /internal/models] [启用中的供应商与模型清单] [随手记 #24：yun-mcp-v2 的 models 工具转调这口（鉴权走全局 /internal 钩子的 x-internal-key），判据与设置页 /admin/model-roles 同源（model-router.listEnabledModels），只回名字与模型，不带密钥] [注释时间 2026-11-14] */
-app.get("/internal/models", async (req, reply) => {
-  reply.send({ ok: true, providers: require("./lib/model-router").listEnabledModels() });
-});
+// /internal/subagent/*（5 条）已于 2026-12-01 批 6a 并入 routes/session-misc.js
 
 // 2026-10-25 wake 工具（多闹钟 + daily 循环）：8771 转调这四口；旧 <wake> 单槽标签不动，两套并存。
 // 工具设的闹钟不受她发言影响（产品确定写死），取消只走 delete/clear。
-app.post("/internal/wake-alarms/set", async (req, reply) => {
-  const b = (req.body && typeof req.body === "object") ? req.body : {};
-  const sid = String(b.session_id || "").trim();
-  if (!sid) { reply.code(400); return reply.send({ ok: false, error: "缺少 session_id" }); }
-  const rep = String(b.repeat || "once").trim() || "once";
-  const timeStr = String(b.time || "").trim();
-  let intervalMin = b.interval_min !== undefined ? b.interval_min : b.intervalMin;
-  let at = null;
-  if (timeStr) {
-    const target = parseWakeTarget(timeStr, TIME_ZONE);
-    if (!target) { reply.code(400); return reply.send({ ok: false, error: "time 无法解析（支持 分钟数 / HH:MM / YYYY-MM-DD HH:MM）" }); }
-    at = target.at || new Date(Date.now() + target.minutes * 60 * 1000);
-    if (rep === "interval" && (intervalMin === undefined || intervalMin === null || intervalMin === "") && target.minutes) {
-      intervalMin = target.minutes;
-    }
-  } else if (rep !== "interval" || !intervalMin) {
-    reply.code(400); return reply.send({ ok: false, error: "缺少 time（分钟数 / HH:MM / YYYY-MM-DD HH:MM）" });
-  }
-  const r = wakeAlarms.setAlarm(sid, {
-    at: at ? at.toISOString() : undefined,
-    repeat: rep,
-    days: b.days,
-    intervalMin: intervalMin,
-    quietStart: b.quiet_start !== undefined ? b.quiet_start : b.quietStart,
-    quietEnd: b.quiet_end !== undefined ? b.quiet_end : b.quietEnd,
-    label: b.label
-  });
-  if (!r.ok) { reply.code(400); return reply.send(r); }
-  try { wakeScheduler.armTimedWake(); } catch (e) {}
-  const finalAt = new Date(r.alarm.at);
-  console.log(`[wake-alarms] ${sid} 设闹钟 ${r.alarm_id}：${formatDateTimeInTimeZone(finalAt, TIME_ZONE)}（${r.alarm.repeat}${b.label ? "，" + b.label : ""}）`);
-  reply.send(Object.assign(r, { at_iso: r.alarm.at }));
-});
-app.get("/internal/wake-alarms/list", async (req, reply) => {
-  const sid = String((req.query || {}).session_id || "").trim();
-  if (!sid) { reply.code(400); return reply.send({ ok: false, error: "缺少 session_id" }); }
-  let legacy = null;
-  try {
-    const raw = JSON.parse(fs.readFileSync(path.join(__dirname, "data", "wake_schedule.json"), "utf-8"));
-    const e = raw && raw.sessions && raw.sessions[sid];
-    if (e && e.next_wake_at) legacy = { at: e.next_wake_at, keep: !!e.keep, source: "旧 <wake> 标签（单槽）" };
-  } catch (err) { /* 没有旧槽就 null */ }
-  reply.send({ ok: true, alarms: wakeAlarms.listAlarms(sid), legacy_wake_slot: legacy });
-});
-app.post("/internal/wake-alarms/delete", async (req, reply) => {
-  const b = (req.body && typeof req.body === "object") ? req.body : {};
-  const r = wakeAlarms.deleteAlarm(String(b.session_id || "").trim(), b.alarm_id);
-  if (!r.ok) { reply.code(400); return reply.send(r); }
-  try { wakeScheduler.armTimedWake(); } catch (e) {}
-  reply.send(r);
-});
-app.post("/internal/wake-alarms/clear", async (req, reply) => {
-  const b = (req.body && typeof req.body === "object") ? req.body : {};
-  const sid = String(b.session_id || "").trim();
-  if (!sid) { reply.code(400); return reply.send({ ok: false, error: "缺少 session_id" }); }
-  const r = wakeAlarms.clearAlarms(sid);
-  try { wakeSchedule.clearSlot(sid); } catch (e) {}   // clear 连旧 <wake> 单槽一起清
-  try { wakeScheduler.armTimedWake(); } catch (e) {}
-  reply.send(r);
-});
-const wakeAlarms = require("./lib/wake-alarms");
-
-// 2026-10-06 1006-03 恢复：df1b765 误删 /admin/cross-window-inject，前端后台活动「跨窗口注入」卡仍在调用，
-// 原实现自 df1b765^ 恢复。生产恒为 V2：与主聊天同源（assembleInput + buildContextBlocks 实时拼注入内容），
-// Relevant 块依赖当轮用户消息，预览不含；mode 恒为 v2，前端仅用于一行 tip 文案。
-app.get("/admin/cross-window-inject", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const sid = String(req.query && req.query.session_id ? req.query.session_id : "").trim() || "default";
-    let v2Text = "";
-    try {
-      const v2Input = ctxV2Shadow.assembleInput({
-        baseDir: __dirname,
-        sessionId: sid,
-        llmMessages: [],
-        loadTimeline: loadTimeline,
-        normalizeContentToText: normalizeContentToText,
-      });
-      const built = buildContextBlocks(v2Input);
-      v2Text = (built.blocks || [])
-        .filter(function (b) { return b && !b.empty && b.key !== "relevant_memories"; })
-        .map(function (b) { return b.content; }).join("\n\n");
-    } catch (cx) { console.warn("[cross-inject] V2 预览失败:", cx.message); }
-    reply.send({ text: v2Text, session_id: sid, mode: "v2" });
-  } catch (err) { reply.code(500).send({ error: err.message }); }
-});
-app.get("/admin/cross-inject/config", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const c = readCrossInjectConfig();
-    reply.send({ cross_inject_diary_count: c.cross_inject_diary_count, default_count: 3 });
-  } catch (err) { reply.code(500).send({ error: err.message }); }
-});
-app.post("/admin/cross-inject/config", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const c = saveCrossInjectConfig((req.body || {}));
-    reply.send({ ok: true, cross_inject_diary_count: c.cross_inject_diary_count });
-  } catch (err) { reply.code(500).send({ error: err.message }); }
-});
+// /internal/wake-alarms/*（5 条）已于 2026-12-01 批 6a 并入 routes/wake-subs.js
 
 
 
@@ -4565,78 +3463,13 @@ function invalidateSnapshotForSession(sid, reason) {
 
 
 
-// ========================
-// 工具集管理（mcp-tools）：停用工具 / 改说明 / 改 schema + 服务启停
-// ========================
-const MCP_TOOLS_DIR = require('path').join(PROJECT_ROOT, "ai-toolbox");
-const MCP_TOOLS_CONFIG = path.join(MCP_TOOLS_DIR, "tools_config.json");
-const MCP_TOOLS_MANIFEST = path.join(MCP_TOOLS_DIR, "tools_manifest.json");
-const MCP_TOOLS_HISTORY = path.join(MCP_TOOLS_DIR, "tools_history.json");
-
-// 覆盖项合并：新值 null 表示“清除覆盖”，其余按 key 覆盖；返回全新对象
-function mergeOverrideObj(oldObj, newObj) {
-  const merged = Object.assign({}, oldObj || {});
-  if (newObj && typeof newObj === "object") {
-    Object.keys(newObj).forEach(function (k) {
-      if (newObj[k] === null || newObj[k] === undefined) delete merged[k];
-      else merged[k] = newObj[k];
-    });
-  }
-  return merged;
-}
-
-function readToolsHistory() {
-  const list = readJsonFileSafe(MCP_TOOLS_HISTORY, []);
-  return Array.isArray(list) ? list : [];
-}
-
-let toolsWriteChain = Promise.resolve();
-function appendToolsHistory(entries) {
-  const task = async () => {
-    if (!entries || !entries.length) return readToolsHistory().slice(0, 300);
-    const hist = entries.concat(readToolsHistory()).slice(0, 300); // 新的在前
-    writeJsonFileAtomic(MCP_TOOLS_HISTORY, hist);
-    return hist;
-  };
-  toolsWriteChain = toolsWriteChain.then(task, task);
-  return toolsWriteChain;
-}
-
-// 对比旧/新配置，生成修改记录
-function buildToolsHistory(oldDisabled, oldDesc, oldSchema, newDisabled, newDesc, newSchema) {
-  const now = new Date().toISOString();
-  const entries = [];
-  const oldD = new Set(oldDisabled || []);
-  const newD = new Set(newDisabled || []);
-  newD.forEach(function (n) {
-    if (!oldD.has(n)) entries.push({ time: now, tool: n, field: "enabled", old: true, new: false, source: "工具页" });
-  });
-  oldD.forEach(function (n) {
-    if (!newD.has(n)) entries.push({ time: now, tool: n, field: "enabled", old: false, new: true, source: "工具页" });
-  });
-  const descKeys = new Set(Object.keys(oldDesc || {}).concat(Object.keys(newDesc || {})));
-  descKeys.forEach(function (name) {
-    const oldV = (oldDesc && oldDesc[name]) || "";
-    const newV = (newDesc && newDesc[name]) || "";
-    if (oldV !== newV) entries.push({ time: now, tool: name, field: "description", old: oldV, new: newV, source: "工具页" });
-  });
-  const schemaKeys = new Set(Object.keys(oldSchema || {}).concat(Object.keys(newSchema || {})));
-  schemaKeys.forEach(function (name) {
-    const oldS = JSON.stringify((oldSchema && oldSchema[name]) || {});
-    const newS = JSON.stringify((newSchema && newSchema[name]) || {});
-    if (oldS !== newS) entries.push({ time: now, tool: name, field: "schema", old: oldS, new: newS, source: "工具页" });
-  });
-  return entries;
-}
-
-
 /* [位置:server.js·MANAGED_SERVICES] [后台页服务清单：补齐用途 desc、新增记忆外包工 MCP 与手机状态上报、修正网易云 systemd 名] [2026-11-28] [注释时间 2026-11-28] */
 const MANAGED_SERVICES = [
   { name: "gateway", type: "pm2", label: "聊天主网关", desc: "小手机聊天、唤醒、记忆池与笔记本总入口" },
   { name: "state-worker", type: "pm2", label: "状态机后台", desc: "独立跑会话状态机压缩，不卡主聊天" },
   { name: "mcp-tools", type: "systemd", label: "小机工具集 MCP（8771）", desc: "聊天 AI 调用的笔记、记忆、日历、相册等工具" },
   { name: "memory-worker-mcp", type: "pm2", label: "记忆外包工 MCP（8782）", desc: "给外包免费 AI 跑每日蒸馏和门卫评分" },
-  { name: "unified-backend", type: "systemd", label: "小世界后端（8777）", desc: "待办、用户日记、月历经期、五子棋等小应用" },
+  { name: "unified-backend", type: "systemd", label: "小世界后端（8777）", desc: "待办、涵的日记、月历经期、五子棋等小应用" },
   { name: "phone-api", type: "systemd", label: "手机状态上报（8080）", desc: "接收手机电量、天气与 App 使用记录" },
   { name: "netease-music", type: "systemd", label: "网易云音乐 MCP（3303）", desc: "查歌、拉歌词、推歌到小手机播放" },
   { name: "yun-mcp-v2", type: "systemd", label: "云文件助手 MCP（9010）", desc: "读写服务器代码、截图与派子智能体" },
@@ -4662,26 +3495,9 @@ function writeJsonFileAtomic(file, data) {
   _writeJsonAtomicBase(file, data);
 }
 
-// 同步执行 shell 命令（20s 超时），返回 {ok, output}。
-// ⚠ 会同步阻塞事件循环，**不要**在请求路径上调用。
-// 2026-10-29 起，管理台的服务状态/控制（serviceStatus / serviceControl）与 /admin/alerts
-// 均已改用下方的 runShellAsync；本函数目前**无调用点**，保留作为同步参考实现
-// （万一异步版出问题，改回同步只需把 await runShellAsync( 换回 runShellCommand( ）。
-function runShellCommand(cmd) {
-  const { execSync } = require("child_process");
-  try {
-    const out = execSync(cmd, { encoding: "utf-8", timeout: 20000 }).trim();
-    return { ok: true, output: out };
-  } catch (err) {
-    return { ok: false, output: String(err.stdout || err.message || "").trim() };
-  }
-}
-
-// 2026-10-29 新增（审查 P1）：runShellCommand 的异步版，**返回结构与它完全一致**（{ok, output}），
-// 便于把请求路径上的同步调用机械替换为 await，下游取值不用改。
-// exec 走子进程，不阻塞事件循环——同步版单次最长 20s，串行跑十几次会把整个网关冻结数分钟。
-// 口径与下方 GET /admin/services 的 runAsync 一致：systemctl is-active 对非活跃服务以非零退出码
-// 输出 "inactive"，故以 stdout 为准，无 stdout 才退回错误消息。
+// 2026-10-29 新增（审查 P1）：异步执行 shell 命令（20s 超时），返回 {ok, output}，
+// exec 走子进程，不阻塞事件循环。原同步版 runShellCommand 已无调用点并清理（2026-12-02）。
+// 口径：systemctl is-active 对非活跃服务以非零退出码输出 "inactive"，故以 stdout 为准，无 stdout 才退回错误消息。
 function runShellAsync(cmd) {
   const { exec } = require("child_process");
   return new Promise(function (resolve) {
@@ -4707,232 +3523,9 @@ function toolMaxRounds() {
   return (Number.isFinite(n) && n > 0) ? Math.floor(n) : Infinity;
 }
 
-// 2026-10-29 修复（审查 P1）：serviceStatus / serviceControl 由同步 execSync 改为异步。
-// 原实现每个动作要**串行**跑多条 shell（执行动作 + 再查一次状态确认），单条最长 20s，
-// 期间整个 gateway 进程冻结——聊天、SSE 流、上游转发全部停摆。这一族接口就是管理台「服务」面板，
-// `restart nginx` 这类操作卡住时能冻结全站 20~40s。
-// 改用 runShellAsync 后逐条行为等价，只是不再阻塞事件循环。
-// ⚠ 调用方必须 await serviceControl(...)：漏掉会拿到 Promise 对象而不是结果。
-async function serviceStatus(svc) {
-  if (svc.type === "systemd") {
-    const r = await runShellAsync("systemctl is-active " + svc.name);
-    return r.output || "unknown";
-  }
-  if (svc.type === "pm2") {
-    const r = await runShellAsync("pm2 jlist");
-    try {
-      const list = JSON.parse(r.output || "[]");
-      const app = list.find(function (a) { return a.name === svc.name; });
-      if (!app) return "stopped";
-      return app.pm2_env && app.pm2_env.status || "unknown";
-    } catch (e) { return "unknown"; }
-  }
-  if (svc.type === "port") {
-    const r = await runShellAsync("ss -ltn 2>/dev/null | grep -c ':" + svc.port + " ' || true");
-    return Number(r.output || 0) > 0 ? "running" : "stopped";
-  }
-  return "unknown";
-}
-
-async function serviceControl(svc, action) {
-  if (action === "status") return { ok: true, status: await serviceStatus(svc) };
-  if (svc.type === "systemd") {
-    const r = await runShellAsync("systemctl " + action + " " + svc.name);
-    return { ok: r.ok, status: await serviceStatus(svc), output: r.output };
-  }
-  if (svc.type === "pm2") {
-    if (action === "restart") {
-      const r = await runShellAsync("pm2 restart " + svc.name + " --update-env");
-      return { ok: r.ok, status: await serviceStatus(svc), output: r.output };
-    }
-    if (action === "start" || action === "stop") {
-      const r = await runShellAsync("pm2 " + action + " " + svc.name);
-      return { ok: r.ok, status: await serviceStatus(svc), output: r.output };
-    }
-    return { ok: false, error: "不支持的操作" };
-  }
-  if (svc.type === "port") {
-    if (action === "start") {
-      if ((await serviceStatus(svc)) === "running") return { ok: true, status: "running", output: "已在运行" };
-      const r = await runShellAsync(svc.cmd + " ; sleep 1; echo started");
-      return { ok: r.ok, status: await serviceStatus(svc), output: r.output };
-    }
-    if (action === "stop") {
-      // pattern 首字符转字符类（如 pm2 → [p]m2）：pkill -f 按正则匹配整条命令行时不再命中执行中的 sh -c 自身
-      const killPat = "[" + String(svc.pattern).slice(0, 1) + "]" + String(svc.pattern).slice(1);
-      await runShellAsync("pkill -f " + killPat + " || true; sleep 1");
-      return { ok: true, status: await serviceStatus(svc), output: "已发送停止信号" };
-    }
-    if (action === "restart") {
-      const killPat = "[" + String(svc.pattern).slice(0, 1) + "]" + String(svc.pattern).slice(1);
-      await runShellAsync("pkill -f " + killPat + " || true; sleep 1");
-      const r = await runShellAsync(svc.cmd + " ; sleep 1; echo restarted");
-      return { ok: true, status: await serviceStatus(svc), output: r.output };
-    }
-    return { ok: false, error: "不支持的操作" };
-  }
-  return { ok: false, error: "未知服务类型" };
-}
-
 // 2026-10-06 1006-03 恢复：df1b765 误删 /admin/alerts，前端后台活动「后台提醒」卡仍在调用，原实现自 df1b765^ 恢复。
 // 批次4 C5：后台活动「提醒」板块数据源：网易云 Cookie 失效 / 会话上下文达容量上限 / 服务异常
-app.get("/admin/alerts", { preHandler: basicAuth }, async (req, reply) => {
-  const alerts = [];
-  // 1) 网易云 Cookie 失效：配置了 MUSIC_U 但网易云账号接口取不到资料
-  try {
-    const session = readNeteaseSession();
-    if (session && session.musicU) {
-      const cookieHeader = "MUSIC_U=" + session.musicU + (session.csrf ? "; __csrf=" + session.csrf : "");
-      const account = await fetchNeteaseAccount(cookieHeader);
-      if (!account || !account.nickname) {
-        alerts.push({ type: "netease", level: "warn", title: "网易云 Cookie 失效", desc: "登录会话已失效，需重新设置 MUSIC_U" });
-      }
-    }
-  } catch (e) { console.warn("[alerts] netease:", e.message); }
-  // 2) 会话 token 达提醒上限：最近活跃会话时间线按容量守卫同口径估算用量，达到「提醒上限」（ctx_limit_alert_tokens，独立配置，与容量提醒/压缩无关）即报，带会话 id/名称/用量
-  const sessNames = {};
-  try { Object.assign(sessNames, readJsonFileSafe(SESSION_NAMES_FILE, {})); } catch (e) { console.warn('[server.js:4605] optional read failed:', e.message || e); }
-  try {
-    const limit = Number(contextCompactor.loadConfig().ctx_limit_alert_tokens) || 0;
-    if (limit) {
-      const files = [];
-      try { files.push({ f: "enhanced_messages.json", m: fs.statSync(TIMELINE_FILE).mtimeMs }); } catch (e) { console.warn('[server.js:4610] optional read failed:', e.message || e); }
-      for (const f of fs.readdirSync(path.join(__dirname, TIMELINE_DIR_NAME))) {
-        if (/^enhanced_messages_s_.*\.json$/.test(f)) {
-          try { files.push({ f: f, m: fs.statSync(path.join(__dirname, TIMELINE_DIR_NAME, f)).mtimeMs }); } catch (e) { console.warn('[server.js:4613] optional read failed:', e.message || e); }
-        }
-      }
-      files.sort(function (a, b) { return b.m - a.m; });
-      const recent = files.slice(0, 9);
-      for (const { f } of recent) {
-        try {
-          const tl = JSON.parse(fs.readFileSync(path.join(__dirname, TIMELINE_DIR_NAME, f), "utf-8"));
-          if (!Array.isArray(tl)) continue;
-          const actual = latestActualPromptTokens(tl);
-          const used = actual != null ? actual : estimateAlertTokens(tl);
-          if (used < limit) continue; // 用量达到上限才提醒（不依赖是否已塞容量提醒；降回上限以下自动消失）
-          const sid = f === "enhanced_messages.json" ? "default" : f.replace(/^enhanced_messages_/, "").replace(/\.json$/, "");
-          alerts.push({ type: "capacity", level: "warn", title: "会话 token 达提醒上限", session_id: sid, session_name: sessNames[sid] || null, token_used: used, token_limit: limit, token_source: actual != null ? "actual" : "estimate", desc: actual != null ? "最近一轮上游实际 prompt_tokens" : "估算（无最近 usage 记录）" });
-        } catch (e) { console.error('[server.js:4627]', e.message || e); }
-      }
-    }
-  } catch (e) { console.warn("[alerts] capacity:", e.message); }
-  // 4) 日志哨兵事件（ops/log_sentinel.py 落盘 data/sentinel_events.json）：24h 内的新IP登录/SSH爆破/MCP入口异常/服务掉线
-  try {
-    const sentEv = readJsonFileSafe(path.join(__dirname, "data", "sentinel_events.json"), null);
-    const evList = sentEv && Array.isArray(sentEv.events) ? sentEv.events : [];
-    const cutoff = Date.now() - 24 * 3600 * 1000;
-    const fresh = evList.filter(function (ev) { return ev && typeof ev.ts === "number" && ev.ts >= cutoff; });
-    fresh.slice(-10).forEach(function (ev) {
-      const d = new Date(ev.ts);
-      const when = (d.getMonth() + 1) + "月" + d.getDate() + "日 " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
-      alerts.push({ type: "sentinel", level: "warn", title: ev.title || "哨兵事件", desc: when + " · " + (ev.body || "") });
-    });
-  } catch (e) { console.warn("[alerts] sentinel:", e.message); }
-  // 5) 上游余额不足：最近 402 记录（24h 窗口），数据来自 lib/upstream-alert（各上游调用点 note402）
-  try {
-    const ua = upstreamAlert.snapshot();
-    if (ua.last402At && (Date.now() - ua.last402At) < 24 * 3600 * 1000) {
-      const d = new Date(ua.last402At);
-      const when = (d.getMonth() + 1) + "月" + d.getDate() + "日 " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
-      alerts.push({ type: "balance", level: "warn", title: "上游模型余额不足", desc: when + " · " + (ua.lastModel || "模型未知") + "（24h 内累计 " + (ua.count || 0) + " 次 402）" });
-    }
-  } catch (e) { console.warn("[alerts] balance:", e.message); }
-  // 3) 服务状态：列出全部实际部署的服务（pm2 存在 / systemd unit 存在 / 端口型全部），异常高亮
-  const services = [];
-  try {
-    // 2026-10-29 修复（审查 P1）：原实现在此处**串行**跑十几次同步 execSync
-    // （pm2 jlist + ss + 每个 systemd 服务各 2 条 systemctl），单次请求最坏把整个网关事件循环
-    // 冻结 240s——期间聊天/SSE/上游转发全部停摆。改为异步并行，逐条行为与原来等价，只是不再阻塞。
-    const systemdSvcs = MANAGED_SERVICES.filter(function (s) { return s.type === "systemd"; });
-    const [pm2Res, ssRes, ...enabledRes] = await Promise.all([
-      runShellAsync("pm2 jlist"),
-      runShellAsync("ss -ltn 2>/dev/null"),
-      ...systemdSvcs.map(function (s) { return runShellAsync("systemctl is-enabled " + s.name + " 2>/dev/null"); })
-    ]);
-    const pm2ByName = {};
-    try { JSON.parse(pm2Res.output || "[]").forEach(function (a) { pm2ByName[a.name] = a.pm2_env && a.pm2_env.status; }); } catch (e) { console.error("[alerts] pm2 jlist 解析失败:", e.message || e); }
-    const ports = new Set();
-    const mm = String(ssRes.output || "").match(/:(\d{2,5})\s/g) || [];
-    mm.forEach(function (s) { ports.add(s.replace(/[:\s]/g, "")); });
-    // 第二段：只对 unit 存在的（is-enabled 返回 enabled/disabled）并行查 is-active，其余跳过（与原逻辑一致）
-    const existIdx = [];
-    systemdSvcs.forEach(function (s, i) {
-      const en = String((enabledRes[i] && enabledRes[i].output) || "").trim();
-      if (en === "enabled" || en === "disabled") existIdx.push(i);
-    });
-    const activeRes = await Promise.all(existIdx.map(function (i) {
-      return runShellAsync("systemctl is-active " + systemdSvcs[i].name);
-    }));
-    const statusBySvc = {};
-    existIdx.forEach(function (i, k) {
-      statusBySvc[systemdSvcs[i].name] = String((activeRes[k] && activeRes[k].output) || "").trim() || "unknown";
-    });
-    for (const svc of MANAGED_SERVICES) {
-      let ok = true, status = "unknown";
-      if (svc.type === "pm2") {
-        if (!(svc.name in pm2ByName)) continue; // 未部署，跳过
-        status = pm2ByName[svc.name] || "unknown";
-        ok = status === "online";
-      } else if (svc.type === "port") {
-        status = ports.has(String(svc.port)) ? "running" : "stopped";
-        ok = status === "running";
-      } else if (svc.type === "systemd") {
-        if (!(svc.name in statusBySvc)) continue; // unit 不存在，跳过
-        status = statusBySvc[svc.name];
-        ok = status === "active";
-      }
-      services.push({ name: svc.name, label: svc.label || svc.name, status: status, ok: ok });
-    }
-  } catch (e) { console.warn("[alerts] services:", e.message); }
-  reply.send({ ok: true, alerts: alerts, services: services, ts: Date.now() });
-});
-
-app.get("/admin/backup/status", { preHandler: basicAuth }, async (req, reply) => {
-  // 1010-20 备份状态：important-chat-system-backup/ 最新 ops_*.tar.gz + 断档天数（配套 ops/backup_watch.py 每日守卫）
-  try {
-    const dir = path.join(__dirname, "important-chat-system-backup");
-    let files = [];
-    try {
-      files = fs.readdirSync(dir)
-        .filter(function (f) { return /^ops_\d{8}_\d{6}\.tar\.gz$/.test(f); })
-        .map(function (f) {
-          const st = fs.statSync(path.join(dir, f));
-          return { file: f, ymd: f.slice(4, 12), mtime: st.mtimeMs, size: st.size };
-        })
-        .sort(function (a, b) { return b.mtime - a.mtime; });
-    } catch (e) { console.warn("[backup-status] scan:", e.message); }
-    const latest = files[0] || null;
-    let stale_days = null;
-    if (latest) {
-      const y = Number(latest.ymd.slice(0, 4)), mo = Number(latest.ymd.slice(4, 6)) - 1, d = Number(latest.ymd.slice(6, 8));
-      const d1 = new Date(y, mo, d); d1.setHours(0, 0, 0, 0);
-      const now = new Date(); now.setHours(0, 0, 0, 0);
-      stale_days = Math.round((now - d1) / 86400000);
-    }
-    const nowd = new Date();
-    const today = "" + nowd.getFullYear() + String(nowd.getMonth() + 1).padStart(2, "0") + String(nowd.getDate()).padStart(2, "0");
-    reply.send({ ok: true, latest: latest, count: files.length, stale_days: stale_days, today: today, is_today: latest ? latest.ymd === today : false });
-  } catch (e) { reply.send({ ok: false, error: e.message }); }
-});
-
-app.get("/admin/tools", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const manifest = readJsonFileSafe(MCP_TOOLS_MANIFEST, null);
-    const config = readJsonFileSafe(MCP_TOOLS_CONFIG, {});
-    reply.send({
-      manifest: manifest,
-      config: config,
-      history: readToolsHistory().slice(0, 100),
-      config_path: MCP_TOOLS_CONFIG,
-      manifest_path: MCP_TOOLS_MANIFEST,
-      note: manifest ? null : "工具清单还没生成：请先重启 mcp-tools 服务（或点下方「重启」）"
-    });
-  } catch (err) {
-    console.error("[GET /admin/tools] error:", err.message);
-    reply.code(500).send({ error: err.message });
-  }
-});
+// /admin/alerts 与 /admin/backup/status 已于 2026-12-01 批 6a 拆到 routes/admin-ops.js（在 SESSION_NAMES_FILE 定义后挂载，避免 TDZ）
 
 // 2026-09-24：优先取最近一轮上游真实返回的 prompt_tokens（routes/chat.js 落盘 assistant.tokens=usage），
 // 这才是"实际发给上游的 token"；老会话/没跑过一轮的才 fallback 到 estimateAlertTokens 估算。
@@ -4982,41 +3575,6 @@ function estimateAlertTokens(timeline) {
   return tok;
 }
 
-// 批次4 C5：后台活动「提醒」板块数据源：网易云 Cookie 失效 / 会话上下文达容量上限 / 服务异常
-
-
-
-app.put("/admin/tools", { preHandler: mcpManageAuth }, async (req, reply) => {
-  try {
-    const body = req.body || {};
-    const existing = readJsonFileSafe(MCP_TOOLS_CONFIG, {});
-    const oldDisabled = Array.isArray(existing.disabled) ? existing.disabled : [];
-    const oldDescriptions = (existing.descriptions && typeof existing.descriptions === "object") ? existing.descriptions : {};
-    const oldSchemas = (existing.schemas && typeof existing.schemas === "object") ? existing.schemas : {};
-    const disabled = Array.isArray(body.disabled) ? body.disabled.filter(function (n) { return typeof n === "string"; }) : oldDisabled;
-    const descriptions = mergeOverrideObj(oldDescriptions, body.descriptions);
-    const schemas = mergeOverrideObj(oldSchemas, body.schemas);
-    writeJsonFileAtomic(MCP_TOOLS_CONFIG, { disabled: disabled, descriptions: descriptions, schemas: schemas });
-    /* [位置:server.js·PUT /admin/tools] [改完说明立即生效] [10-27：工具清单走 30 秒缓存（mcp-tool-loop getToolsForSession），管理台/小手机改完说明原本最多晚半分钟才到 AI；这里改完就清缓存，和「工具集」里其他服务器保存后一致] [注释时间 2026-10-27] */
-    try { require("./mcp/mcp-tool-loop").invalidateToolsCache(); } catch (e) { console.warn("[PUT /admin/tools] 清工具缓存失败:", e.message); }
-    const history = buildToolsHistory(oldDisabled, oldDescriptions, oldSchemas, disabled, descriptions, schemas);
-    // 历史在 appendToolsHistory 内串行化（读-改-写同链），并返回最新历史供展示
-    const newestHistory = await appendToolsHistory(history);
-    // 配置已热加载生效（tools_server 监控配置文件自动重载），无需重启服务
-    const manifest = readJsonFileSafe(MCP_TOOLS_MANIFEST, null);
-    reply.send({
-      ok: true,
-      restart: "hot-reload",
-      manifest: manifest,
-      config: readJsonFileSafe(MCP_TOOLS_CONFIG, {}),
-      history: (newestHistory || readToolsHistory()).slice(0, 100)
-    });
-  } catch (err) {
-    console.error("[PUT /admin/tools] error:", err.message);
-    reply.code(500).send({ error: err.message });
-  }
-});
-
 // MCP 服务器注册表管理（聊天客户端"设置→连接"或管理台调用）
 // 鉴权：管理台/聊天页会话（admin_session cookie，聊天页经 chat-login 下发）或 admin basicAuth。
 // 批注 2026-09-13（审查 S1）：不再接受 GATEWAY_API_KEY——那是下发给聊天客户端的 /v1 key，
@@ -5027,619 +3585,31 @@ function mcpManageAuth(req, reply, done) {
   return basicAuth(req, reply, done);
 }
 
-// [位置:server.js·mcpProbeCached] [GET /admin/mcp/servers 探测结果 60 秒缓存 + 并发合并]
-// [11-21：原接口每次都逐台现连探测 5~8 秒，前端 30 秒后台轮询会压垮网关；照 routes/session-mcp.js probeCached 模式，
-// 按服务器配置指纹缓存 60 秒、并发合并、成功才缓存、?refresh=1 强刷、PUT /admin/mcp/servers 后清缓存；返回浅拷贝防下游改写 probe.tools 污染缓存]
-const MCP_PROBE_TTL_MS = 60000;
-const _mcpProbeCache = new Map();
-function mcpProbeCached(server, force) {
-  const key = String(server.id || "") + "|" + JSON.stringify([server.url, server.command, server.args, server.env, server.headers, server.transport, server.type]);
-  const hit = _mcpProbeCache.get(key);
-  if (!force && hit) {
-    if (hit.pending) return hit.pending.then((r) => Object.assign({}, r));
-    if (Date.now() - hit.at < MCP_PROBE_TTL_MS) return Promise.resolve(Object.assign({}, hit.res));
-  }
-  const pending = mcpProbeServer(server).then(function (res) {
-    if (res && res.connected && !res.error && Array.isArray(res.tools)) _mcpProbeCache.set(key, { at: Date.now(), res: res });
-    else _mcpProbeCache.delete(key);
-    return Object.assign({}, res);
-  }, function (e) { _mcpProbeCache.delete(key); throw e; });
-  _mcpProbeCache.set(key, { pending: pending });
-  return pending;
-}
-
-app.get("/admin/mcp/servers", { preHandler: mcpManageAuth }, async (req, reply) => {
-  try {
-    const force = String((req.query && req.query.refresh) || "") === "1";
-    const cfg = JSON.parse(fs.readFileSync(MCP_SERVERS_CONFIG, "utf-8"));
-    const list = (cfg.servers || []).map(async function (s) {
-      const base = { id: s.id, name: s.name, type: s.type, url: s.url, command: s.command, args: s.args || [], headers: s.headers || {}, enabled: s.enabled !== false };
-      // 工具白名单原样带回前端，避免管理台保存时丢失（PUT 端会保留该字段）
-      if (Array.isArray(s.allowTools)) base.allowTools = s.allowTools.map(String);
-      // 工具级黑名单（聊天端工具查看页的每工具开关）同样带回，避免保存时丢失
-      if (Array.isArray(s.blockTools)) base.blockTools = s.blockTools.map(String);
-      // 超时配置同样带回前端，整表回存时不丢（PUT 端透传保留）
-      if (Number(s.callTimeoutMs) > 0) base.callTimeoutMs = Number(s.callTimeoutMs);
-      if (s.retryOnTimeout === true) base.retryOnTimeout = true;
-      if (s.enabled === false) return Object.assign(base, { connected: false, tools: [], toolCount: 0, note: "已停用" });
-      try {
-        const probe = await mcpProbeCached(s, force);
-        // 「工具集合」服务器：用 mcp-tools 的 manifest/config 丰富每个工具（启用/描述/参数）
-        if (s.name === "工具集合" || /:8771\b/.test(String(s.url || ""))) {
-          const manifest = readJsonFileSafe(MCP_TOOLS_MANIFEST, null);
-          const tcfg = readJsonFileSafe(MCP_TOOLS_CONFIG, {});
-          const disabled = Array.isArray(tcfg.disabled) ? tcfg.disabled : [];
-          const descs = (tcfg.descriptions && typeof tcfg.descriptions === "object") ? tcfg.descriptions : {};
-          const schemas = (tcfg.schemas && typeof tcfg.schemas === "object") ? tcfg.schemas : {};
-          const mtools = (manifest && Array.isArray(manifest.tools)) ? manifest.tools : [];
-          const enriched = mtools.map(function (t) {
-            const nm = t && t.name;
-            const schema = schemas[nm] || (t && t.inputSchema) || null;
-            const params = (schema && schema.properties && typeof schema.properties === "object") ? Object.keys(schema.properties) : [];
-            return { name: nm, description: (descs[nm] != null ? descs[nm] : (t && t.description) || ""), enabled: disabled.indexOf(nm) < 0, params: params };
-          }).filter(function (t) { return t.name; });
-          return Object.assign(base, probe, { tools: enriched, toolCount: enriched.length, managedTools: true });
-        }
-        // 工具全部返回、逐个标 enabled（聊天端工具查看页按此渲染开关）：
-        // allowTools 白名单外的 / blockTools 黑名单内的工具注入侧会被滤掉，这里标 enabled:false
-        if (Array.isArray(probe.tools)) {
-          const allow = Array.isArray(base.allowTools) ? base.allowTools : null;
-          const block = Array.isArray(base.blockTools) ? base.blockTools : null;
-          probe.tools = probe.tools.map((t) => Object.assign({}, t, {
-            enabled: (!allow || allow.indexOf(t && t.name) >= 0) && (!block || block.indexOf(t && t.name) < 0)
-          }));
-          probe.toolCount = probe.tools.filter((t) => t.enabled !== false).length;
-        }
-        return Object.assign(base, probe);
-      } catch (e) {
-        return Object.assign(base, { connected: false, tools: [], toolCount: 0, error: String((e && e.message) || e) });
-      }
-    });
-    const servers = await Promise.all(list);
-    // 批注 2026-09-13（审查 S1）：headers 常含 Authorization token，不回明文——
-    // 非空值置空并列入 headers_set，PUT 端空值按 id 从旧配置恢复（回传即保留）。
-    const safeServers = servers.map(function (s) {
-      if (!s || !s.headers || typeof s.headers !== "object") return s;
-      const out = Object.assign({}, s, { headers: {} });
-      const set = [];
-      for (const k of Object.keys(s.headers)) {
-        if (String(s.headers[k] || "").trim()) { out.headers[k] = ""; set.push(k); }
-        else out.headers[k] = s.headers[k];
-      }
-      if (set.length) out.headers_set = set;
-      return out;
-    });
-    reply.send({ ok: true, servers: safeServers, config_path: MCP_SERVERS_CONFIG });
-  } catch (err) {
-    console.error("[GET /admin/mcp/servers] error:", err.message);
-    reply.code(500).send({ error: err.message });
-  }
+require("./routes/tools-mcp-admin")(app, {
+  basicAuth,
+  mcpManageAuth,
+  readJsonFileSafe,
+  writeJsonFileAtomic,
+  mcpProbeServer,
+  MCP_SERVERS_CONFIG,
+  SESSION_CFG_DIR,
+  baseDir: __dirname,
+  clearMcpClientsCache: () => { _mcpClientsCache = null; },
 });
 
-app.put("/admin/mcp/servers", { preHandler: mcpManageAuth }, async (req, reply) => {
-  try {
-    const body = req.body || {};
-    const arr = Array.isArray(body.servers) ? body.servers : [];
-    // 批注 2026-09-13（审查 S1）：GET 已不回明文 headers，客户端回传的空值视为「未改动」，
-    // 按 id 从旧配置恢复非空值，避免脱敏回写把真实凭据抹掉。
-    let _oldServers = [];
-    try { _oldServers = (JSON.parse(fs.readFileSync(MCP_SERVERS_CONFIG, "utf-8")).servers) || []; } catch (e) { console.warn('[server.js:4891] optional read failed:', e.message || e); }
-    const clean = arr.map(function (s) {
-      const o = { id: String(s.id || ""), name: String(s.name || ""), type: String(s.type || "auto"), enabled: s.enabled !== false };
-      if (s.url) o.url = String(s.url);
-      if (s.command) o.command = String(s.command);
-      if (Array.isArray(s.args)) o.args = s.args.map(String);
-      if (s.headers && typeof s.headers === "object") {
-        const old = _oldServers.find(function (x) { return x && x.id === o.id; });
-        const merged = {};
-        for (const k of Object.keys(s.headers)) {
-          const v = String(s.headers[k] || "").trim();
-          merged[k] = v ? v : String((old && old.headers && old.headers[k]) || "");
-        }
-        if (Object.keys(merged).some(function (k) { return String(merged[k] || "").trim(); })) o.headers = merged;
-      }
-      // 工具白名单：透传保留（mcp-service.loadTools 据此过滤注入给模型的工具）
-      if (Array.isArray(s.allowTools)) o.allowTools = s.allowTools.map(String);
-      // 工具级黑名单：透传保留（每工具开关，关闭的工具不注入模型）
-      if (Array.isArray(s.blockTools)) o.blockTools = s.blockTools.map(String);
-      // 单次调用超时 / 超时重试：透传保留（mcp-client.callTool 读取；此前整表保存会把它们抹掉）
-      if (Number(s.callTimeoutMs) > 0) o.callTimeoutMs = Number(s.callTimeoutMs);
-      if (s.retryOnTimeout === true) o.retryOnTimeout = true;
-      return o;
-    }).filter(function (s) { return s.id && s.name; });
-    writeJsonFileAtomic(MCP_SERVERS_CONFIG, { servers: clean });
-    // [位置:server.js·PUT /admin/mcp/servers·全局关停级联] [全局关掉/删除 MCP 服务器时，同步关掉已有会话与预设里对它的开启规则] [2026-11-26：此前仅写 mcp-servers.json，老会话/预设的 mcp_rules 里若曾被打底成 def=on，sessionClientsByRules 会忽略全局 enabled=false 继续补连并注入工具，导致全局 UI 显示关了但模型仍能调；仅对「从开变关 / 被删」的服务器级联，不影响全局本来就关着、事后在单会话显式点开的服务器]
-    try {
-      const nextMap = new Map(clean.map(function (s) { return [s.id, s]; }));
-      const newlyOff = _oldServers
-        .filter(function (s) { return s && s.id && s.enabled !== false && (!nextMap.has(s.id) || nextMap.get(s.id).enabled === false); })
-        .map(function (s) { return String(s.id); });
-      if (newlyOff.length) {
-        const offSet = new Set(newlyOff);
-        // 1) 同步关掉已有会话的 session_cfg（mcp_rules 与旧 mcp_on）
-        if (fs.existsSync(SESSION_CFG_DIR)) {
-          for (const f of fs.readdirSync(SESSION_CFG_DIR)) {
-            if (!f.endsWith(".json")) continue;
-            const fp = path.join(SESSION_CFG_DIR, f);
-            try {
-              const o = JSON.parse(fs.readFileSync(fp, "utf-8"));
-              if (!o || typeof o !== "object") continue;
-              let changed = false;
-              if (o.mcp_rules && o.mcp_rules.servers && typeof o.mcp_rules.servers === "object") {
-                for (const id of newlyOff) {
-                  const sr = o.mcp_rules.servers[id];
-                  if (sr && (sr.def === "on" || (Array.isArray(sr.except) && sr.except.length > 0))) {
-                    o.mcp_rules.servers[id] = { def: "off", except: [] };
-                    changed = true;
-                  }
-                }
-              }
-              if (Array.isArray(o.mcp_on)) {
-                const kept = o.mcp_on.filter(function (k) { const i = String(k).indexOf("::"); return i < 0 || !offSet.has(String(k).slice(0, i)); });
-                if (kept.length !== o.mcp_on.length) { o.mcp_on = kept; changed = true; }
-              }
-              if (changed) writeJsonFileAtomic(fp, o);
-            } catch (e) { /* 单文件异常不阻断保存 */ }
-          }
-        }
-        // 2) 同步关掉会话预设（config/chat-settings.json -> cfg.sess_presets）
-        if (fs.existsSync(CHAT_SETTINGS_FILE)) {
-          try {
-            const cs = JSON.parse(fs.readFileSync(CHAT_SETTINGS_FILE, "utf-8"));
-            const presets = cs && cs.cfg && Array.isArray(cs.cfg.sess_presets) ? cs.cfg.sess_presets : null;
-            let csChanged = false;
-            if (presets) {
-              presets.forEach(function (pr) {
-                if (!pr || typeof pr !== "object") return;
-                if (pr.mcp_rules && pr.mcp_rules.servers && typeof pr.mcp_rules.servers === "object") {
-                  newlyOff.forEach(function (id) {
-                    const sr = pr.mcp_rules.servers[id];
-                    if (sr && (sr.def === "on" || (Array.isArray(sr.except) && sr.except.length > 0))) {
-                      pr.mcp_rules.servers[id] = { def: "off", except: [] };
-                      csChanged = true;
-                    }
-                  });
-                }
-                if (Array.isArray(pr.mcps)) {
-                  const kept = pr.mcps.filter(function (k) { const i = String(k).indexOf("::"); return i < 0 || !offSet.has(String(k).slice(0, i)); });
-                  if (kept.length !== pr.mcps.length) { pr.mcps = kept; csChanged = true; }
-                }
-              });
-            }
-            if (csChanged) writeJsonFileAtomic(CHAT_SETTINGS_FILE, cs);
-          } catch (e) { /* 预设文件异常不阻断保存 */ }
-        }
-      }
-    } catch (e) { console.warn("[PUT /admin/mcp/servers] cascade disable failed:", e && e.message); }
-    _mcpClientsCache = null; // 强制下次重载
-    try { require("./mcp/mcp-service").clearExtraClients(); } catch (e) {}
-    _mcpProbeCache.clear(); // 11-21：配置变更清探测缓存
-    require("./mcp/mcp-tool-loop").invalidateToolsCache(); // 1026：工具缓存同步失效（原工具指纹缓存已随冻结取消删除）
-    reply.send({ ok: true, restart: "hot-reload", count: clean.length });
-  } catch (err) {
-    console.error("[PUT /admin/mcp/servers] error:", err.message);
-    reply.code(500).send({ error: err.message });
-  }
+require("./routes/oauth-egress-admin")(app, {
+  basicAuth,
+  mcpManageAuth,
+  isAgyCliConfigured,
+  readSendAllowlist,
 });
 
-// 1021：Gemini / ChatGPT 的 OAuth 登录（前端点一下就出授权链接，粘贴回调链接自动解析）。
-// 令牌只存服务端 data/oauth/<provider>.json，前端永远拿不到。
-app.get("/admin/oauth/:provider/start", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const _p = String(req.params.provider);
-    if (_p === "antigravity" && isAgyCliConfigured()) {
-      const r = await require("./lib/agy-cli-bridge").startLogin();
-      return reply.send({ ok: true, auth_url: r.authUrl, redirect_uri: r.redirectUri, label: r.label });
-    }
-    const r = require("./lib/oauth-login").start(_p, {
-      account: String((req.query && req.query.account) || "default"),
-    });
-    reply.send({ ok: true, auth_url: r.authUrl, redirect_uri: r.redirectUri, label: r.label });
-  } catch (err) {
-    reply.code(400).send({ error: err.message });
-  }
-});
-
-app.post("/admin/oauth/:provider/exchange", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const _p = String(req.params.provider);
-    const url = String((req.body && (req.body.url || req.body.code)) || "").trim();
-    if (!url) return reply.code(400).send({ error: "缺少回调链接或授权码" });
-    if (_p === "antigravity" && isAgyCliConfigured()) {
-      const r = await require("./lib/agy-cli-bridge").finishLogin(url);
-      return reply.send({ ok: true, status: r });
-    }
-    const r = await require("./lib/oauth-login").exchange(_p, url, {
-      account: String((req.body && req.body.account) || "default"),
-    });
-    reply.send({ ok: true, status: r });
-  } catch (err) {
-    reply.code(400).send({ error: err.message });
-  }
-});
-
-app.get("/admin/oauth/:provider/status", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const _p = String(req.params.provider);
-    if (_p === "antigravity" && isAgyCliConfigured()) {
-      const st = require("./lib/agy-cli-bridge").authStatus();
-      return reply.send({ ok: true, status: st, accounts: [st] });
-    }
-    const _pool = require("./lib/oauth-pool");
-    const _acct = String((req.query && req.query.account) || "default");
-    reply.send({ ok: true, status: _pool.statusOf(_p, _acct), accounts: _pool.list(_p) });
-  } catch (err) {
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-app.post("/admin/oauth/:provider/logout", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const _p = String(req.params.provider);
-    if (_p === "antigravity" && isAgyCliConfigured()) {
-      const ok = require("./lib/agy-cli-bridge").logout();
-      return reply.send({ ok: ok });
-    }
-    const ok = require("./lib/oauth-login").logout(_p, {
-      account: String((req.body && req.body.account) || "default"),
-    });
-    reply.send({ ok: ok });
-  } catch (err) {
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-// 1021：出口线路状态（只读）。前端/我自己排查用，不返回任何凭证。
-app.get("/admin/claude-egress", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const keeper = require("./lib/egress-keeper");
-    const guard = require("./lib/egress-guard");
-    reply.send({ ok: true, guard: guard.status(), keeper: keeper.status() });
-  } catch (err) {
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-// 手动触发一次「探测 + 必要重连」，给小手机后台页的按钮用。
-app.post("/admin/claude-egress/check", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const keeper = require("./lib/egress-keeper");
-    const guard = require("./lib/egress-guard");
-    const r = await keeper.tick();
-    reply.send({ ok: true, result: r, guard: guard.status(), keeper: keeper.status() });
-  } catch (err) {
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-app.get("/admin/client-ip", { preHandler: mcpManageAuth }, async (req, reply) => {
-  try {
-    const raw = req.ip || req.connection.remoteAddress || "";
-    let ip = String(raw).replace(/^::ffff:/i, "");
-    const isLocalPeer = ip === "127.0.0.1" || ip === "::1" || ip === "localhost" || /^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/.test(ip);
-    if (isLocalPeer) {
-      const real = String(req.headers["x-real-ip"] || "").trim();
-      if (real) ip = String(real).replace(/^::ffff:/i, "");
-    }
-    const allow = readSendAllowlist();
-    reply.send({ ok: true, ip: ip, allowlist: allow, allowed: !allow.length || require("./lib/ip-allow").isAllowed(ip, allow) });
-  } catch (err) {
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-app.get("/admin/ai-providers", { preHandler: mcpManageAuth }, async (req, reply) => {
-  try {
-    // 批注 2026-09-13（审查 S1）：api_key 不回明文，只回 api_key_set 布尔；PUT 端空值按 id 保留旧值。
-    const providers = loadAiProviders().map(function (p) {
-      if (!p || typeof p !== "object") return p;
-      const has = !!(p.api_key && String(p.api_key).trim());
-      const prov = Object.assign({}, p, { api_key: "", api_key_set: has });
-      // 1021：Claude 订阅（OAuth）供应商补一个只读状态，前端据此显示「已连接/已过期」。
-      // 1022：gemini / codex 走同一套状态（lib/oauth-login 现在也会出 needs_reauth），三家口径一致。
-      // token 本体永远不出这个进程。
-      {
-        const _op = String(p.oauth_provider || "").trim();
-        if (isAgyCliProvider(p)) {
-          try {
-            const _st = require("./lib/agy-cli-bridge").authStatus();
-            prov.oauth_status = Object.assign({}, _st, { accounts: _st.connected ? 1 : 0 });
-          } catch (e) { prov.oauth_status = { connected: false }; }
-        } else if (_op) {
-          try {
-            // 账号池：默认账号的状态 + 一共挂了几个号；全都没了才算需要重登
-            const _list = require("./lib/oauth-pool").list(_op);
-            const _main = _list.find(function (x) { return x.account === 'default'; }) || _list[0] || { connected: false };
-            prov.oauth_status = Object.assign({}, _main, {
-              accounts: _list.length,
-              needs_reauth: _list.length ? _list.every(function (x) { return !x.connected || x.needs_reauth; }) : false,
-            });
-          } catch (e) { prov.oauth_status = { connected: false }; }
-        }
-      }
-      return prov;
-    });
-    reply.send({ ok: true, providers: providers });
-  } catch (err) {
-    console.error("[GET /admin/ai-providers] error:", err.message);
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-// 2026-09-13 审查修复（前后端不对齐）：前端「自动导入心跳唤醒模型」此前期望从 /admin/env
-// 拿 TARGET_API_KEY 明文，但该接口出于安全从不回密钥（响应结构也对不上），该功能自上线起
-// 永不生效。改为后端专属端点：密钥不出服务器，前端只在供应商列表为空时触发导入。
-app.post("/admin/ai-providers/import-heartbeat", { preHandler: mcpManageAuth }, async (req, reply) => {
-  try {
-    const list = loadAiProviders();
-    if (list.length) { reply.send({ ok: true, imported: false, reason: "已有供应商，跳过导入" }); return; }
-    const url = readEnvValue("TARGET_API_URL");
-    const key = readEnvValue("TARGET_API_KEY");
-    const model = readEnvValue("MODEL_NAME") || "deepseek-v4-flash-vision-exp";
-    if (!url || !key) { reply.send({ ok: true, imported: false, reason: "缺少 TARGET_API_URL/TARGET_API_KEY 配置" }); return; }
-    const prov = {
-      id: "p_" + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36),
-      name: model || "心跳唤醒模型", api_url: url, api_key: key, model: model, models: [model], enabled: true
-    };
-    saveAiProviders([prov]);
-    console.log("[ai-providers] 已自动导入心跳唤醒模型作为聊天模型（model=" + model + "）");
-    reply.send({ ok: true, imported: true });
-  } catch (err) {
-    console.error("[import-heartbeat] error:", err.message);
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-app.put("/admin/ai-providers", { preHandler: mcpManageAuth }, async (req, reply) => {  try {
-    const arr = Array.isArray(req.body && req.body.providers) ? req.body.providers : [];
-    // 批注 2026-09-13（审查 S1）：GET 已不回明文 api_key，客户端回传空值视为「未改动」，
-    // 按 id 从旧配置恢复，避免脱敏回写抹掉真实凭据（也顺带修复「编辑不改 key 即被清空」）。
-    const oldList = loadAiProviders();
-    const clean = arr.map(function (p) {
-      const o = { id: String(p.id || ""), name: String(p.name || ""), enabled: p.enabled !== false };
-      if (p.api_url || p.base_url) o.api_url = String(p.api_url || p.base_url);
-      if (p.api_key && String(p.api_key).trim()) {
-        o.api_key = String(p.api_key);
-      } else {
-        const old = oldList.find(function (x) { return x && x.id === o.id && x.api_key; });
-        if (old) o.api_key = String(old.api_key);
-      }
-      if (p.is_default === true || p.is_default === "true") o.is_default = true;
-      if (p.profile && String(p.profile).trim()) o.profile = String(p.profile).trim();
-      if (p.balance_url && String(p.balance_url).trim()) o.balance_url = String(p.balance_url).trim();
-      // 1021：Claude 订阅（OAuth）供应商的鉴权与上游形状。
-      // token 不在这里存，由 data/oauth/claude-token.json + lib/claude-token 管理。
-      ["auth_type", "oauth_provider", "oauth_proxy", "anthropic_base", "anthropic_beta"].forEach(function (k) {
-        if (p[k] !== undefined && p[k] !== null && String(p[k]).trim()) o[k] = String(p[k]).trim();
-      });
-      if (p.via_anthropic_proxy === true || p.via_anthropic_proxy === "true") o.via_anthropic_proxy = true;
-      ["max_tokens", "thinking_budget"].forEach(function (k) {
-        const n = Number(p[k]);
-        if (Number.isInteger(n) && n > 0) o[k] = n;
-      });
-      let _models = [];
-      if (Array.isArray(p.models)) _models = p.models.map(function(s){ return String(s).trim(); }).filter(Boolean);
-      else if (p.model) _models = [String(p.model).trim()].filter(Boolean);
-      if (_models.length) o.models = _models;
-      if (p.model) o.model = String(p.model).trim();
-      else if (_models.length) o.model = _models[0];
-      else o.model = "";
-      // 1019 修复：前端 payload 不管理的服务端专属字段，按 id 从旧配置带回（否则每次全量 PUT 都会把它们抹掉，
-      // 与 10-01 profile/balance_url 事故同类；kimi/kimiplan 的 sampling_override 曾因此在管理页点一次开关就丢失）。
-      // 仅白名单透传：前端若显式传了同名字段则以前端为准。新增服务端专属字段时在此补一项。
-      const _oldP = oldList.find(function (x) { return x && x.id === o.id; });
-      // 2026-10-24 需求 37：每个模型自己的「走代理」开关（高级设置）→ 供应商的 proxy_models 数组；只留还在 models 里的；前端没传就从旧配置带回，传了空数组 = 全部关掉
-      if (Array.isArray(p.proxy_models)) {
-        const _pm = p.proxy_models.map(function (s) { return String(s).trim(); }).filter(function (m) { return m && _models.indexOf(m) >= 0; });
-        if (_pm.length) o.proxy_models = _pm;
-      } else if (_oldP && Array.isArray(_oldP.proxy_models)) {
-        o.proxy_models = _oldP.proxy_models.filter(function (m) { return _models.indexOf(m) >= 0; });
-        if (!o.proxy_models.length) delete o.proxy_models;
-      }
-      // 2026-10-27 图片转写：高级设置「直接看图」的模型清单；保存口径与 proxy_models 一致
-      if (Array.isArray(p.vision_models)) {
-        const _vm = p.vision_models.map(function (s) { return String(s).trim(); }).filter(function (m) { return m && _models.indexOf(m) >= 0; });
-        if (_vm.length) o.vision_models = _vm;
-      } else if (_oldP && Array.isArray(_oldP.vision_models)) {
-        o.vision_models = _oldP.vision_models.filter(function (m) { return _models.indexOf(m) >= 0; });
-        if (!o.vision_models.length) delete o.vision_models;
-      }
-      ["sampling_override"].forEach(function (k) {
-        if (p[k] !== undefined && p[k] !== null && typeof p[k] === "object") o[k] = p[k];
-        else if (_oldP && _oldP[k] !== undefined) o[k] = _oldP[k];
-      });
-      // 2026-10-22：订阅登录类的鉴权字段同理——前端漏带就从旧配置带回，别让回存把 Claude 订阅抹成「没有凭证」
-      // （事故：phone 配置页 pvFrom 没带 oauth_provider，改存一次就丢，providerHasCredential 变 false，会话静默回退默认模型）
-      if (p.use_agy_cli === true || p.use_agy_cli === "true") o.use_agy_cli = true;
-      else if (p.use_agy_cli === false || p.use_agy_cli === "false") o.use_agy_cli = false;
-      ["oauth_provider", "via_anthropic_proxy", "auth_type", "use_agy_cli"].forEach(function (k) {
-        if (o[k] === undefined && _oldP && _oldP[k] !== undefined) o[k] = _oldP[k];
-      });
-      return o;
-    }).filter(function (p) { return p.name && p.api_url; });
-    saveAiProviders(clean);
-    reply.send({ ok: true, restart: "hot-reload", count: clean.length });
-  } catch (err) {
-    console.error("[PUT /admin/ai-providers] error:", err.message);
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-// ===== 供应商测试连接（2026-09-30）：GET /models 优先（零消耗），不支持则回退最小 chat 请求 =====
-function provBaseOf(urlStr) {
-  const u = String(urlStr || "").trim();
-  if (!u) return "";
-  // 去掉尾部路径（/chat/completions 或 /messages），得到基地址
-  let b = u;
-  if (b.endsWith("/chat/completions")) b = b.slice(0, -"/chat/completions".length);
-  else if (b.endsWith("/messages")) b = b.slice(0, -"/messages".length);
-  return b.replace(/\/+$/, "");
-}
-app.post("/admin/providers/test", { preHandler: mcpManageAuth }, async (req, reply) => {
-  const body = (req.body && typeof req.body === "object") ? req.body : {};
-  let apiUrl = String(body.api_url || "").trim(), apiKey = String(body.api_key || "").trim(), model = String(body.model || "").trim();
-  let profile = String(body.profile || "").trim() || "default";
-  if (body.id) {
-    const p = loadAiProviders().find(function (x) { return x && String(x.id) === String(body.id); });
-    if (p) { apiUrl = String(p.api_url || ""); apiKey = String(p.api_key || ""); model = String(p.model || ""); profile = String(p.profile || "") || "default"; }
-  }
-  if (!apiUrl || !apiKey) return reply.code(400).send({ ok: false, error: "缺少 API 地址或 Key" });
-  const base = provBaseOf(apiUrl);
-  const started = Date.now();
-  const lat = function () { return Date.now() - started; };
-  try {
-    if (profile === "claude") {
-      // Anthropic 原生：POST {base}/v1/messages（x-api-key 头）
-      const url = (base || apiUrl) + "/v1/messages";
-      const ctrl = new AbortController(); const t = setTimeout(function(){ ctrl.abort(); }, 15000);
-      const resp = await fetch(url, { method: "POST", signal: ctrl.signal, headers: { "Content-Type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" }, body: JSON.stringify({ model: model || "claude-3-5-sonnet-latest", max_tokens: 1, messages: [{ role: "user", content: "hi" }] }) });
-      clearTimeout(t);
-      if (resp.ok) return reply.send({ ok: true, latency_ms: lat(), note: "连通（Anthropic /v1/messages）" });
-      const j = await resp.json().catch(function(){ return {}; });
-      return reply.send({ ok: false, latency_ms: lat(), error: (j && (j.error && (j.error.message || j.error.type))) || ("HTTP " + resp.status) });
-    }
-    // OpenAI 兼容：先 GET /models（免费）
-    try {
-      const url = base + "/models";
-      const ctrl = new AbortController(); const t = setTimeout(function(){ ctrl.abort(); }, 15000);
-      const resp = await fetch(url, { method: "GET", signal: ctrl.signal, headers: { "Authorization": "Bearer " + apiKey } });
-      clearTimeout(t);
-      if (resp.ok) {
-        const j = await resp.json().catch(function(){ return {}; });
-        const n = (j && Array.isArray(j.data)) ? j.data.length : 0;
-        return reply.send({ ok: true, latency_ms: lat(), note: "连通（GET /models" + (n ? "，拉取 " + n + " 个模型）" : "）") });
-      }
-    } catch (e) { /* 网络异常走 chat 回退 */ }
-    // 回退最小 chat 请求
-    const url = base + "/chat/completions";
-    const ctrl = new AbortController(); const t = setTimeout(function(){ ctrl.abort(); }, 20000);
-    const resp = await fetch(url, { method: "POST", signal: ctrl.signal, headers: { "Content-Type": "application/json", "Authorization": "Bearer " + apiKey }, body: JSON.stringify({ model: model || "default", max_tokens: 1, messages: [{ role: "user", content: "hi" }] }) });
-    clearTimeout(t);
-    if (resp.ok) return reply.send({ ok: true, latency_ms: lat(), note: "连通（最小 chat 请求）" });
-    const j = await resp.json().catch(function(){ return {}; });
-    return reply.send({ ok: false, latency_ms: lat(), error: (j && (j.error && (j.error.message || j.error.type))) || ("HTTP " + resp.status) });
-  } catch (err) {
-    return reply.send({ ok: false, latency_ms: lat(), error: "请求失败：" + (err && err.name === "AbortError" ? "超时(15s)" : (err && err.message || err)) });
-  }
-});
-
-// ===== 供应商余额查询（2026-09-30）：读 balance_url，兼容 DeepSeek / one-api 等格式 =====
-function pickBalance(json) {
-  if (json == null) return null;
-  // DeepSeek 官方：{ balance_infos:[{total_balance, currency,...}] }
-  if (Array.isArray(json.balance_infos) && json.balance_infos.length) {
-    const b = json.balance_infos[0];
-    return { balance: b.total_balance, currency: b.currency || "CNY" };
-  }
-  // StepFun 官方（2026-10-07 实测）：{object:"account",type:"prepaid",balance:14.35,total_cash_balance,total_voucher_balance}
-  if (json.object === "account" && (typeof json.balance === "number" || (typeof json.balance === "string" && String(json.balance).trim() !== ""))) {
-    return { balance: json.balance, currency: "CNY" };
-  }
-  // one-api/new-api 系：{ balance, quota } 或 { data:{balance} }
-  for (const k of ["balance", "total_balance", "amount", "balance_usd"]) {
-    if (typeof json[k] === "number" || typeof json[k] === "string") {
-      if (String(json[k]).trim() !== "") return { balance: json[k], currency: "USD" };
-    }
-  }
-  if (json.data && typeof json.data === "object") {
-    // Kimi 官方（2026-10-01 实测）：{code,data:{available_balance(元),cash_balance,...}}
-    if (typeof json.data.available_balance === "number") return { balance: json.data.available_balance, currency: "CNY" };
-    // OpenRouter（2026-10-01 实测）：{data:{limit_remaining,limit,usage,...}}——limit_remaining=剩余信用额度
-    if (typeof json.data.limit_remaining === "number" && typeof json.data.limit === "number") return { balance: json.data.limit_remaining, currency: "USD" };
-    return pickBalance(json.data);
-  }
-  // MiniMax Token Plan（2026-10-07 实测）：{model_remains:{...},base_resp:{status_code,status_msg}}；未开通返回 status_code 2062
-  if (json.base_resp && typeof json.base_resp === "object") {
-    const sc = json.base_resp.status_code;
-    if (sc != null && String(sc) !== "0") {
-      return { balance: null, note: String(json.base_resp.status_msg || ("套餐状态码 " + sc)) };
-    }
-    if (json.model_remains && typeof json.model_remains === "object") {
-      const keys = Object.keys(json.model_remains);
-      if (keys.length) {
-        const v = json.model_remains[keys[0]];
-        const b = (v && typeof v === "object") ? (v.remaining != null ? v.remaining : (v.quota != null ? v.quota : null)) : (typeof v === "number" ? v : null);
-        if (b != null) return { balance: b, currency: "CNY", note: "MiniMax 套餐剩余（" + keys[0] + "）" };
-      }
-    }
-    return null;
-  }
-  return null;
-}
-/* [位置:server.js·POST /admin/providers/models] [拉取供应商模型列表] [服务端用已保存的 Key 转发 GET /models，前端不用再填 Key，也不受浏览器跨域限制；响应与日志都不含 Key] [注释时间 2026-10-21] */
-app.post("/admin/providers/models", { preHandler: mcpManageAuth }, async (req, reply) => {
-  const body = (req.body && typeof req.body === "object") ? req.body : {};
-  let apiUrl = String(body.api_url || "").trim(), apiKey = String(body.api_key || "").trim();
-  let profile = String(body.profile || "").trim() || "default", oauth = "";
-  let p = null;
-  if (body.id) {
-    p = loadAiProviders().find(function (x) { return x && String(x.id) === String(body.id); }) || null;
-    if (p) {
-      apiUrl = String(p.api_url || p.base_url || apiUrl);
-      if (!apiKey) apiKey = String(p.api_key || "");   // 表单里显式填了就以填的为准（改 Key 试拉）
-      profile = String(p.profile || "") || profile;
-      oauth = String(p.oauth_provider || "");
-    }
-  }
-  /* [位置:server.js·POST /admin/providers/models 订阅类分支] [订阅登录类也能拉模型目录] [11-17：原来这里一律回「没有模型列表接口」，但上游其实都能列（Gemini 订阅走 antigravity 的 fetchAvailableModels、Grok 订阅走 api.x.ai/v1/models），只是没有 Key 也没有 /models 这种通用接口；改成转给 routes/oauth-proxy 的 listSubscriptionModels，由它按供应商取目录并滤掉内部/出图出片 id。Claude 订阅对 OAuth 令牌 403，仍旧只能手动加，错误原话透出] [注释时间 2026-11-17；改动 2026-11-20：把 p 提到外层作用域，修复 listSubscriptionModels(p) ReferenceError] */
-  if (oauth || /\/internal\//.test(apiUrl)) {
-    if (!body.id || !p) return reply.send({ ok: false, error: "订阅登录类供应商要先保存，再拉目录" });
-    try {
-      const oauthProxy = require("./routes/oauth-proxy");
-      const r = await oauthProxy._internal.listSubscriptionModels(p);
-      return reply.send({ ok: true, models: r.models, provider: r.provider });
-    } catch (e) {
-      return reply.send({ ok: false, error: String((e && e.message) || e) });
-    }
-  }
-  if (!apiUrl) return reply.code(400).send({ ok: false, error: "缺少 API 地址" });
-  if (!apiKey) return reply.send({ ok: false, error: "这个供应商还没有保存 Key" });
-  const base = provBaseOf(apiUrl);
-  const hasVer = /\/v\d+$/.test(base);
-  const isClaude = profile === "claude";
-  const headers = isClaude ? { "x-api-key": apiKey, "anthropic-version": "2023-06-01" } : { "Authorization": "Bearer " + apiKey };
-  const urls = isClaude ? [(hasVer ? base : base + "/v1") + "/models?limit=1000"] : (hasVer ? [base + "/models"] : [base + "/models", base + "/v1/models"]);
-  let lastErr = "没拉到";
-  for (const url of urls) {
-    try {
-      const ctrl = new AbortController(); const t = setTimeout(function () { ctrl.abort(); }, 15000);
-      const resp = await fetch(url, { method: "GET", signal: ctrl.signal, headers: headers });
-      clearTimeout(t);
-      if (resp.ok) {
-        const j = await resp.json().catch(function () { return {}; });
-        const arr = (j && (j.data || j.models)) || [];
-        const ids = (Array.isArray(arr) ? arr : []).map(function (x) { return typeof x === "string" ? x : (x && (x.id || x.model || x.name)); }).filter(Boolean);
-        return reply.send({ ok: true, models: ids });
-      }
-      lastErr = (resp.status === 401 || resp.status === 403) ? ("Key 被对方拒绝（HTTP " + resp.status + "）") : ("HTTP " + resp.status);
-      if (resp.status === 401 || resp.status === 403) break;
-    } catch (e) { lastErr = (e && e.name === "AbortError") ? "对方 15 秒没响应" : String((e && e.message) || e); }
-  }
-  return reply.send({ ok: false, error: lastErr });
-});
-app.post("/admin/providers/balance", { preHandler: mcpManageAuth }, async (req, reply) => {
-  const body = (req.body && typeof req.body === "object") ? req.body : {};
-  const id = String(body.id || "").trim();
-  if (!id) return reply.code(400).send({ ok: false, error: "缺少供应商 id" });
-  const p = loadAiProviders().find(function (x) { return x && String(x.id) === id; });
-  if (!p) return reply.code(404).send({ ok: false, error: "供应商不存在" });
-  // 2026-10-01：接受前端按类型预设传来的兜底余额接口（历史保存值被 PUT 副作用抹掉/从未填写时，列表按钮也能直接查）
-  const bu = String((body.balance_url && String(body.balance_url).trim()) || p.balance_url || "").trim();
-  if (!bu) return reply.send({ ok: false, error: "该供应商未配置余额接口" });
-  if (!p.api_key) return reply.send({ ok: false, error: "供应商未配置 API Key" });
-  const started = Date.now();
-  try {
-    const ctrl = new AbortController(); const t = setTimeout(function(){ ctrl.abort(); }, 15000);
-    const resp = await fetch(bu, { method: "GET", signal: ctrl.signal, headers: { "Authorization": "Bearer " + String(p.api_key), "Accept": "application/json" } });
-    clearTimeout(t);
-    if (!resp.ok) return reply.send({ ok: false, error: "余额接口 HTTP " + resp.status });
-    const j = await resp.json().catch(function(){ return {}; });
-    const hit = pickBalance(j);
-    if (hit) return reply.send({ ok: true, balance: hit.balance, currency: hit.currency, note: hit.note || "", latency_ms: Date.now() - started });
-    return reply.send({ ok: false, error: "无法解析余额（接口返回格式未知）", raw: JSON.stringify(j).slice(0, 300) });
-  } catch (err) {
-    return reply.send({ ok: false, error: "余额查询失败：" + (err && err.name === "AbortError" ? "超时(15s)" : (err && err.message || err)) });
-  }
+require("./routes/ai-providers-admin")(app, {
+  mcpManageAuth,
+  loadAiProviders,
+  saveAiProviders,
+  readEnvValue,
+  isAgyCliProvider,
 });
 
 // 2026-11-09：Claude 订阅额度（5 小时 / 7 天窗口已用百分比），点一下才查（见 routes/claude-usage.js）
@@ -5649,1031 +3619,29 @@ require("./routes/gemini-usage")(app, { mcpManageAuth, loadAiProviders });
 // 2026-11-18：Grok 订阅额度（周额度总已用% + 重置时间 + 各产品占比，纯读 grok.com GetGrokCreditsConfig），同款「点一下才查」
 require("./routes/grok-usage")(app, { mcpManageAuth, loadAiProviders });
 
-// ---- 按用途路由模型：列出所有用途当前选择 + 可用供应商/模型（供设置页渲染） ----
-app.get("/admin/model-roles", { preHandler: mcpManageAuth }, async (req, reply) => {
-  try {
-    /* [位置:server.js·GET /admin/model-roles providers 过滤] [可用判据与 model-router 收拢对齐] [11-14 审查 C 批第 2 块：原过滤要求 p.api_key，订阅类供应商（Claude/Gemini 订阅走内部代理、配置里没有 api_key 字段）在「用途模型」下拉里永远不出现——而 resolveExplicitModel 早已按 providerUsable（api_key 或订阅类凭据）放行，选不了是链路断在数据源。改与 model-router 同判据，普通供应商显示不变，只是把订阅类补进来] [注释时间 2026-11-14] */
-    const providers = loadAiProviders().filter(function (p) {
-      return providerUsable(p);
-    }).map(function (p) {
-      return {
-        id: p.id, name: p.name, is_default: p.is_default === true,
-        models: Array.isArray(p.models) && p.models.length ? p.models : (p.model ? [p.model] : [])
-      };
-    });
-    const rm = loadRoleModelsRaw();
-    const out = {};
-    Object.keys(KNOWN_MODEL_ROLES).forEach(function (role) {
-      const e = rm[role] || {};
-      const prov = e.provider_id ? providers.find(function (x) { return x.id === e.provider_id; }) : null;
-      out[role] = {
-        label: KNOWN_MODEL_ROLES[role],
-        provider_id: e.provider_id || "",
-        model: e.model || "",
-        provider_name: prov ? prov.name : "",
-        model_display: (prov && e.model) ? e.model : "（跟随聊天模型）"
-      };
-    });
-    reply.send({ ok: true, roles: out, providers: providers });
-  } catch (err) {
-    console.error("[GET /admin/model-roles] error:", err.message);
-    reply.code(500).send({ error: err.message });
-  }
+require("./routes/voice-admin")(app, {
+  mcpManageAuth,
+  baseDir: __dirname,
+  writeJsonFileAtomic,
 });
 
-// 设置单个用途的模型（provider_id/model 均空 = 跟随全局聊天模型）
-app.put("/admin/model-roles/:role", { preHandler: mcpManageAuth }, async (req, reply) => {
-  try {
-    const role = String(req.params.role || "");
-    if (!KNOWN_MODEL_ROLES[role]) return reply.code(400).send({ error: "unknown role: " + role });
-    const providerId = String((req.body && req.body.provider_id) || "").trim();
-    const modelName = String((req.body && req.body.model) || "").trim();
-    if (!saveRoleModel(role, { provider_id: providerId, model: modelName })) {
-      return reply.code(400).send({ error: "save failed" });
-    }
-    reply.send({ ok: true, restart: "hot-reload" });
-  } catch (err) {
-    console.error("[PUT /admin/model-roles] error:", err.message);
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-// ---- 语音服务（TTS 文字转语音；MiniMax t2a_v2）----
-const VOICE_CONFIG = path.join(__dirname, "config", "voice-config.json");
-function loadVoiceConfig() {
-  let c = {};
-  try {
-    c = JSON.parse(fs.readFileSync(VOICE_CONFIG, "utf-8"));
-    if (!c || typeof c !== "object") c = {};
-  } catch (e) { c = {}; }
-  return migrateVoiceConfig(c);
-}
-// 旧版单供应商扁平结构 -> 新版 providers[] 结构（兼容历史配置，迁移一次即稳定）
-/* [位置:server.js·TTS_DEFAULT_MODELS/ttsDefaultModel] [四类语音服务的默认模型表] [11-15：保存语音配置时 tts_model 被一刀切成了 MiniMax 的 speech-2.6-turbo，Gemini 清空模型再保存就存进错名字，之后每次清空保存又写回同一个错值、自己走不出来。默认值收敛成一张表，保存兜底与三条合成分支共用。OpenAI 兼容一类各家模型名不通用（mosi.cn 只认 moss-tts-1.5-flash，OpenAI 官方只认 gpt-4o-mini-tts），按基址域名自动选，认不出用官方通用值] [注释时间 2026-11-15] */
-const TTS_DEFAULT_MODELS = { doubao: "", minimax: "speech-2.8-turbo", openai: "gpt-4o-mini-tts", gemini: "gemini-2.5-flash-preview-tts" };
-/* OpenAI 兼容按基址认服务商：键是域名片段，命中取对应模型（具体的在前） */
-const TTS_OPENAI_MODEL_BY_BASE = [["mosi.cn", "moss-tts-1.5-flash"]];
-function ttsDefaultModel(type, apiBase) {
-  const t = String(type || "");
-  if (t === "openai") {
-    const base = String(apiBase || "").toLowerCase();
-    for (let i = 0; i < TTS_OPENAI_MODEL_BY_BASE.length; i++) {
-      if (base.indexOf(TTS_OPENAI_MODEL_BY_BASE[i][0]) >= 0) return TTS_OPENAI_MODEL_BY_BASE[i][1];
-    }
-    return TTS_DEFAULT_MODELS.openai;
-  }
-  return Object.prototype.hasOwnProperty.call(TTS_DEFAULT_MODELS, t) ? TTS_DEFAULT_MODELS[t] : "";
-}
-function migrateVoiceConfig(c) {
-  if (c && Array.isArray(c.providers) && c.providers.length) return c;
-  const v = c || {};
-  const prov = {
-    id: "vp_doubao",
-    type: "doubao",
-    name: v.name || "豆包",
-    enabled: v.enabled !== false,
-    api_key: v.api_key || "",
-    api_base: v.api_base || "https://openspeech.bytedance.com/api/v3/plan/tts/unidirectional",
-    resource_id: v.resource_id || "seed-tts-2.0",
-    asr_resource_id: v.asr_resource_id || "volc.seedasr.sauc.duration",
-    sample_rate: Number(v.sample_rate || 24000),
-    audio_format: v.audio_format || "mp3",
-    speed: Number(v.speed != null ? v.speed : 0),
-    active_voice: v.speaker || v.voice_id || "",
-    voices: Array.isArray(v.speakers) && v.speakers.length ? v.speakers.map(function (s) {
-      return (typeof s === "string") ? { value: s, label: s } : s;
-    }) : []
-  };
-  // 若旧配置明显是 MiniMax（api_base 指向 minimaxi 且无豆包 resource_id），转成 minimax 类型
-  if (prov.api_base && /minimaxi\.com/i.test(prov.api_base) && !v.resource_id) {
-    prov.type = "minimax";
-    prov.tts_model = v.tts_model || ttsDefaultModel("minimax", prov.api_base);
-    prov.emotion = v.emotion || "calm";
-    prov.vol = Number(v.vol != null ? v.vol : 1.0);
-    prov.pitch = Number(v.pitch != null ? v.pitch : 0);
-    prov.bitrate = Number(v.bitrate || 128000);
-    prov.channels = Number(v.channels || 1);
-    prov.sample_rate = Number(v.sample_rate || 32000);
-  }
-  return { enabled: v.enabled !== false, active_provider: v.active_provider || prov.id, providers: [prov] };
-}
-function saveVoiceConfig(cfg) { writeJsonFileAtomic(VOICE_CONFIG, cfg); }
-// 取当前生效的语音供应商（活动且启用 -> 否则首个启用 -> 否则首个）
-function resolveActiveVoiceProvider(cfg) {
-  const ps = (cfg && Array.isArray(cfg.providers)) ? cfg.providers : [];
-  let active = ps.find(function (p) { return p.id === cfg.active_provider && p.enabled !== false; });
-  if (!active) active = ps.find(function (p) { return p.enabled !== false; });
-  return active || (ps[0] || null);
-}
-
-app.get("/admin/voice-config", { preHandler: mcpManageAuth }, async (req, reply) => {
-  try {
-    // 批注 2026-09-13（审查 S1）：api_key 不回明文，只回 api_key_set 布尔；PUT 端空值按 id 保留旧值。
-    const cfg = loadVoiceConfig();
-    if (Array.isArray(cfg.providers)) {
-      cfg.providers = cfg.providers.map(function (p) {
-        if (!p || typeof p !== "object") return p;
-        const has = !!(p.api_key && String(p.api_key).trim());
-        return Object.assign({}, p, { api_key: "", api_key_set: has });
-      });
-    }
-    if (cfg.asr_api_key) { cfg.asr_api_key_set = true; delete cfg.asr_api_key; }
-    reply.send({ ok: true, config: cfg });
-  }
-  catch (err) { reply.code(500).send({ error: err.message }); }
-});
-
-app.put("/admin/voice-config", { preHandler: mcpManageAuth }, async (req, reply) => {
-  try {
-    const b = req.body || {};
-    // 批注 2026-09-13（审查 S1）：GET 已不回明文 api_key，客户端回传空值视为「未改动」，
-    // 按 id 从旧配置恢复，避免脱敏回写抹掉真实凭据。
-    const prevCfg = loadVoiceConfig();
-    const prevProviders = Array.isArray(prevCfg.providers) ? prevCfg.providers : [];
-    const clean = {
-      enabled: b.enabled !== false,
-      active_provider: String(b.active_provider || ""),
-      providers: Array.isArray(b.providers) ? b.providers.map(function (p) {
-        const pid = String(p.id || "");
-        let apiKey = String(p.api_key || "").trim();
-        if (!apiKey) {
-          const old = prevProviders.find(function (x) { return x && String(x.id || "") === pid && x.api_key; });
-          if (old) apiKey = String(old.api_key);
-        }
-        const _vtype = (p.type === "minimax" || p.type === "openai" || p.type === "gemini") ? p.type : "doubao";
-        return {
-          id: String(p.id || ("vp_" + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36))),
-          type: _vtype,
-          name: String(p.name || (p.type === "minimax" ? "MiniMax" : (p.type === "openai" ? "OpenAI 兼容" : (p.type === "gemini" ? "Gemini" : "豆包")))),
-          enabled: p.enabled !== false,
-          api_key: apiKey,
-          api_base: String(p.api_base || ""),
-          resource_id: String(p.resource_id || "seed-tts-2.0"),
-          asr_resource_id: String(p.asr_resource_id || "volc.seedasr.sauc.duration"),
-          sample_rate: Number(p.sample_rate || 24000),
-          audio_format: String(p.audio_format || "mp3"),
-          speed: Number(p.speed != null ? p.speed : 0),
-          active_voice: String(p.active_voice || ""),
-          voices: Array.isArray(p.voices) ? p.voices.map(function (v) {
-            return { value: String(v.value || ""), label: String(v.label || v.value || "") };
-          }) : [],
-          tts_model: String(p.tts_model || ttsDefaultModel(_vtype, p.api_base)),
-          style_prompt: String(p.style_prompt || ""),
-          emotion: String(p.emotion || "calm"),
-          vol: Number(p.vol != null ? p.vol : 1.0),
-          pitch: Number(p.pitch != null ? p.pitch : 0),
-          bitrate: Number(p.bitrate || 128000),
-          channels: Number(p.channels || 1)
-        };
-      }) : []
-    };
-    if (!clean.active_provider && clean.providers.length) clean.active_provider = clean.providers[0].id;
-    // 保留独立的豆包 ASR 配置（前端只回传 providers，别误清掉 asr_api_key/asr_resource_id）
-    const curCfg = loadVoiceConfig();
-    if (!clean.asr_api_key && curCfg.asr_api_key) clean.asr_api_key = curCfg.asr_api_key;
-    if (!clean.asr_resource_id && curCfg.asr_resource_id) clean.asr_resource_id = curCfg.asr_resource_id;
-    saveVoiceConfig(clean);
-    reply.send({ ok: true });
-  } catch (err) { reply.code(500).send({ error: err.message }); }
-});
-
-// 裸 PCM（s16le 单声道）包 44 字节 WAV 头：Gemini TTS 只回裸流，包成 WAV 前端 data:audio/wav 才能直接播
-function pcmToWav(pcm, sampleRate) {
-  const h = Buffer.alloc(44);
-  h.write("RIFF", 0); h.writeUInt32LE(36 + pcm.length, 4); h.write("WAVE", 8);
-  h.write("fmt ", 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
-  h.writeUInt32LE(sampleRate, 24); h.writeUInt32LE(sampleRate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34);
-  h.write("data", 36); h.writeUInt32LE(pcm.length, 40);
-  return Buffer.concat([h, pcm]);
-}
-// Gemini TTS 出海：官方域名国内直连不通（2026-11-13 实测 12s 超时），同 lib/oauth-login.js 口径走火种代理（AIRPORT_PROXY）；
-// 用户填的中转等其他地址直连不动。响应拼成 fetch 形状（ok/status/json），与下面 gemini 分支的处理逻辑兼容。
-async function geminiPost(url, headers, bodyStr) {
-  if (!/generativelanguage\.googleapis\.com/i.test(url)) return fetch(url, { method: "POST", headers: headers, body: bodyStr });
-  await require("./lib/egress-guard").assertOk();
-  return new Promise(function (resolve, reject) {
-    const u = new (require("url").URL)(url);
-    const buf = Buffer.from(bodyStr, "utf8");
-    const rq = require("https").request({
-      hostname: u.hostname, path: u.pathname + (u.search || ""), method: "POST",
-      agent: new (require("https-proxy-agent").HttpsProxyAgent)(require("./lib/egress-guard").requireProxyUrl()),
-      headers: Object.assign({ "content-length": buf.length }, headers)
-    }, function (rs) {
-      const chunks = [];
-      rs.on("data", function (c) { chunks.push(c); });
-      rs.on("end", function () {
-        const body = Buffer.concat(chunks);
-        resolve({
-          ok: rs.statusCode >= 200 && rs.statusCode < 300, status: rs.statusCode,
-          json: function () { try { return Promise.resolve(JSON.parse(body.toString("utf8"))); } catch (e) { return Promise.reject(e); } }
-        });
-      });
-    });
-    rq.setTimeout(30000, function () { rq.destroy(new Error("Gemini TTS 上游超时（30s）")); });
-    rq.on("error", reject);
-    rq.end(buf);
-  });
-}
-// 文字 → 语音（base64 mp3）。前端 POST JSON { text, speaker?, resource_id? }，返回 { ok, audio(base64), format }
-// 供应商四支持：doubao=火山豆包（seed-tts，X-Api-Key）；minimax=t2a_v2；openai=OpenAI 兼容 /audio/speech（Bearer）；gemini=Google generateContent（x-goog-api-key，裸 PCM 包 WAV 返回）。
-app.post("/admin/tts", { preHandler: mcpManageAuth }, async (req, reply) => {
-  try {
-    const cfg = loadVoiceConfig();
-    let p = resolveActiveVoiceProvider(cfg);
-    // 试听覆盖：请求带 provider_id 时用指定供应商（编辑表单里试听非当前生效供应商的音色），
-    // 找不到或已停用则忽略，回落当前生效。
-    const reqPid = String((req.body && req.body.provider_id) || "");
-    if (reqPid) {
-      const ovP = (Array.isArray(cfg.providers) ? cfg.providers : []).find(function (x) { return x && x.id === reqPid && x.enabled !== false; });
-      if (ovP) p = ovP;
-    }
-    if (!p || !p.api_key) return reply.code(400).send({ error: "未配置语音供应商 API Key" });
-    const text = String((req.body && req.body.text) || "").trim();
-    if (!text) return reply.code(400).send({ error: "内容为空" });
-    const speaker = String((req.body && req.body.speaker) || p.active_voice || "").trim();
-    const isDoubao = p.type === "doubao"; // 只按类型判定，避免 MiniMax 带 seed-* 资源ID被误判成豆包
-
-    if (isDoubao) {
-      // ---- 火山豆包 语音合成（seed-tts-2.0 / seed-icl-2.0）----
-      const url = String(p.api_base || "https://openspeech.bytedance.com/api/v3/tts/unidirectional").replace(/\/$/, "");
-      const sampleRate = Number(p.sample_rate || 24000);
-      const enc = String(p.audio_format || "mp3");
-      const speechRate = Number(p.speed != null ? p.speed : 0);
-      const payload = {
-        user: { uid: "dylan-heartbeat" },
-        req_params: {
-          text: text.slice(0, 1500),
-          speaker: speaker || "zh_female_vv_uranus_bigtts",
-          sample_rate: sampleRate,
-          audio_params: { format: enc, speech_rate: speechRate }
-        }
-      };
-      const r = await fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Api-Key": p.api_key,
-          "X-Api-Resource-Id": String(p.resource_id || "seed-tts-2.0"),
-          "X-Api-Request-Id": (require("crypto").randomUUID ? require("crypto").randomUUID() : String(Date.now()))
-        },
-        body: JSON.stringify(payload)
-      });
-      const txt = await r.text();
-      // 豆包 seed-tts 返回的是「分块流式」：多个 {"code":0,...,"data":"<base64片段>"} 拼接，最后 {"code":20000000,...,"data":null} 结束。
-      // 需把所有 code==0 的 data 片段(base64)按顺序拼接成完整音频。
-      let audio = "";
-      if (!r.ok) {
-        return reply.code(502).send({ error: "豆包TTS失败: HTTP " + r.status + " " + String(txt).slice(0, 200) });
-      }
-      const dataPat = /\{"code":0,"message":"[^"]*","data":"([^"]*)"\}/g;
-      let mm;
-      while ((mm = dataPat.exec(txt))) {
-        audio += mm[1] || "";
-      }
-      if (!audio) {
-        const errM = /"message":"([^"]*)"/.exec(txt);
-        return reply.code(502).send({ error: "豆包TTS失败: " + String((errM && errM[1]) || "无音频返回").slice(0, 200) });
-      }
-      // audio 已是拼接好的 base64
-      reply.send({ ok: true, audio: audio, format: enc || "mp3", sample_rate: sampleRate, extra: null, provider: p.name });
-      return;
-    }
-
-    // ---- OpenAI 兼容 TTS（如 api.mosi.cn：POST {api_base}，Bearer 鉴权，体 {model,input,voice}，返回音频二进制）----
-    if (p.type === "openai") {
-      const url = String(p.api_base || "").replace(/\/$/, "");
-      if (!/^https?:\/\//.test(url)) return reply.code(400).send({ error: "OpenAI 兼容供应商未配置接口地址（api_base 应为完整 /audio/speech 地址）" });
-      const r = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + p.api_key },
-        body: JSON.stringify({
-          model: p.tts_model || ttsDefaultModel("openai", p.api_base),
-          input: text.slice(0, 1500),
-          voice: speaker,
-          response_format: p.audio_format || "mp3"
-        })
-      });
-      if (!r.ok) {
-        const errTxt = await r.text();
-        return reply.code(502).send({ error: "TTS失败: HTTP " + r.status + " " + String(errTxt).slice(0, 200) });
-      }
-      const buf = Buffer.from(await r.arrayBuffer());
-      if (!buf.length) return reply.code(502).send({ error: "TTS 失败: 无音频返回" });
-      reply.send({ ok: true, audio: buf.toString("base64"), format: p.audio_format || "mp3", sample_rate: p.sample_rate || 24000, extra: null, provider: p.name });
-      return;
-    }
-
-    // ---- Gemini TTS（Google 官方 generateContent + responseModalities=AUDIO；2026-11-13）----
-    // preview 模型偶发回文字而非音频（官方文档明确）：ok-但-无音频 / 5xx 时自动重试一次；401/400 类配置错不重试直接报。
-    if (p.type === "gemini") {
-      const base = String(p.api_base || "https://generativelanguage.googleapis.com/v1beta").replace(/\/$/, "");
-      const model = p.tts_model || ttsDefaultModel("gemini", p.api_base);
-      // 语气指令（可选）：Gemini 特色，非空时前缀到文本前让它照着念；空则原样念
-      const style = String(p.style_prompt || "").trim();
-      const sayText = (style ? style + "：" : "") + text;
-      const payload = {
-        contents: [{ parts: [{ text: sayText.slice(0, 1500) }] }],
-        generationConfig: {
-          responseModalities: ["AUDIO"],
-          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: speaker || "Kore" } } }
-        }
-      };
-      async function geminiOnce() {
-        return geminiPost(base + "/models/" + model + ":generateContent", {
-          "Content-Type": "application/json", "x-goog-api-key": p.api_key
-        }, JSON.stringify(payload));
-      }
-      function pickPart(rj) {
-        const parts = rj && rj.candidates && rj.candidates[0] && rj.candidates[0].content && rj.candidates[0].content.parts;
-        return Array.isArray(parts) ? parts.find(function (x) { return x && x.inlineData && x.inlineData.data; }) : null;
-      }
-      let r = await geminiOnce();
-      let j = null;
-      try { j = await r.json(); } catch (e) { j = null; }
-      let part = pickPart(j);
-      if (!part && (r.ok || r.status >= 500)) {
-        r = await geminiOnce();
-        try { j = await r.json(); } catch (e) { j = null; }
-        part = pickPart(j);
-      }
-      if (!part) {
-        const msg = (j && j.error && j.error.message) || ("HTTP " + r.status);
-        return reply.code(502).send({ error: "Gemini TTS失败: " + String(msg).slice(0, 200) });
-      }
-      const rm = /rate=(\d+)/.exec(String((part.inlineData && part.inlineData.mimeType) || ""));
-      const rate = rm ? Number(rm[1]) : 24000;
-      // 返回裸 PCM：包 WAV 头再回（format=wav），试听 / 语音气泡 / 长按朗读三处播放链零改动
-      const wav = pcmToWav(Buffer.from(part.inlineData.data, "base64"), rate);
-      reply.send({ ok: true, audio: wav.toString("base64"), format: "wav", sample_rate: rate, extra: null, provider: p.name });
-      return;
-    }
-
-    // ---- MiniMax t2a_v2 ----
-    const payload = {
-      model: p.tts_model || ttsDefaultModel("minimax", p.api_base),
-      text: text.slice(0, 1200),
-      stream: false,
-      voice_setting: {
-        voice_id: speaker || "ttv-voice-2026070919184726-re9oBNKY",
-        speed: p.speed != null ? p.speed : 0.8,
-        vol: p.vol != null ? p.vol : 1.0,
-        pitch: p.pitch != null ? p.pitch : 0
-        // 不带 emotion：用户实测该情感参数效果假，情绪走文本内标记
-      },
-      audio_setting: {
-        format: p.audio_format || "mp3",
-        sample_rate: p.sample_rate || 32000,
-        bitrate: p.bitrate || 128000,
-        channel: p.channels != null ? p.channels : 1
-      },
-      pronunciation_dict: { tone: Array.isArray(p.pronunciation_tone) ? p.pronunciation_tone : [] },
-      subtitle_enable: false
-    };
-    const base = (p.api_base || "https://api.minimaxi.com/v1").replace(/\/$/, "");
-    const r = await fetch(base + "/t2a_v2", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + p.api_key },
-      body: JSON.stringify(payload)
-    });
-    const j = await r.json();
-    let audio = (j && j.data && j.data.audio) || "";
-    if (!audio) return reply.code(502).send({ error: "TTS 失败: " + ((j && j.base_resp && j.base_resp.status_msg) || "unknown") });
-    if (/^[0-9a-fA-F]+$/.test(audio) && audio.length % 2 === 0) {
-      try { audio = Buffer.from(audio, "hex").toString("base64"); } catch (e) { /* client/stream cleanup */ }
-    }
-    reply.send({ ok: true, audio: audio, format: p.audio_format || "mp3", sample_rate: p.sample_rate || 32000, extra: (j && j.data && j.data.extra_info) || null, provider: p.name });
-  } catch (err) { reply.code(500).send({ error: err.message }); }
-});
-
-// 文字 → 语音已在上方；这里是 语音 → 文字（豆包流式 ASR）
-// 前端把 16kHz/单声道/16bit PCM WAV 以 base64 POST 上来，后端连豆包 bigmodel_nostream 识别。
-// ASR 独立使用豆包 key（cfg.asr_api_key），不再复用"当前激活的 TTS 供应商"的 key。
-app.post("/admin/asr", { preHandler: mcpManageAuth }, async (req, reply) => {
-  // 2026-10-23 豆包识别下线：统一走千问 Omni（用途 voice_desc），旧调用方（chat.html 等）接口不变
-  try {
-    const b64 = String((req.body && (req.body.audio || req.body.data)) || "").trim();
-    if (!b64) return reply.code(400).send({ error: "缺少音频数据" });
-    const text = await require("./lib/voice-msg").describe(b64, "plain");
-    reply.send({ ok: true, text: text || "" });
-  } catch (err) { reply.code(500).send({ error: err.message }); }
-});
-
-app.get("/admin/services", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    // 并行查状态，替代串行 execSync：后者会同步阻塞事件循环（9 个服务逐条跑，
-    // systemd 异常时单条最多 20s，期间所有聊天/SSE/上游转发全部冻结）
-    const { exec } = require("child_process");
-    const runAsync = (cmd) => new Promise((resolve) => {
-      exec(cmd, { encoding: "utf-8", timeout: 20000 }, (err, stdout) => {
-        // systemctl is-active 对非活跃服务以非零退出码输出 "inactive"：以 stdout 为准（与原 execSync 口径一致），
-        // 无 stdout 才退回错误消息
-        const out = String(stdout || "").trim();
-        resolve(out || (err ? String(err.message || "").trim() : ""));
-      });
-    });
-    // pm2 型服务只跑一次 jlist，从进程表 JSON 解析状态（pm2 jlist 输出整表，逐条跑太浪费）
-    const hasPm2 = MANAGED_SERVICES.some(s => s.type === "pm2");
-    const [pm2Raw, ...statuses] = await Promise.all([
-      hasPm2 ? runAsync("pm2 jlist") : Promise.resolve("[]"),
-      ...MANAGED_SERVICES.map(function (svc) {
-        if (svc.type === "systemd") return runAsync("systemctl is-active " + svc.name);
-        if (svc.type === "pm2") return Promise.resolve("");
-        return runAsync("ss -ltn 2>/dev/null | grep -c ':" + svc.port + " ' || true");
-      })
-    ]);
-    let pm2List = [];
-    try { pm2List = JSON.parse(pm2Raw || "[]"); } catch (e) { console.error('[server.js:5469]', e.message || e); }
-    const list = MANAGED_SERVICES.map(function (svc, i) {
-      if (svc.type === "pm2") {
-        const app = pm2List.find(p => p && p.name === svc.name);
-        const status = app ? ((app.pm2_env && app.pm2_env.status) || "unknown") : "stopped";
-        return { name: svc.name, label: svc.label, desc: svc.desc || "", type: svc.type, status: status };
-      }
-      if (svc.type === "port") {
-        const n = Number(statuses[i] || 0);
-        const status = n > 0 ? "running" : "stopped";
-        return { name: svc.name, label: svc.label, desc: svc.desc || "", type: svc.type, status: status };
-      }
-      return { name: svc.name, label: svc.label, desc: svc.desc || "", type: svc.type, status: statuses[i] || "unknown" };
-    });
-    reply.send({ services: list });
-  } catch (err) {
-    console.error("[GET /admin/services] error:", err.message);
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-/* [位置:server.js·POST /admin/terminal/exec] [后台页终端控制台命令执行接口] [2026-11-28：后台页服务列表下方新增终端控制台，走登录态鉴权执行 shell 命令（30 秒超时、512KB 输出上限）] [注释时间 2026-11-28] */
-app.post("/admin/terminal/exec", { preHandler: basicAuth }, async (req, reply) => {
-  const b = req.body || {};
-  const cmd = String(b.command || "").trim();
-  if (!cmd) return reply.code(400).send({ error: "command 必填" });
-  const cwd = String(b.cwd || "").trim() || __dirname;
-  const timeout = Math.min(60000, Math.max(1000, Number(b.timeout_ms) || 30000));
-  const t0 = Date.now();
-  const { exec } = require("child_process");
-  return new Promise((resolve) => {
-    exec(cmd, { cwd, timeout, maxBuffer: 512 * 1024, shell: "/bin/bash", env: process.env }, (err, stdout, stderr) => {
-      const code = err ? (typeof err.code === "number" ? err.code : 1) : 0;
-      reply.send({
-        ok: code === 0,
-        exit_code: code,
-        stdout: String(stdout || ""),
-        stderr: String(stderr || (err && !stderr ? err.message : "")),
-        duration_ms: Date.now() - t0,
-      });
-      resolve();
-    });
-  });
-});
-
-app.post("/admin/services/:name/:action", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const name = String(req.params.name || "");
-    const action = String(req.params.action || "");
-    const svc = MANAGED_SERVICES.find(function (s) { return s.name === name; });
-    if (!svc) return reply.code(404).send({ error: "未知服务: " + name });
-    if (!["start", "stop", "restart", "status"].includes(action)) return reply.code(400).send({ error: "不支持的操作: " + action });
-    // 1025：重启/停止的对象是 gateway 自己（本接口就跑在 gateway 里）时，serviceControl 的
-    // execSync("pm2 restart gateway") 会先杀死正在处理本请求的进程，response 永远发不出去，
-    // 前端必然拿到断连报「网络错误」——而 pm2 实际 1 秒就完成了（04:30 实锤：每次必报失败）。
-    // 改为先回包，500ms 后 detached 执行：响应先飞出去，进程随后就义。start/status 不自杀，走原路径。
-    if (svc.type === "pm2" && (action === "restart" || action === "stop") && svc.name === String(process.env.name || "")) {
-      reply.send({ ok: true, status: action === "restart" ? "restarting" : "stopping", output: "指令已发送（" + svc.name + " " + action + " 中，状态几秒后刷新）" });
-      setTimeout(function () {
-        try {
-          const { spawn } = require("child_process");
-          const args = action === "restart" ? ["restart", svc.name, "--update-env"] : ["stop", svc.name];
-          const child = spawn("pm2", args, { detached: true, stdio: "ignore" });
-          child.unref();
-          console.log("[services] 已 detached 执行 pm2 " + args.join(" "));
-        } catch (e) { console.error("[services] detached 执行失败:", e.message); }
-      }, 500);
-      return;
-    }
-    reply.send(await serviceControl(svc, action));
-  } catch (err) {
-    console.error("[POST /admin/services] error:", err.message);
-    reply.code(500).send({ error: err.message });
-  }
+require("./routes/admin-services")(app, {
+  basicAuth,
+  MANAGED_SERVICES,
+  runShellAsync,
+  baseDir: __dirname,
 });
 
 // ========================
 // 上下文压缩（分块预览 / 摘要生成 / 边界调整）
 // ========================
 
-// ========================
-// 统一替换预览（管理台「上下文压缩」页）：所有记录（AI + 手工）合并成块视图
-// ========================
-// 归一化内容键：去 memory/pin/current_time 块 + 压缩空白（与发送侧 applyReplacements 同口径）
-function nKeyOfMsg(m) {
-  const c = typeof (m && m.content) === "string" ? m.content : JSON.stringify((m && m.content) || "");
-  const stripped = c
-    .replace(/<memory>[\s\S]*?<\/memory>/gi, "")
-    .replace(/<pin>[\s\S]*?<\/pin>/gi, "")
-    .replace(/<current_time>[\s\S]*?<\/current_time>/gi, "")
-    .replace(/<star\b[^>]*>(?:\s*<\/star\s*>)?/gi, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return String((m && m.role) || "") + "\u0000" + stripped;
-}
-
-// 压缩索引位置表：非特殊事件的可压缩消息 -> 压缩空间下标（0 起）
-function compressiblePosMap() {
-  const items = contextReplacements.compressibleItems();
-  const map = new Map();
-  items.forEach(function (e, idx) {
-    if (contextReplacements.isSpecialEvent(e.msg)) return;
-    const k = nKeyOfMsg(e.msg);
-    if (!map.has(k)) map.set(k, idx);
-  });
-  return map;
-}
-
-function buildUnifiedReplacementPreview(includeMessages, excludeGapMsgs) {
-  // 多会话：记录显式按当前会话过滤（与 applyReplacements 套用、blocks 路由 manualRecordsSorted 同口径），
-  // 不再只靠"锚点锚不到就跳过"的软隔离——跨会话内容撞键时其他会话的块会被误显示/误操作。
-  const curSession = contextReplacements.getActiveSession() || "default";
-  // 手工块序号单一来源：manualRecordsSorted()（按会话过滤+排序）的下标，
-  // 预览中因锚点/窗口被跳过的块不占序号，避免后续块 blockIndex 漂移导致 blocks 路由错位。
-  const manualOrdinals = new Map();
-  contextReplacements.manualRecordsSorted().forEach(function (rec, i) { manualOrdinals.set(rec.id, i); });
-  const records = contextReplacements.loadItems().filter(it => !it.removed && (!it.session || it.session === curSession));
-  const items = contextReplacements.compressibleItems();
-  const totalCompressible = items.length;
-  const compactCount = totalCompressible;
-  const timeline = contextReplacements.loadTimeline() || [];
-  const nonSys = timeline.filter(m => m && m.role !== "system");
-  // 当前窗口起点：旧窗口块不显示（首条锚点消息早于窗口起点的块视为不在当前时间线）
-  const windowStartMs = contextReplacements.currentWindowStartMs(timeline);
-
-  function keyOf(m) {
-    return String(m.role || "") + "\u0000" + String(m.content || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-  }
-  // 与发送侧 applyReplacements 同口径的归一化键，用于锚点定位（见模块级 nKeyOfMsg）
-  const nKeyOf = nKeyOfMsg;
-  // 压缩索引位置表：非特殊事件消息按归一化键定位（与发送侧 tlKeyToPos 同口径）
-  const itemPosByKey = compressiblePosMap();
-  // 消息 id -> 压缩下标：与发送侧同口径的 id 优先定位（id 唯一，不受内容编辑/位置漂移/短消息撞键影响）
-  const idPosByKey = new Map();
-  items.forEach(function (e, idx) {
-    if (e && e.msg && e.msg.id != null && e.msg.id !== "") idPosByKey.set(String(e.msg.id), idx);
-  });
-
-  const chunks = [];
-  let totalChars = 0;
-  items.forEach(function (e) { totalChars += String(e.msg.content || "").length; });
-
-  records.forEach(function (it) {
-    const matched = (Array.isArray(it.matched) && it.matched.length > 0) ? it.matched : [];
-    if (matched.length === 0) return;
-    // 锚点定位（与发送侧一致）：取首/末条非特殊压缩消息在时间线中的实际位置作为块边界。
-    // 命中则显示为“已覆盖”，未命中则视为“未覆盖”（此时发送侧同样不会替换）。
-    let aStart = null;
-    for (let i = 0; i < matched.length; i++) {
-      const m = matched[i];
-      if (m && m.role !== "system" && !contextReplacements.isSpecialEvent(m)) { aStart = m; break; }
-    }
-    let aEnd = null;
-    for (let i = matched.length - 1; i >= 0; i--) {
-      const m = matched[i];
-      if (m && m.role !== "system" && !contextReplacements.isSpecialEvent(m)) { aEnd = m; break; }
-    }
-    if (!aStart || !aEnd) return;
-    // 手工块：优先信任创建时落库的精确压缩索引（0 起）。锚点定位在块首尾含特殊事件、
-    // 或短消息归一化后撞键（如「哥哥 <current_time>…」）时会漂移，导致块被削头尾或整块丢弃。
-    // 但存储编号只在时间线未重建/未换窗口时有效：首条 matched 与同编号消息内容一致才信任，
-    // 否则退回内容锚点定位，避免旧窗口块的编号漂移到新窗口消息上（与发送侧 recordCompRange 同口径）。
-    const storedStart = it.range && it.range.start_index;
-    const storedEnd = it.range && it.range.end_index;
-    const hasStoredIdx = Number.isInteger(storedStart) && Number.isInteger(storedEnd);
-    let storedValid = false;
-    if (hasStoredIdx) {
-      const m0 = matched[0];
-      const atStart = items[storedStart];
-      storedValid = !!(m0 && atStart && nKeyOf(m0) === nKeyOf(atStart.msg));
-    }
-    let compStart = -1;
-    let compEnd = -1;
-    if (hasStoredIdx && storedValid) {
-      compStart = Math.max(0, storedStart);
-      compEnd = Math.min(storedEnd, items.length - 1);
-      if (compStart >= items.length || compEnd < compStart) return;
-    } else {
-      // id 精确匹配优先（与发送侧 applyReplacements 同口径）：matched 首尾带 id 且时间线可查时
-      // 直接定位区间，内容搜索跳过——「哥哥」等高频短语内容撞键从根上消失。
-      const sId = aStart && aStart.id != null && aStart.id !== "" ? String(aStart.id) : "";
-      const eId = aEnd && aEnd.id != null && aEnd.id !== "" ? String(aEnd.id) : "";
-      const kIdStart = sId ? idPosByKey.get(sId) : undefined;
-      const kIdEnd = eId ? idPosByKey.get(eId) : undefined;
-      if (kIdStart !== undefined && kIdEnd !== undefined && kIdEnd >= kIdStart) {
-        compStart = kIdStart;
-        compEnd = kIdEnd;
-      } else {
-        // id 查不到（第三方导入/旧记录未迁移）才回退内容锚点匹配。
-        // 与发送侧 applyReplacements 同口径：用首/末条非特殊事件 matched 定位块边界。
-        // 不整段扫描 matched，避免短消息归一化撞键（如「哥哥」）把旧窗口块错配到新窗口。
-        const kStart = itemPosByKey.get(nKeyOf(aStart));
-        if (kStart === undefined) return;
-        compStart = kStart;
-        let kEnd = itemPosByKey.get(nKeyOf(aEnd));
-        if (kEnd === undefined) {
-          for (let i = matched.length - 2; i >= 0; i--) {
-            const m = matched[i];
-            if (!m || m.role === "system" || contextReplacements.isSpecialEvent(m)) continue;
-            kEnd = itemPosByKey.get(nKeyOf(m));
-            if (kEnd !== undefined) break;
-          }
-        }
-        if (kEnd === undefined || kEnd < compStart) return;
-        compEnd = kEnd;
-      }
-      // 区间膨胀闸（与发送侧同口径）：首尾之一误匹配到远处重复内容时整块拒绝（发送侧同样不注入），
-      // 显示为未覆盖区而不是假范围。
-      if (matched.length > 0 && (compEnd - compStart + 1) > matched.length * 1.5 + 20) return;
-    }
-    // 窗口隔离：块首条消息的实际时间早于当前窗口起点 → 旧窗口块，不显示（发送侧同样不注入）
-    if (windowStartMs !== null) {
-      const firstMsg = items[compStart] && items[compStart].msg;
-      const t = firstMsg ? contextReplacements.messageTime(firstMsg) : null;
-      if (t && t.getTime() < windowStartMs) return;
-    }
-    const headK = keyOf(aStart);
-    const tailK = keyOf(aEnd);
-    let nsHi = -1, nsTi = -1;
-    for (let i = 0; i < nonSys.length; i++) if (keyOf(nonSys[i]) === headK) { nsHi = i; break; }
-    for (let i = (nsHi >= 0 ? nsHi : 0); i < nonSys.length; i++) if (keyOf(nonSys[i]) === tailK) { nsTi = i; break; }
-    const text = contextReplacements.recordText(it);
-    const tl = String(it.range_label || "").split(" ~ ");
-    const manual = it.source === "manual";
-    chunks.push({
-      aiRep: !manual,
-      repId: manual ? undefined : it.id,
-      id: it.id,
-      source: it.source || "ai",
-      index: 0,
-      blockStart: compStart,
-      blockEnd: compEnd,
-      firstIdx: nsHi,
-      lastIdx: nsTi,
-      count: compEnd - compStart + 1,
-      chars: text.length,
-      startTime: tl[0] || "",
-      endTime: tl[1] || "",
-      head: text.slice(0, 40),
-      tail: "",
-      signature: "ctxrep_" + it.id,
-      cached: !!text,
-      summary: text,
-      generatedAt: it.created_at || null,
-      mode: manual ? "manual" : "ai",
-      manual: manual,
-      enabled: it.enabled !== false,
-      manualHidden: it.hidden === true,
-      range_label: it.range_label || "",
-      // 消息 id 边界（批量导入识别用）：首/尾非特殊压缩消息的自带 id，id 稳定不受内容编辑/位置漂移影响
-      first_id: (aStart && aStart.id) ? String(aStart.id) : undefined,
-      last_id: (aEnd && aEnd.id) ? String(aEnd.id) : undefined,
-      original_preview: matched.slice(0, 2).map(m => ({ role: m.role, content: String(m.content || "").slice(0, 150) })),
-      history: (Array.isArray(it.history) ? it.history : []).map(function (h, i) { return { index: i, summary: h.summary, generatedAt: h.generatedAt, mode: h.mode || (manual ? "edited" : "ai"), manual: h.manual === true || manual }; }).slice(0, 8),
-      msgs: includeMessages ? matched.map((function () {
-        // loadMarks 提到循环外：matched 数百条时逐条调用会放大读盘（现走缓存，仍省每条的重复调用）
-        const _marks = contextReplacements.loadMarks ? contextReplacements.loadMarks() : {};
-        return function (m, i) {
-        const _key = contextReplacements.contentKey(m);
-        // 手工块：编号=存储起点+块内序号（matched 与压缩切片一一对应），避免锚点撞键漂移；
-        // 存储编号失效（换窗口）时退回内容锚点编号
-        const _num = (hasStoredIdx && storedValid) ? (storedStart + i) : (itemPosByKey.has(nKeyOf(m)) ? itemPosByKey.get(nKeyOf(m)) : null);
-        // 1007-17：标星判定改双查（先 msgid 后内容键），兼容存量条目
-        const _mk = contextReplacements.isMarkedMsg ? contextReplacements.isMarkedMsg(m, _marks) : !!_marks[_key];
-        return { role: m.role, content: typeof m.content === "string" ? m.content : "", key: _key, marked: _mk, num: _num, id: m && m.id ? String(m.id) : undefined };
-        };
-      })()) : undefined,
-      pos: compStart
-    });
-  });
-
-  chunks.sort(function (a, b) { return a.pos - b.pos; });
-  chunks.forEach(function (c, i) { c.index = i + 1; c.pos = undefined; });
-
-  // 隐藏块：与发送侧 applyReplacements 同口径——手动隐藏块标记 hidden，摘要与区间原文都不进上下文。
-  // 2026-10-04：原先这里还有「活跃块上限」截断（previewMaxActive），随旧压缩系统一并下线。
-  // 只剩手动隐藏这一条用户可控路径。
-  let hiddenCount = 0;
-  chunks.forEach(function (c) {
-    if (c.manualHidden) { c.hidden = true; hiddenCount++; }
-  });
-
-  // 手工块序号：直接用 manualRecordsSorted()（按会话过滤+排序）的下标，与 blocks 路由同源；
-  // 服务端保证每个通过会话过滤的手工 chunk 都能查到序号（records 与 manualRecordsSorted 过滤口径一致）
-  chunks.forEach(function (c) {
-    if (c.source === "manual") {
-      const ord = manualOrdinals.get(c.id);
-      if (ord !== undefined) c.blockIndex = ord;
-    }
-  });
-
-  // 未覆盖区：union 覆盖范围取补集
-  const ranges = chunks.map(function (c) { return { start: c.blockStart, end: c.blockEnd }; }).sort(function (a, b) { return a.start - b.start; });
-  const merged = [];
-  for (const r of ranges) {
-    const last = merged[merged.length - 1];
-    if (last && r.start <= last.end + 1) last.end = Math.max(last.end, r.end);
-    else merged.push({ start: r.start, end: r.end });
-  }
-  const gapRanges = [];
-  let prevEnd = -1;
-  for (const m of merged) {
-    if (m.start > prevEnd + 1) gapRanges.push({ start: prevEnd + 1, end: m.start - 1 });
-    prevEnd = Math.max(prevEnd, m.end);
-  }
-  if (prevEnd < compactCount - 1) gapRanges.push({ start: prevEnd + 1, end: compactCount - 1 });
-
-  let uncovered = null;
-  if (gapRanges.length > 0) {
-    uncovered = {
-      startIdx: gapRanges[0].start + 1,
-      endIdx: gapRanges[0].end + 1,
-      count: gapRanges[0].end - gapRanges[0].start + 1,
-      gaps: gapRanges.map(function (g) {
-        const gInfo = {
-          startIdx: g.start + 1,
-          endIdx: g.end + 1,
-          count: g.end - g.start + 1
-        };
-        if (includeMessages && !excludeGapMsgs) {
-          try {
-            const rp = contextCompactor.rangePreview(g.start + 1, g.end + 1);
-            if (rp) {
-              gInfo.msgs = rp.items || [];
-              gInfo.startTime = rp.startTime || "";
-              gInfo.endTime = rp.endTime || "";
-            }
-          } catch (e) {
-            console.warn("[preview] 未覆盖区预览失败:", e.message);
-          }
-        }
-        return gInfo;
-      })
-    };
-  }
-
-  // 「实际约」口径：已启用且有摘要的块计摘要字数；取消替换/未生成摘要的块与未覆盖区计原文
-  // （与发送侧 applyReplacements「enabled!==false 且有摘要才套用」一致）；隐藏块不进上下文不计入
-  const rangeChars = function (s, e) {
-    let n = 0;
-    for (let i = Math.max(0, s); i <= Math.min(items.length - 1, e); i++) n += String(items[i].msg.content || "").length;
-    return n;
-  };
-  const estCompressedChars = chunks.reduce(function (s, c) {
-    if (c.hidden) return s;
-    if (c.enabled !== false && c.summary) return s + String(c.summary).length;
-    return s + rangeChars(c.blockStart, c.blockEnd);
-  }, 0) + gapRanges.reduce(function (s, g) { return s + rangeChars(g.start, g.end); }, 0);
-
-  // 容量提醒 token 分解（2026-09-04 起，管理台展示用）：让用户看清"实际发送"里
-  // 未覆盖积压 / 标星原句 / 置顶记忆（永久上下文）/ 图片 各占多少。
-  // 均为估算（estimateTokens：中文≈1字/token，其余≈4字符/token；图片每张 EST_IMAGE_TOKENS）。
-  const textToken = function (t) { return contextCompactor.estimateTokens(String(t || '')); };
-  const rangeText = function (s, e) {
-    let out = '';
-    for (let i = Math.max(0, s); i <= Math.min(items.length - 1, e); i++) {
-      const c = items[i] && items[i].msg && items[i].msg.content;
-      if (typeof c === 'string') out += c;
-    }
-    return out;
-  };
-  const msgTextTokens = function (m) {
-    if (!m) return 0;
-    if (typeof m.content === 'string') return textToken(m.content);
-    if (Array.isArray(m.content)) {
-      let n = 0;
-      for (const p of m.content) if (p && p.type === 'text') n += textToken(p.text);
-      return n;
-    }
-    return 0;
-  };
-  const msgImageCount = function (m) {
-    if (!Array.isArray(m.content)) return 0;
-    return m.content.filter(function (p) { return p && (p.type === 'image' || p.type === 'image_url'); }).length;
-  };
-  let _previewMarks = {};
-  try { _previewMarks = (contextReplacements.loadMarks && contextReplacements.loadMarks()) || {}; } catch (e) { _previewMarks = {}; }
-  let markedTokens = 0, imageTokens = 0;
-  (nonSys || []).forEach(function (m) {
-    if (!m) return;
-    try { if (contextReplacements.isMarkedMsg ? contextReplacements.isMarkedMsg(m, _previewMarks) : !!_previewMarks[contextReplacements.contentKey(m)]) markedTokens += msgTextTokens(m); } catch (e) { /* 单条失败忽略 */ }
-    imageTokens += msgImageCount(m) * contextCompactor.EST_IMAGE_TOKENS;
-  });
-  let pinnedTokens = 0;
-  try { pinnedTokens = textToken(memoryEngine.buildPinnedContext ? memoryEngine.buildPinnedContext() : ''); } catch (e) { pinnedTokens = 0; }
-  const uncoveredTokens = gapRanges.reduce(function (s, g) { return s + textToken(rangeText(g.start, g.end)); }, 0)
-    + chunks.filter(function (c) { return !c.hidden && !(c.enabled !== false && c.summary); })
-        .reduce(function (s, c) { return s + textToken(rangeText(c.blockStart, c.blockEnd)); }, 0);
-  const activeSummaryTokens = chunks.filter(function (c) { return !c.hidden && c.enabled !== false && c.summary; })
-    .reduce(function (s, c) { return s + textToken(c.summary); }, 0);
-  const estTotalTokens = uncoveredTokens + activeSummaryTokens + markedTokens + imageTokens + pinnedTokens;
-  return {
-    enabled: chunks.length > 0,
-    config: contextCompactor.loadConfig(),
-    totalCompressible: totalCompressible,
-    compactCount: compactCount,
-    keptRawCount: totalCompressible - chunks.reduce(function (s, c) { return s + (c.blockEnd - c.blockStart + 1); }, 0),
-    cutPointsActive: chunks.some(function (c) { return c.source === "manual"; }),
-    cutPointConfig: { id: null, matched: 0, configCount: 0 },
-    uncovered: uncovered,
-    chunks: chunks,
-    totals: {
-      chunkCount: chunks.length,
-      aiCount: chunks.filter(function (c) { return c.source === "ai"; }).length,
-      cachedCount: chunks.filter(function (c) { return c.cached; }).length,
-      totalChars: totalChars,
-      estCompressedChars: estCompressedChars,
-      hiddenCount: hiddenCount,
-      manualHiddenCount: chunks.filter(function (c) { return c.manualHidden; }).length,
-      estSavedChars: Math.max(0, totalChars - estCompressedChars),
-      estUncoveredTokens: uncoveredTokens,
-      markedTokens: markedTokens,
-      imageTokens: imageTokens,
-      pinnedTokens: pinnedTokens,
-      estTotalTokens: estTotalTokens
-    }
-  };
-}
-
-app.get("/admin/context-compaction/preview", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const includeMessages = req.query.includeMessages === "1";
-    const excludeGapMsgs = req.query.excludeGapMsgs === "1";
-    const out = buildUnifiedReplacementPreview(includeMessages, excludeGapMsgs);
-    // [位置:server.js·GET /admin/context-compaction/preview] [会话级状态机模型合并进概览 config] [用户 1027：概览数据本身早按会话算（onRequest 钩子绑活跃会话），但返回的 config 一直是全局的、不带会话模型，手机端拿它显示总变成「跟随全局」；带 session_id 时补上合并，不带的旧调用（电脑管理台）行为不变] [注释时间 2026-10-27]
-    const sid = req.query && (req.query.session_id || req.query.session);
-    if (sid && out && out.config) {
-      const m = require("./lib/session-cfg").createSessionCfg(__dirname).readCompactionModel(String(sid));
-      out.config = Object.assign({}, out.config, { compaction_model_provider: (m && m.provider_id) || "", compaction_model: (m && m.model) || "" });
-    }
-    reply.send(out);
-  } catch (err) {
-    reply.code(500).send({ error: err.message });
-  }
+// 统一替换预览（管理台「上下文压缩」页）：2026-12-02 批 7a 拆到 lib/replacement-preview.js
+const { buildUnifiedReplacementPreview } = require("./lib/replacement-preview").createReplacementPreview({
+  contextReplacements,
+  contextCompactor,
+  getMemoryEngine: function () { return memoryEngine; },
 });
-
-
-// 已标星消息列表：统一管理所有被标星的原正文
-
-
-// 编号范围预览（1-based）：返回范围内每条原文，供未覆盖区滚动窗使用
-app.get("/admin/context-compaction/range-preview", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const start = Number(req.query.start);
-    const end = Number(req.query.end);
-    const limit = req.query.limit !== undefined ? Number(req.query.limit) : 0;
-    const offset = req.query.offset !== undefined ? Number(req.query.offset) : 0;
-    const out = contextCompactor.rangePreview(start, end, { limit: limit, offset: offset });
-    // [位置:server.js·range-preview] [附上实际送入模型的字数] [2026-11-06：状态机页按字数提示分块；必须走 conversation-state 的 formatMessages 口径（含工具调用结果），只算消息正文会少一个量级] [注释时间 2026-11-06]
-    try {
-      const sid = String((req.query && (req.query.session_id || req.query.session)) || "").trim();
-      out.chars = conversationState.rangeCharsOf(sid, start, end);
-    } catch (e) { out.chars = 0; }
-    reply.send(out);
-  } catch (err) {
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-// 读取压缩参数配置
-app.get("/admin/context-compaction/config", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const cfg = contextCompactor.loadConfig();
-    // 1024-24 需求1：会话级状态机模型（面板「模型选择」）存 session_cfg，不进全局 config.json；GET 按会话合并返回
-    const sid = req.query && (req.query.session_id || req.query.session);
-    if (sid) {
-      const sc = require("./lib/session-cfg").createSessionCfg(__dirname);
-      const m = sc.readCompactionModel(String(sid));
-      cfg.compaction_model_provider = (m && m.provider_id) || "";
-      cfg.compaction_model = (m && m.model) || "";
-      // 11-01 #60：会话级状态机提示词选择一并合并返回（套被删时读侧回落，这里如实给空）
-      cfg.compaction_prompt_id = sc.readCompactionPrompt(String(sid)) || "";
-    }
-    reply.send(cfg);
-  } catch (err) {
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-// 保存压缩参数配置
-app.post("/admin/context-compaction/config", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const body = (req.body && typeof req.body === "object") ? req.body : {};
-    // 1024-24 需求1：compaction_model* 两个字段按会话写 session_cfg（不进全局 config.json）
-    const sid = req.query && (req.query.session_id || req.query.session);
-    let mdl = null;
-    if (sid && (body.compaction_model !== undefined || body.compaction_model_provider !== undefined)) {
-      mdl = { provider_id: String(body.compaction_model_provider || ""), model: String(body.compaction_model || "") };
-      delete body.compaction_model;
-      delete body.compaction_model_provider;
-      require("./lib/session-cfg").createSessionCfg(__dirname).saveCompactionModel(String(sid), mdl.provider_id, mdl.model);
-    }
-    const r = contextCompactor.saveConfig(body);
-    if (!r.ok && !mdl) return reply.code(400).send({ error: r.message });
-    const cfg = Object.assign(r.ok ? r.config : contextCompactor.loadConfig(), mdl ? { compaction_model_provider: mdl.provider_id, compaction_model: mdl.model } : {});
-    reply.send({ ok: true, config: cfg });
-  } catch (err) {
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-// 重要内容标记（恢复：前端按消息 key 标记，引擎 buildCompactionPrompt 会重点保留）
-app.post("/admin/context-compaction/mark", { preHandler: basicAuth }, async (req, reply) => {
-  const body = req.body || {};
-  // 1007-17 标星改 msgid：优先用 msg_id 作 marks 主键（稳定、编辑不漂移）；
-  // 无 msg_id（老前端/存量调用）时回落原内容键，行为与改动前完全一致。
-  // 取消标星时两种 key 都要清（alt_key），避免残留旧内容键导致"取消后仍按原句保留"。
-  const key = String(body.msg_id || body.key || "").trim();
-  if (!key) return reply.code(400).send({ error: "msg_id/key 无效" });
-  const altKey = String(body.key || "").trim();
-  try {
-    // 标星时把原文一并传给 setMark 存进 marks 文件，
-    // 跨窗口注入就能直接读原文，不再依赖回查时间线/替换池
-    let content = String(body.content || "");
-    let role = String(body.role || "").trim();
-    if (!content.trim()) {
-      content = "";
-      try {
-        const items = (contextReplacements.loadItems ? contextReplacements.loadItems() : []) || [];
-      for (const it of items) {
-        const matched = Array.isArray(it.matched) ? it.matched : [];
-        for (const m of matched) {
-          if (!m) continue;
-          let k = null;
-          try { k = contextReplacements.contentKey(m); } catch (e) { console.error('[server.js:5949]', e.message || e); }
-          if (k === key) {
-            content = typeof m.content === "string" ? m.content : (Array.isArray(m.content) ? m.content.map(function(p){return p&&(p.text||p.content)||"";}).join("") : "");
-            role = m.role || "";
-            break;
-          }
-        }
-        if (content) break;
-      }
-      } catch (e) { /* 查找失败不阻断标星 */ }
-    }
-    // 标星与记忆池完全拆开（I5，2026-09-12）：标星只做「原文保留在上下文」，
-    // 不再自动写入记忆池；想存记忆走长按菜单「入池」或 AI 工具，池内去重兜底。
-    const markRes = contextReplacements.setMark(key, body.marked === true, { content: content, role: role, msg_time: String(body.msg_time || ""), alt_key: body.marked === true ? "" : altKey });
-    if (!markRes || markRes.ok === false) {
-      return reply.code(400).send({ error: (markRes && markRes.error) || "标星失败" });
-    }
-    reply.send({ ok: true, key: key, marked: markRes.marked !== false });
-  } catch (err) {
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-// 更新已标星消息正文（管理台"已标星消息"编辑）：只更新 content，保留角色与标星时间
-
-// 容量提醒提示词（会话超上限时塞给 AI 的整条提醒；独立配置，与压缩提示词互不关联）
-app.get("/admin/context-compaction/ctx-limit-prompt", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    reply.send({ template: contextCompactor.loadCtxLimitPrompt() });
-  } catch (err) {
-    reply.send({ error: err.message });
-  }
-});
-
-app.post("/admin/context-compaction/ctx-limit-prompt", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const r = contextCompactor.saveCtxLimitPrompt(req.body && req.body.template);
-    if (!r.ok) return reply.code(400).send({ error: r.message });
-    reply.send({ ok: true, template: r.template });
-  } catch (err) {
-    reply.code(400).send({ error: err.message });
-  }
-});
-
-app.delete("/admin/context-compaction/ctx-limit-prompt", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const r = contextCompactor.resetCtxLimitPrompt();
-    reply.send(r);
-  } catch (err) {
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-
-
-// ========================
-// 会话状态机（2026-10-03 新增， lib/conversation-state.js）
-//
-// 与上面那套 /admin/context-compaction/* 是两条独立的路：老的仍是「块」语义（并列摘要），
-// 新的是「状态」语义（每会话一份持续演化的状态）。阶段一两条并存，存量不动。
-// 压缩页用 mode=state 时走这里，mode=block 时走老的那套。
-// ========================
-
-function _csSessionOf(req) {
-  const q = req.query || {};
-  const b = req.body || {};
-  return String(q.session || q.session_id || b.session || b.session_id || "").trim();
-}
 
 // ── 状态机任务文件（1007-05：独立 worker 进程）──
 // gateway 登记任务（status running）→ worker 完成后翻 done/error；
@@ -6687,374 +3655,6 @@ function writeStateTasks(tasks) {
   fs.writeFileSync(tmp, JSON.stringify(tasks));
   fs.renameSync(tmp, STATE_TASKS_FILE); // 原子换名，防双进程并发读读到半个文件
 }
-function stateWorkerUrl() {
-  const port = Number(process.env.STATE_WORKER_PORT || 3110);
-  return "http://127.0.0.1:" + port;
-}
-
-app.get("/admin/conversation-state", { preHandler: basicAuth }, async (req, reply) => {
-  const sid = _csSessionOf(req);
-  if (!sid) return reply.code(400).send({ error: "缺少 session 参数" });
-  try {
-    // 顺带回带候选状态：省得管理台再发一次请求就能同时拿到「当前状态 + 待确认候选」
-    const st = conversationState.getState(sid);
-    st.candidate = conversationState.getCandidate(sid);
-    reply.send(st);
-  } catch (err) {
-    reply.code(400).send({ error: err.message });
-  }
-});
-
-// 1007 上下文快照 v2：状态查询 + 手动重建（管理台按钮）
-// 快照 = 前缀缓存（人设+V2块+工具+历史冻死）。三类自动重建：状态摘要更新/编辑消息/历史摘要更新；
-// 其余（工具定义/人设变化）一律不重建，靠这里手动重建。
-app.get("/admin/ctx-snapshot-v2", { preHandler: basicAuth }, async (req, reply) => {
-  const sid = _csSessionOf(req);
-  if (!sid) return reply.code(400).send({ error: "缺少 session 参数" });
-  try {
-    const sv = require("./context/context-snapshot-v2");
-    const snap = sv.loadSnapshot(__dirname, sid);
-    return reply.send({
-      ok: true,
-      session_id: sid,
-      exists: !!snap,
-      stale: sv.isStale(__dirname, sid),
-      created_at: snap && snap.created_at || null,
-      updated_at: snap && snap.updated_at || null,
-      // 1007-17 第三步：新结构存 entries（id 列表），旧结构存 history；1008 方案A：v3 存 content+snap_point。
-      // 三个都给，便于诊断迁移状态。
-      entries_len: snap && Array.isArray(snap.entries) ? snap.entries.length : 0,
-      history_len: snap && Array.isArray(snap.history) ? snap.history.length : 0,
-      content_len: snap && Array.isArray(snap.content) ? snap.content.length : 0,
-      snap_point: snap && Number.isFinite(snap.snap_point) ? Number(snap.snap_point) : null,
-      v2_blocks: snap && Array.isArray(snap.v2_blocks) ? snap.v2_blocks.length : 0,
-      tools: snap && Array.isArray(snap.tools) ? snap.tools.length : (snap && snap.tools === null ? "pending(未回填)" : 0),
-      tail_start: snap ? (Number(snap.tail_start) || 0) : null,
-      fp: snap && snap.fp || "",
-      state_fp: snap && snap.state_fp || "",
-      tools_fp: snap && snap.tools_fp || "",
-    });
-  } catch (err) {
-    return reply.code(400).send({ error: err.message });
-  }
-});
-
-app.post("/admin/ctx-snapshot-v2/rebuild", { preHandler: basicAuth }, async (req, reply) => {
-  const sid = _csSessionOf(req);
-  if (!sid) return reply.code(400).send({ error: "缺少 session 参数" });
-  try {
-    const sv = require("./context/context-snapshot-v2");
-    // 手动重建：删除快照文件 + 清失效标记 → 下次请求懒生成全新快照
-    sv.deleteSnapshot(__dirname, sid);
-    sv.clearStale(__dirname, sid);
-    console.log("[ctx-snapshot-v2] 手动重建已触发 session=" + sid);
-    return reply.send({ ok: true, session_id: sid, message: "快照已删除，下次请求自动重建" });
-  } catch (err) {
-    return reply.code(400).send({ error: err.message });
-  }
-});
-
-// 丢弃某会话的待确认候选（用户不想要这份了；不调模型、不可恢复——要留着就点确认并入）
-app.post("/admin/conversation-state/candidate/discard", { preHandler: basicAuth }, async (req, reply) => {
-  const sid = _csSessionOf(req);
-  if (!sid) return reply.code(400).send({ error: "缺少 session 参数" });
-  try {
-    reply.send(conversationState.clearCandidate(sid));
-  } catch (err) {
-    reply.code(400).send({ error: err.message });
-  }
-});
-
-app.get("/admin/conversation-state/version", { preHandler: basicAuth }, async (req, reply) => {
-  const sid = _csSessionOf(req);
-  const v = Number((req.query || {}).version);
-  if (!sid || !Number.isInteger(v)) return reply.code(400).send({ error: "缺少 session 或 version" });
-  try {
-    reply.send(conversationState.getVersionText(sid, v));
-  } catch (err) {
-    reply.code(400).send({ error: err.message });
-  }
-});
-
-// 预览：调 LLM 出候选状态 + 操作清单。前端拿去做 diff 面板。
-// 1007-05 异步化：原实现是 gateway 进程内同步长请求（nginx 620s 超时 + gateway 重启/推送即掐断，
-// 10-07 实测两次被断）。现改为：登记任务（写 pending 日志 + 任务文件）→ 转发独立进程
-// state-worker（后台调 LLM）→ 立即返回 submitted。候选由 worker 落盘 CANDIDATE_FILE，
-// 日志由 worker 回调 /internal/state-log 更新，前端轮询 /admin/conversation-state 收结果。
-app.post("/admin/conversation-state/preview", { preHandler: basicAuth }, async (req, reply) => {
-  const body = req.body || {};
-  const sid = _csSessionOf(req);
-  if (!sid) return reply.code(400).send({ error: "缺少 session 参数" });
-  const start = Number(body.start);
-  const end = Number(body.end);
-  if (!Number.isInteger(start) || !Number.isInteger(end) || end < start) {
-    return reply.code(400).send({ error: "区间参数不正确" });
-  }
-  if (end - start + 1 > 1000) {
-    return reply.code(400).send({ error: "区间过大（1000 条以内），分几次并入" });
-  }
-  // 同一会话已有任务在跑 → 拒绝（worker 侧还有 running 判重，双保险）
-  try {
-    const tasksNow = readStateTasks();
-    if (tasksNow.some(function (t) { return t && t.session === sid && t.status === "running"; })) {
-      return reply.code(409).send({ error: "这个会话已经有一个生成任务在跑，等它出结果再试" });
-    }
-  } catch (e) { /* 任务文件读失败不阻断，worker 侧兜底 */ }
-  // 1011-03：已有未确认候选时禁止静默覆盖——除非前端确认后显式带 overwrite:true。
-  // 10-11 事故：旧候选被自动重算无条件覆盖丢失，用户没点丢弃的候选必须一直保留。
-  try {
-    const candNow = conversationState.getCandidate(sid);
-    if (candNow && candNow.ok && candNow.exists && body.overwrite !== true) {
-      const ex = candNow.candidate || {};
-      return reply.code(409).send({
-        error: "这个会话已有一份未确认的候选（" + String(ex.state || "").length + " 字，" +
-          (ex.created_at || "时间未知") + " 生成）。重新生成会覆盖它；确认覆盖请带 overwrite 重新提交",
-        conflict: true,
-        existing_candidate: {
-          chars: String(ex.state || "").length,
-          created_at: ex.created_at || null,
-        },
-      });
-    }
-  } catch (e) { /* 读候选失败不阻断，worker 侧 previewMerge 兜底 */ }
-  // 1) 登记 pending 日志（id 传给 worker，跨进程更新同一日志条目）
-  const entry = addCompactionLog({
-    label: "状态并入 · " + sid.slice(-12),
-    session: sid,
-    status: "pending",
-    action: "state",
-    message: "正在算新状态：第 " + start + "~" + end + " 条（" + (end - start + 1) + " 条，后台计算中）",
-  });
-  // 2) 写任务文件（带 overwrite 标记，worker 执行 previewMerge 时透传）
-  try {
-    const tasks = readStateTasks();
-    tasks.push({ id: entry.id, session: sid, start: start, end: end, overwrite: body.overwrite === true, status: "running", createdAt: new Date().toISOString() });
-    writeStateTasks(tasks);
-  } catch (e) { console.warn("[state-worker] 任务文件写入失败:", e.message); }
-  // 3) 转发 worker（不可达/拒绝 → 日志翻 error，前端能看到）
-  try {
-    const r = await httpPostJson(stateWorkerUrl() + "/state/run", JSON.stringify({
-      logId: entry.id, session: sid, start: start, end: end, overwrite: body.overwrite === true,
-    }), { "X-Internal-Key": readEnvValue("INTERNAL_API_KEY") }, 8000);
-    if (r && r.ok === false) {
-      addCompactionLog({ id: entry.id, status: "error", message: String(r.error || "worker 拒绝任务") });
-    }
-  } catch (e) {
-    addCompactionLog({ id: entry.id, status: "error", message: "生成服务（state-worker）不可达：" + ((e && e.message) || String(e)) });
-  }
-  reply.send({ ok: true, submitted: true, logId: entry.id });
-});
-
-// 确认并入：blocked 里列出的 remove 不生效（前端「阻止删除」）
-app.post("/admin/conversation-state/commit", { preHandler: basicAuth }, async (req, reply) => {
-  const body = req.body || {};
-  const sid = _csSessionOf(req);
-  if (!sid) return reply.code(400).send({ error: "缺少 session 参数" });
-  try {
-    // 1007 上下文快照 v2：状态摘要更新 → 标记快照失效（下次请求重建）
-    require("./context/context-snapshot-v2").markStale(__dirname, sid, "state-commit");
-    const r = conversationState.commitMerge({
-      session: sid,
-      state: body.state,
-      ops: body.ops,
-      blocked: body.blocked,
-      start_msg: body.start_msg,
-      end_msg: body.end_msg,
-      range_label: body.range_label,
-      label_start: body.label_start,
-      label_end: body.label_end,
-      count: body.count,
-      source: body.source,
-    });
-    reply.send(r);
-  } catch (err) {
-    reply.code(400).send({ error: (err && err.message) || String(err) });
-  }
-});
-
-// 手动改当前状态正文（2026-10-04）：直接覆盖当前版、保存即生效、不产生新版本。
-// 与 undo 一样是破坏性写操作，但改的是正文不是状态记录——加同样的 confirm 闸，
-// 避免「探测接口存在性」这类空 body 请求真的把状态正文清空。
-app.post("/admin/conversation-state/edit", { preHandler: basicAuth }, async (req, reply) => {
-  const body = req.body || {};
-  const sid = _csSessionOf(req);
-  if (!sid) return reply.code(400).send({ error: "缺少 session 参数" });
-  if (body.confirm !== true) {
-    return reply.code(400).send({ error: "改写状态正文需要显式确认：请带 confirm:true（会直接覆盖当前版本的正文）" });
-  }
-  try {
-    // 1007 上下文快照 v2：状态正文编辑 → 标记快照失效
-    require("./context/context-snapshot-v2").markStale(__dirname, sid, "state-edit");
-    reply.send(conversationState.editStateText({ session: sid, text: body.text }));
-  } catch (err) {
-    reply.code(400).send({ error: (err && err.message) || String(err) });
-  }
-});
-
-app.post("/admin/conversation-state/rollback", { preHandler: basicAuth }, async (req, reply) => {
-  const body = req.body || {};
-  const sid = _csSessionOf(req);
-  if (!sid) return reply.code(400).send({ error: "缺少 session 参数" });
-  try {
-    // 1007 上下文快照 v2：状态回滚 → 标记快照失效
-    require("./context/context-snapshot-v2").markStale(__dirname, sid, "state-rollback");
-    reply.send(conversationState.rollback({ session: sid, version: body.version }));
-  } catch (err) {
-    reply.code(400).send({ error: (err && err.message) || String(err) });
-  }
-});
-
-// 撤销最后一次并入：覆盖区间退回，被吃掉的那段原文回到未覆盖区
-//
-// 2026-10-04 加 confirm 闸（1004-03 事故的根因修复）：
-//   原实现只凭 URL 的 session_id 就能执行——一个空 body 的 POST 就会把整条状态删掉。
-//   探测接口存在性（curl 空 body 看返回码）这种完全无害的操作，真的会删生产数据。
-//   undo 删的是不可逆的东西（版本链虽保留，但用户视角状态直接消失），所以要求调用方
-//   显式声明「我知道这会撤销」，前端在 confirm 弹窗通过后带 confirm:true。
-app.post("/admin/conversation-state/undo", { preHandler: basicAuth }, async (req, reply) => {
-  const body = req.body || {};
-  const sid = _csSessionOf(req);
-  if (!sid) return reply.code(400).send({ error: "缺少 session 参数" });
-  if (body.confirm !== true) {
-    return reply.code(400).send({ error: "撤销需要显式确认：请带 confirm:true（撤销会移除当前状态，被吃掉的那段原文回到未覆盖区）" });
-  }
-  try {
-    reply.send(conversationState.undoLastMerge({ session: sid }));
-  } catch (err) {
-    reply.code(400).send({ error: (err && err.message) || String(err) });
-  }
-});
-
-/* [位置:server.js·POST /admin/conversation-state/cancel] [暂停压缩] [/compact 收尾入口的「暂停」（随手记 #20，11-14）：转发 state-worker /state/cancel，worker 内存取消集合 + previewMerge 模型循环批间检查；命中走既有失败路径，不落候选、不动时间线。先看任务文件没有 running 就不转发，省一趟；手动面板「并入状态」跑的任务同样能被它停] [注释时间 2026-11-14] */
-app.post("/admin/conversation-state/cancel", { preHandler: basicAuth }, async (req, reply) => {
-  const sid = _csSessionOf(req);
-  if (!sid) return reply.code(400).send({ error: "缺少 session 参数" });
-  try {
-    const tasksNow = readStateTasks();
-    if (!tasksNow.some(function (t) { return t && t.session === sid && t.status === "running"; })) {
-      return reply.send({ ok: false, error: "这个会话没有在跑的压缩任务" });
-    }
-  } catch (e) { /* 任务文件读失败不阻断，worker 侧兜底 */ }
-  try {
-    const r = await httpPostJson(stateWorkerUrl() + "/state/cancel", JSON.stringify({ session: sid }),
-      { "X-Internal-Key": readEnvValue("INTERNAL_API_KEY") }, 8000);
-    if (!r || r.ok === false) return reply.code(502).send({ error: (r && r.error) || "worker 拒绝取消" });
-    return reply.send(r);
-  } catch (e) {
-    return reply.code(502).send({ error: "生成服务（state-worker）不可达：" + ((e && e.message) || String(e)) });
-  }
-});
-
-// 状态机提示词：读 / 存 / 恢复默认
-app.get("/admin/conversation-state/prompt", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    reply.send(conversationState.loadPromptConfig());
-  } catch (err) {
-    reply.code(400).send({ error: err.message });
-  }
-});
-
-app.post("/admin/conversation-state/prompt", { preHandler: basicAuth }, async (req, reply) => {
-  const body = req.body || {};
-  try {
-    if (String(body.action || "") === "reset") {
-      return reply.send(conversationState.resetPromptConfig());
-    }
-    reply.send(conversationState.savePromptConfig(body.system, body.user_template));
-  } catch (err) {
-    reply.code(400).send({ error: err.message });
-  }
-});
-
-// 状态机提示词多套清单（11-01 #60）：GET = 全部套 + 本会话选中；POST = save 新建/编辑一套、delete 删一套、select 换本会话用哪套。
-// 旧的全局单套路由（/admin/conversation-state/prompt）原样保留：全局默认仍从它读，会话没选套时生效逻辑不变。
-app.get("/admin/context-compaction/prompts", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    /* [位置:server.js·GET /admin/context-compaction/prompts] [多套状态机提示词读] [11-01 #60：清单+本会话选中一次带回；选中的套已被删时按空返回（生效侧 loadPromptConfig 同样回落全局，两边口径一致）] [注释时间 2026-11-01] */
-    const sid = String((req.query && (req.query.session_id || req.query.session)) || "").trim();
-    const list = conversationState.listPrompts();
-    let selected = "";
-    if (sid) {
-      const pid = require("./lib/session-cfg").createSessionCfg(__dirname).readCompactionPrompt(sid);
-      if (pid && list.some((p) => p && p.id === pid)) selected = pid;
-    }
-    reply.send({ list: list, selected: selected });
-  } catch (err) {
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-app.post("/admin/context-compaction/prompts", { preHandler: basicAuth }, async (req, reply) => {
-  const body = (req.body && typeof req.body === "object") ? req.body : {};
-  const action = String(body.action || "");
-  try {
-    /* [位置:server.js·POST /admin/context-compaction/prompts] [多套状态机提示词写] [11-01 #60：save/delete 走 listPrompts 同源的清单函数（迁移内置）；select 把套 id 落 session_cfg（分支继承自动带上），选空=回到跟随默认；select 的 id 必须真实存在，防止下拉之外写进死引用] [注释时间 2026-11-01] */
-    if (action === "save") {
-      const rec = conversationState.savePromptRec(body.id, body.name, body.system, body.user_template);
-      return reply.send({ ok: true, rec: rec, list: conversationState.listPrompts() });
-    }
-    if (action === "delete") {
-      if (!conversationState.deletePromptRec(body.id)) return reply.code(404).send({ error: "这套提示词不存在或已删过" });
-      return reply.send({ ok: true, list: conversationState.listPrompts() });
-    }
-    if (action === "select") {
-      const sid = String((req.query && (req.query.session_id || req.query.session)) || "").trim();
-      if (!sid) return reply.code(400).send({ error: "select 需要 session_id" });
-      const id = String(body.id || "").trim();
-      if (id && !conversationState.listPrompts().some((p) => p && p.id === id)) {
-        return reply.code(404).send({ error: "这套提示词不存在" });
-      }
-      const selected = require("./lib/session-cfg").createSessionCfg(__dirname).saveCompactionPrompt(sid, id);
-      return reply.send({ ok: true, selected: selected });
-    }
-    return reply.code(400).send({ error: "action 要是 save / delete / select" });
-  } catch (err) {
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-// 状态机「自动分块」的切点计算（只算切点、不建块）。旧压缩块的 reset/remove_at/toggle/hide/add 等操作已随压缩块功能下线（11-04 清理），
-// 存量旧块只由状态机并入时自动 retire/restore，不再有手工管理入口。
-app.post("/admin/context-compaction/blocks", { preHandler: basicAuth }, async (req, reply) => {
-  const body = req.body || {};
-  const action = String(body.action || "");
-  try {
-    if (action !== "split_range") {
-      return reply.code(400).send({ error: "只支持 action=split_range（dryRun，只算切点）；压缩块的手工管理已下线" });
-    }
-    if (body.dryRun !== true) {
-      return reply.code(400).send({ error: "自动分块只支持 dryRun（只算切点，供状态机并入用）" });
-    }
-    const start = Number(body.start);
-    const end = Number(body.end);
-    const gapMinutes = Number(body.gapMinutes);
-    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start) {
-      return reply.code(400).send({ error: "start/end 必须是 start<=end 的正整数（编号 1-based）" });
-    }
-    const ccCfg = contextCompactor.loadConfig ? (contextCompactor.loadConfig() || {}) : {};
-    const r = contextReplacements.splitRangeByGaps(start - 1, end - 1, {
-      gapMinutes: gapMinutes,
-      chunkSize: Number(body.chunkSize) || Number(ccCfg.compaction_chunk_size) || 100,
-      chunkMin: Number(body.chunkMin) || Number(ccCfg.compaction_chunk_min) || 40,
-      chunkMax: Number(body.chunkMax) || Number(ccCfg.compaction_chunk_max) || 160,
-      dryRun: true
-    });
-    if (!r.ok) return reply.send({ ok: false, message: r.message });
-    return reply.send({
-      ok: true, action: "split_range", count: r.count, gapMinutes: gapMinutes,
-      segments: r.segments || [],
-      dryRun: true
-    });
-  } catch (err) {
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-// 摘要生成：gap = 未覆盖区按范围新建手工记录并生成替换正文（默认不启用，需点「替换」才生效）；
-// block = 已有手工记录重新生成正文
-// 2026-09-02 起摘要生成/替换不再自动解析入池：入池统一由管理台手动触发
-//（「解析入池」= LLM 提炼；「一键入池」= 摘要全文直接入库，均不自动跑）
-
 
 // ---------------- 摘要生成日志（文件持久化，保留当天；重启不丢） ----------------
 // 2026-09-29：原「最近 10 条」改「当天」——生成任务多时 10 条放不下（keh3 一次批量 35 块），
@@ -7153,348 +3753,51 @@ function addCompactionLog(entry) {
   return log;
 }
 
-app.get("/admin/context-compaction/logs", { preHandler: basicAuth }, (req, reply) => {
-  reply.send({ logs: compactionLogs, max: compactionLogs.length });
+// 上下文压缩/标星（15 条）与会话状态机/上下文快照 v2（13 条）：2026-12-01 批 5 拆到 routes/context-compaction.js 与 routes/conversation-state.js
+require("./routes/context-compaction")(app, {
+  basicAuth,
+  baseDir: __dirname,
+  contextCompactor,
+  contextReplacements,
+  conversationState,
+  buildUnifiedReplacementPreview,
+  compactionLogMatch,
+  getCompactionLogs: function () { return compactionLogs; },
+  setCompactionLogs: function (next) { compactionLogs = next; },
+  persistCompactionLogs,
+  getLastLLMMessages: function () { return lastLLMMessages; },
 });
-
-// [位置:server.js·logs/clear] [清空本会话日志] [2026-11-06：状态机页底部「清空」按钮；只删该会话的记录（新条目按 session 精确匹配、旧条目按 label 尾号回退），别的会话与后台任务不动；正在算（pending）的留着——worker 完成回调还要按 id 更新它，删了会重新长出一条] [注释时间 2026-11-06]
-app.post("/admin/context-compaction/logs/clear", { preHandler: basicAuth }, (req, reply) => {
-  const sid = String((req.body && req.body.session) || "").trim();
-  if (!sid) return reply.code(400).send({ error: "缺少 session（只支持清本会话日志）" });
-  const before = compactionLogs.length;
-  const r = compactionLogMatch.clearSession(compactionLogs, sid);
-  compactionLogs = r.logs;
-  persistCompactionLogs();
-  reply.send({ ok: true, removed: r.removed, kept: r.kept, left: compactionLogs.length, before: before });
-});
-
-
-// 环境变量获取
-app.get("/admin/env", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const diaryEntries = readDiaryEntries();
-    // 2026-10-03：日记改 data/diary.json，字段 id/session/hidden/created_at/content
-    const diaryData = diaryEntries.map(e => ({
-      id: e.id, session: e.session,
-      time: formatDateTimeInTimeZone(new Date(e.created_at), TIME_ZONE),
-      content: e.content, hidden: e.hidden
-    }));
-    reply.send({
-      uptime: Math.floor(process.uptime()),
-      wakeStatus: wakeUpLastHeartbeat ? "在线（上次心跳: " + formatDateTimeInTimeZone(new Date(wakeUpLastHeartbeat), TIME_ZONE) + "）" : "离线或未启动",
-      apiUrl: readEnvValue("TARGET_API_URL"),
-      model: readEnvValue("MODEL_NAME"),
-      icon: readEnvValue("CUSTOM_ICON_URL"),
-      gatewayKey: !!readEnvValue("GATEWAY_API_KEY"),
-      wake: {
-        dayWakeAfter: readEnvValueOrDefault("DAY_WAKE_AFTER_MINUTES", "60"),
-        nightWakeAfter: readEnvValueOrDefault("NIGHT_WAKE_AFTER_MINUTES", "180"),
-        dayCheckInterval: readEnvValueOrDefault("DAY_CHECK_INTERVAL_MINUTES", "60"),
-        nightCheckInterval: readEnvValueOrDefault("NIGHT_CHECK_INTERVAL_MINUTES", "180"),
-        dayStartHour: readEnvValueOrDefault("WAKE_DAY_START_HOUR", "10"),
-        dayEndHour: readEnvValueOrDefault("WAKE_DAY_END_HOUR", "24")
-      },
-      weather: {
-        enabled: readEnvValueOrDefault("WEATHER_ENABLED", "false"),
-        locationName: readEnvValue("WEATHER_LOCATION_NAME"),
-        lat: readEnvValue("WEATHER_LAT"),
-        lon: readEnvValue("WEATHER_LON"),
-        units: readEnvValueOrDefault("WEATHER_UNITS", "metric")
-      },
-      env: {
-        // 非敏感字段明文返回；密钥类只回传是否已配置，避免把凭据发给前端（表单留空=保存时保留原值）
-        TARGET_API_URL: readEnvValue("TARGET_API_URL"),
-        TARGET_API_KEY: "",
-        TARGET_API_KEY_SET: Boolean(readEnvValue("TARGET_API_KEY")),
-        MODEL_NAME: readEnvValue("MODEL_NAME"),
-        BARK_KEY: "",
-        BARK_KEY_SET: Boolean(readEnvValue("BARK_KEY")),
-        GATEWAY_API_KEY: "",
-        GATEWAY_API_KEY_SET: Boolean(readEnvValue("GATEWAY_API_KEY")),
-        CUSTOM_ICON_URL: readEnvValue("CUSTOM_ICON_URL"),
-        DAY_WAKE_AFTER_MINUTES: readEnvValueOrDefault("DAY_WAKE_AFTER_MINUTES", "60"),
-        NIGHT_WAKE_AFTER_MINUTES: readEnvValueOrDefault("NIGHT_WAKE_AFTER_MINUTES", "180"),
-        DAY_CHECK_INTERVAL_MINUTES: readEnvValueOrDefault("DAY_CHECK_INTERVAL_MINUTES", "60"),
-        NIGHT_CHECK_INTERVAL_MINUTES: readEnvValueOrDefault("NIGHT_CHECK_INTERVAL_MINUTES", "180"),
-        WAKE_DAY_START_HOUR: readEnvValueOrDefault("WAKE_DAY_START_HOUR", "10"),
-        WAKE_DAY_END_HOUR: readEnvValueOrDefault("WAKE_DAY_END_HOUR", "24"),
-        WEATHER_ENABLED: readEnvValueOrDefault("WEATHER_ENABLED", "false"),
-        WEATHER_LOCATION_NAME: readEnvValue("WEATHER_LOCATION_NAME"),
-        WEATHER_LAT: readEnvValue("WEATHER_LAT"),
-        WEATHER_LON: readEnvValue("WEATHER_LON"),
-        WEATHER_UNITS: readEnvValueOrDefault("WEATHER_UNITS", "metric"),
-        ALLOW_PUBLIC_API: readEnvValueOrDefault("ALLOW_PUBLIC_API", "false"),
-        PUSH_PROVIDER: readEnvValueOrDefault("PUSH_PROVIDER", "bark"),
-        USER_DISPLAY_NAME: readEnvValue("USER_DISPLAY_NAME"),
-        AI_DISPLAY_NAME: readEnvValue("AI_DISPLAY_NAME"),
-        DIARY_ENABLED: readEnvValueOrDefault("DIARY_ENABLED", "true"),
-        DIARY_DIR: readEnvValueOrDefault("DIARY_DIR", "diary"),
-        PORT: readEnvValueOrDefault("PORT", "3000")
-      },
-      diary: diaryData
-    });
-  } catch (err) {
-    reply.code(500).send({ error: err.message });
-  }
+require("./routes/conversation-state")(app, {
+  basicAuth,
+  baseDir: __dirname,
+  conversationState,
+  addCompactionLog,
+  httpPostJson,
+  readEnvValue,
+  readStateTasks,
+  writeStateTasks,
 });
 
 
-
-// 小世界门户「留纸」页 API（2026-09-12）：与站点其它门户 API 同口径公开（单人流站点，nginx SSL 层）
-app.get("/papers/api/list", async (req, reply) => {
-  try {
-    // 2026-10-03：留纸改 data/papers.json，接口按 id 点名
-    const papers = require("./lib/papers");
-    const list = papers.listPapers().slice(0, 100).map(e => ({
-      id: e.id, session: e.session, title: e.title, time: e.time
-    }));
-    reply.send({ papers: list });
-  } catch (err) {
-    console.error("[papers] 门户列表失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
+require("./routes/admin-env-cross")(app, {
+  basicAuth,
+  mobileAuth,
+  baseDir: __dirname,
+  ctxV2Shadow,
+  loadTimeline,
+  normalizeContentToText,
+  buildContextBlocks,
+  readCrossInjectConfig,
+  saveCrossInjectConfig,
+  readDiaryEntries,
+  formatDateTimeInTimeZone,
+  TIME_ZONE,
+  readEnvValue,
+  readEnvValueOrDefault,
+  getWakeUpLastHeartbeat: () => wakeUpLastHeartbeat,
 });
 
-app.get("/papers/api/read", async (req, reply) => {
-  try {
-    const paperStore = require("./lib/paper-store");
-    const e = paperStore.getEntry(__dirname, (req.query || {}).id);
-    if (!e) return reply.code(404).send({ error: "纸不存在" });
-    reply.send({ id: e.id, title: e.title, content: e.content });
-  } catch (err) {
-    console.error("[papers] 门户读取失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
-});
 
-// ===== MCP 工具（tools_server.py）经内部接口读写留纸（2026-10-03；2026-11-25 支持按会话绑定多本笔记本隔离）=====
-// 写操作集中在网关单进程，避免多进程并发写 papers.json；鉴权由全局 /internal 钩子处理。
-function _paperNbBase(req) {
-  const sid = String((req.query && req.query.session_id) || (req.body && req.body.session_id) || "").trim();
-  const nb = require("./lib/notebooks").resolveForSession(__dirname, sid);
-  return nb.baseDir; // null 表示当前会话未绑定笔记本
-}
-app.post("/internal/paper", async (req, reply) => {
-  try {
-    const body = req.body || {};
-    const nbBase = _paperNbBase(req);
-    if (!nbBase) return reply.code(400).send({ error: "当前会话未绑定笔记本" });
-    // 10-29：AI add 带 folder（完整路径，不存在会自动出现）；关键词 tags 与分类 category 不收（关键词只有用户能写）
-    const papers = require("./lib/papers");
-    const r = papers.withBaseDir(nbBase, () => papers.portalAdd({
-      content: body.content, title: body.title, summary: body.summary, reason: body.reason, folder: body.folder,
-    }));
-    if (!r || !r.ok) return reply.code(400).send({ error: (r && r.error) || "留纸失败" });
-    /* [位置:routes/server.js·/internal/paper 回包] [超长拆篇要把 ids 全回给工具] [11-16：正文超 20000 字会拆成多篇（标题·1/·2），只回一个 id 的话 AI 不知道后面还有几篇] [注释时间 2026-11-16] */
-    reply.send({ success: true, id: r.id, ids: r.ids || [r.id], parts: r.parts || 1, titles: r.titles || [r.title],
-      title: r.title, summary: r.summary || "", reason: r.reason || "",
-      folder: body.folder ? String(body.folder).trim() : "",
-      created_at: r.created_at, updated_at: r.updated_at, chars: r.chars, time: r.time });
-  } catch (err) {
-    console.error("[internal/paper] 留纸失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
-});
-// 读留纸：不带参=最近 10 张列表（id/标题/时间/会话）；带 id=N=那一张干净正文（支持 start_line/end_line 分段读与 numbered）
-app.get("/internal/paper/view", async (req, reply) => {
-  try {
-    const nbBase = _paperNbBase(req);
-    if (!nbBase) return reply.code(400).send({ error: "当前会话未绑定笔记本" });
-    const papers = require("./lib/papers");
-    const q = req.query || {};
-    const id = String(q.id || "").trim();
-    if (id) {
-      /* [位置:server.js·/internal/paper/view] [单篇读取改走 papers.readPaper] [11-29：去掉冗余系统头与 edit(patch) 保持一致，新增 start_line/end_line 分段读、total_lines/chars/pinned] [注释时间 2026-11-29] */
-      const r = papers.withBaseDir(nbBase, () => papers.readPaper({
-        id,
-        start_line: q.start_line,
-        end_line: q.end_line,
-        numbered: q.numbered === "1" || q.numbered === "true",
-      }));
-      if (!r || !r.ok) return reply.code(r && r.notFound ? 404 : 400).send({ error: (r && r.error) || "读取失败" });
-      return reply.send(r);
-    }
-    // 1009-10：limit 控制列表张数（默认 10，上限 50），tools_server view_paper 透传
-    let limit = parseInt(String((req.query || {}).limit || "10"), 10);
-    if (!Number.isInteger(limit) || limit < 1) limit = 10;
-    if (limit > 50) limit = 50;
-    const all = papers.withBaseDir(nbBase, () => papers.listPapers());
-    const list = all.filter(e => !e.is_index).slice(0, limit).map(e => ({
-      id: e.id, title: e.title, summary: e.summary, folder: e.folder || "",
-      time: e.time, created_at: e.created_at, updated_at: e.updated_at,
-    }));
-    reply.send({ papers: list, total: all.length,
-      message: "带 id=编号 可看对应那张全文；limit 控制列表张数（默认10，最多50）" });
-  } catch (err) {
-    console.error("[internal/paper/view] 读留纸失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-// 2026-10-16 工具集 v2：notebook 工具的分类概览 / 查询搜索 / 编辑（鉴权同上，走全局 /internal 钩子）
-app.get("/internal/paper/overview", async (req, reply) => {
-  try {
-    const nbBase = _paperNbBase(req);
-    if (!nbBase) return reply.code(400).send({ error: "当前会话未绑定笔记本" });
-    const papers = require("./lib/papers");
-    reply.send(papers.withBaseDir(nbBase, () => papers.categoryOverview()));
-  } catch (err) {
-    console.error("[internal/paper/overview] 失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
-});
-app.get("/internal/paper/query", async (req, reply) => {
-  try {
-    const nbBase = _paperNbBase(req);
-    if (!nbBase) return reply.code(400).send({ error: "当前会话未绑定笔记本" });
-    const q = req.query || {};
-    let folder = q.folder;
-    if (folder !== undefined && folder !== null && String(folder).trim() !== "") {
-      const resolved = paperFolderRef(folder, nbBase);
-      if (resolved === null) return reply.code(400).send({ error: "没有这个文件夹（fid 要用目录清单里当前的；或直接给完整路径）" });
-      folder = resolved;
-    }
-    const papers = require("./lib/papers");
-    reply.send(papers.withBaseDir(nbBase, () => papers.queryPapers({
-      q: q.q,
-      limit: q.limit,
-      offset: q.offset,
-      folder,
-      regex: q.regex === "1" || q.regex === "true",
-      recursive: q.recursive === "1" || q.recursive === "true",
-      with_lines: q.with_lines === "1" || q.with_lines === "true",
-      includeSubfolders: q.include_subfolders === "1" || q.include_subfolders === "true",
-    })));
-  } catch (err) {
-    console.error("[internal/paper/query] 失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
-});
-app.post("/internal/paper/edit", async (req, reply) => {
-  try {
-    const nbBase = _paperNbBase(req);
-    if (!nbBase) return reply.code(400).send({ error: "当前会话未绑定笔记本" });
-    const b = req.body || {};
-    const papers = require("./lib/papers");
-    const r = papers.withBaseDir(nbBase, () => papers.editPaper({
-      id: b.id, mode: b.mode, content: b.content, old: b.old, new: b.new, replace_all: b.replace_all, title: b.title, summary: b.summary, reason: b.reason,   // 不收 category / tags（见上）；2026-11-21 新增 old/new/replace_all 局部替换
-    }));
-    if (!r || !r.ok) return reply.code(400).send({ error: (r && r.error) || "编辑失败" });
-    reply.send(Object.assign({ success: true }, r));
-  } catch (err) {
-    console.error("[internal/paper/edit] 失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-// 10-29：AI 工具的文件夹操作（notebook action=folder_add / edit 改文件夹摘要）。
-// folder 参数认 fid（目录清单里的 f1/f2…，随增删漂移，以当前概览为准）或完整路径（稳定，推荐）。
-function paperFolderRef(v, nbBase) {
-  const s = String(v == null ? "" : v).trim();
-  if (!/^f\d+$/i.test(s)) return s;
-  const papers = require("./lib/papers");
-  const hit = papers.withBaseDir(nbBase, () => papers.portalFoldersBrief()).find(r => r.fid.toLowerCase() === s.toLowerCase());
-  return hit ? hit.path : null;
-}
-app.post("/internal/paper/folder/add", async (req, reply) => {
-  try {
-    const nbBase = _paperNbBase(req);
-    if (!nbBase) return reply.code(400).send({ error: "当前会话未绑定笔记本" });
-    const papers = require("./lib/papers");
-    const r = papers.withBaseDir(nbBase, () => papers.portalFolderAddDeep((req.body || {}).path));
-    if (!r || !r.ok) return reply.code(400).send({ error: (r && r.error) || "新建文件夹失败" });
-    reply.send(Object.assign({ success: true }, r));
-  } catch (err) {
-    console.error("[internal/paper/folder/add] 失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
-});
-app.post("/internal/paper/folder/edit", async (req, reply) => {
-  try {
-    const nbBase = _paperNbBase(req);
-    if (!nbBase) return reply.code(400).send({ error: "当前会话未绑定笔记本" });
-    const b = req.body || {};
-    const ref = paperFolderRef(b.folder, nbBase);
-    if (!ref) return reply.code(400).send({ error: "没有这个文件夹（fid 要用目录清单里当前的；或直接给完整路径）" });
-    const papers = require("./lib/papers");
-    const r = papers.withBaseDir(nbBase, () => papers.portalFolderSummary(ref, b.summary));
-    if (!r || !r.ok) return reply.code(400).send({ error: (r && r.error) || "改摘要失败" });
-    reply.send(Object.assign({ success: true, folder: r.path }, r));
-  } catch (err) {
-    console.error("[internal/paper/folder/edit] 失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
-});
-/* [位置:server.js·/internal/paper/move & folder/rename & folder/delete] [AI 笔记本移动与文件夹重命名/删除] [11-29：把 lib/papers.js 已有的移动笔记、重命名文件夹、删空文件夹能力接给 AI 工具] [注释时间 2026-11-29] */
-app.post("/internal/paper/move", async (req, reply) => {
-  try {
-    const nbBase = _paperNbBase(req);
-    if (!nbBase) return reply.code(400).send({ error: "当前会话未绑定笔记本" });
-    const b = req.body || {};
-    const rawFolder = b.folder == null ? "" : String(b.folder).trim();
-    let target = "";
-    if (rawFolder) {
-      const ref = paperFolderRef(rawFolder, nbBase);
-      if (ref === null) return reply.code(400).send({ error: "没有这个文件夹（fid 要用目录清单里当前的；或直接给完整路径）" });
-      target = ref;
-    }
-    const papers = require("./lib/papers");
-    const r = papers.withBaseDir(nbBase, () => papers.portalMove(b.id, target, { autoCreate: b.auto_create !== false }));
-    if (!r || !r.ok) return reply.code(400).send({ error: (r && r.error) || "移动失败" });
-    reply.send(Object.assign({ success: true }, r));
-  } catch (err) {
-    console.error("[internal/paper/move] 失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
-});
-app.post("/internal/paper/folder/rename", async (req, reply) => {
-  try {
-    const nbBase = _paperNbBase(req);
-    if (!nbBase) return reply.code(400).send({ error: "当前会话未绑定笔记本" });
-    const b = req.body || {};
-    const ref = paperFolderRef(b.path || b.folder, nbBase);
-    if (!ref) return reply.code(400).send({ error: "没有这个文件夹（fid 要用目录清单里当前的；或直接给完整路径）" });
-    const papers = require("./lib/papers");
-    const r = papers.withBaseDir(nbBase, () => papers.portalFolderRename(ref, b.new_name));
-    if (!r || !r.ok) return reply.code(400).send({ error: (r && r.error) || "重命名失败" });
-    reply.send(Object.assign({ success: true }, r));
-  } catch (err) {
-    console.error("[internal/paper/folder/rename] 失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
-});
-app.post("/internal/paper/folder/delete", async (req, reply) => {
-  try {
-    const nbBase = _paperNbBase(req);
-    if (!nbBase) return reply.code(400).send({ error: "当前会话未绑定笔记本" });
-    const b = req.body || {};
-    const ref = paperFolderRef(b.path || b.folder, nbBase);
-    if (!ref) return reply.code(400).send({ error: "没有这个文件夹（fid 要用目录清单里当前的；或直接给完整路径）" });
-    const papers = require("./lib/papers");
-    const r = papers.withBaseDir(nbBase, () => papers.portalFolderDelete(ref));
-    if (!r || !r.ok) return reply.code(400).send({ error: (r && r.error) || "删除文件夹失败" });
-    reply.send(Object.assign({ success: true }, r));
-  } catch (err) {
-    console.error("[internal/paper/folder/delete] 失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-/* [位置:server.js·/internal/paper/pin] [AI 工具置顶/取消置顶笔记] [11-02：notebook edit 传 pinned；置顶的笔记全文进上下文 Pinned Notes 块（重建快照时更新），目录行标题带·已置顶] [注释时间 2026-11-02] */
-app.post("/internal/paper/pin", async (req, reply) => {
-  try {
-    const nbBase = _paperNbBase(req);
-    if (!nbBase) return reply.code(400).send({ error: "当前会话未绑定笔记本" });
-    const b = req.body || {};
-    const papers = require("./lib/papers");
-    const r = papers.withBaseDir(nbBase, () => papers.pinPaper(b.id, b.pinned));
-    if (!r || !r.ok) return reply.code(400).send({ error: (r && r.error) || "置顶失败" });
-    reply.send(Object.assign({ success: true }, r));
-  } catch (err) {
-    console.error("[internal/paper/pin] 失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
-});
 
 // 2026-10-22 批 B：小手机笔记本页的读写（用户视角：关键词 / 目录笔记 / 增删改 / 本机笔记迁入）；auth 同 /xie-diary/api
 require("./routes/papers-portal")(app, { auth: xieDiaryAuth, baseDir: __dirname });
@@ -7514,86 +3817,9 @@ function xieDiaryAuth(req, reply, done) {
   try {
     const cookies = parseCookies(req.headers.cookie);
     if (cookies.admin_session && validSessionToken(cookies.admin_session)) return done();
-  } catch (e) { console.error('[server.js:6730]', e.message || e); }
+  } catch (e) { console.error('[xieDiaryAuth] cookie check failed:', e.message || e); }
   reply.code(401).send({ error: "需要访问口令" });
 }
-// ===== MCP 工具（tools_server.py）经内部接口读写日记（2026-10-03）=====
-// 写操作集中在网关单进程，避免多进程并发写 diary.json；鉴权由全局 /internal 钩子处理。
-app.post("/internal/diary", async (req, reply) => {
-  try {
-    const body = req.body || {};
-    const sid = body.session_id ? String(body.session_id).trim() : "";
-    const saved = diaryLib.appendDiaryEntry(body.content, sid || null, { kind: body.kind === "letter" ? "letter" : "diary", title: body.title });
-    // 2026-11-24：跨客户端传了 session_id 时同步落入目标会话时间线（内部按 diary_id 去重，不会与网关工具循环双写）
-    let timelineSynced = false;
-    if (saved && sid && body.content) {
-      timelineSynced = !!onDiaryToolWritten(sid, String(body.content), saved.id);
-    }
-    // 2026-10-19：多返回新条目 id——tools_server.py 把它塞进工具回执，网关工具循环据此给
-    // 时间线消息打 diary_id 外键（success 仍为布尔，旧判断不受影响）
-    reply.send({ success: !!saved, id: (saved && saved.id) || undefined, timeline_synced: timelineSynced });
-  } catch (err) {
-    console.error("[internal/diary] 写日记失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
-});
-// 读日记：只返回正文（自带「## 时间」头 = 时间+正文），不带会话编号/文件路径
-app.get("/internal/diary/view", async (req, reply) => {
-  try {
-    const all = diaryStore.listEntries(__dirname).filter(e => !e.hidden);
-    // 1025 两段式检索：id=看某篇全文；q+limit=关键词搜索（返回 id+date+片段，省上下文）；
-    // 优先级 id > q > date > 默认最近 count 篇。片段=第一个命中位置前后各约 12 字（共约 25 字），
-    // 隐去换行；命中大小写不敏感。每条带 date（正文 ## 日期行，取不到回退 created_at），AI 判断时间线用。
-    const _did = req.query.id !== undefined ? Number(req.query.id) : null;
-    if (_did !== null && Number.isFinite(_did)) {
-      const one = all.find(e => e.id === _did);
-      if (!one) return reply.code(404).send({ error: "没有 id=" + _did + " 的日记" });
-      const _m = String(one.content || "").match(/^##\s*(\d{4}-\d{2}-\d{2})/);
-      return reply.send({ id: one.id, date: _m ? _m[1] : String(one.created_at || "").slice(0, 10), content: String(one.content || "").trim() });
-    }
-    const _q = String(req.query.q || "").trim();
-    if (_q) {
-      let _limit = 10;
-      try { _limit = Math.max(1, Math.min(Number(req.query.limit) || 10, 30)); } catch (e) { /* 兜底默认 */ }
-      /* [位置:server.js·/internal/diary/view 关键词检索] [多词也能搜到 + 片段落在命中处] [11-09 检索质量批：原来整句 q 当子串找，「蓝鲸 饲养」这类分开写的多词永远 0 篇；现在按空白/标点切词，命中 = 所有词都出现在这篇里（单词与旧行为一致，整句连写是它的子集，所以旧结果只增不减），片段用共享的多词最优窗口（lib/keyword-window.js，前后各 30 字，词离得远给两段；锚不上取开头 26 字）] [注释时间 2026-11-09] */
-      const _kw = require("./lib/keyword-window");
-      const _terms = _kw.terms(_q);
-      const _hits = _terms.length ? all.filter(e => { const low = String(e.content || "").toLowerCase(); return _terms.every(t => low.indexOf(t) >= 0); }) : [];
-      const _picked = _hits.slice(-_limit);
-      const _snip = (text) => _kw.snippet(text, _q, { head: 26 });
-      return reply.send({
-        total: _hits.length,
-        returned: _picked.length,
-        entries: _picked.map(e => {
-          const _m = String(e.content || "").match(/^##\s*(\d{4}-\d{2}-\d{2})/);
-          return { id: e.id, date: _m ? _m[1] : String(e.created_at || "").slice(0, 10), snippet: _snip(e.content) };
-        }),
-        message: "关键词「" + _q + "」共命中 " + _hits.length + " 篇，返回最近 " + _picked.length + " 篇（每条为 id+日期+片段）；要看哪篇全文，带 id 再调一次",
-      });
-    }
-    const date = String(req.query.date || "").trim();
-    if (date) {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return reply.code(400).send({ error: "date 格式应为 YYYY-MM-DD" });
-      const day = all.filter(e => {
-        const p = getDatePartsInTimeZone(new Date(e.created_at), TIME_ZONE);
-        return `${p.year}-${p.month}-${p.day}` === date;
-      });
-      if (!day.length) return reply.code(404).send({ error: "没有 " + date + " 的日记" });
-      return reply.send({ date, content: day.map(e => String(e.content).trim()).join("\n\n"), entries: day.map(e => ({ id: e.id, content: String(e.content).trim() })) });
-    }
-    let count = 1;
-    try { count = Math.max(1, Math.min(Number(req.query.count) || 1, 30)); } catch (e) { /* client/stream cleanup */ }
-    const picked = all.slice(-count);
-    return reply.send({
-      entries: picked.map(e => ({ id: e.id, content: String(e.content).trim() })),
-      count: picked.length,
-      message: "共 " + all.length + " 篇日记，返回最近 " + picked.length + " 篇；带 date=YYYY-MM-DD 可看某天",
-    });
-  } catch (err) {
-    console.error("[internal/diary/view] 读日记失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
-});
 
 /* [位置:server.js·/internal/diary/delete、/internal/paper/delete] [AI 的日记 / 笔记本工具删除] [10-24 需求 54：lovediary / notebook 加 action=delete；删之前把整份数据备份到 data/backups/tool-delete/<时间戳>/；日记只在 data/diary.json（AI 自己的日记和信封）里删，她的碎碎念是另一份存储，碰不到；笔记本沿用 papers 的删除（整篇先进 papers-history.json 再删，目录笔记不能删），注意笔记本里没有记「谁写的」，AI 能删任何一篇普通笔记；鉴权同其它 /internal 接口] [注释时间 2026-10-24] */
 function backupBeforeToolDelete(tag, files) {
@@ -7602,483 +3828,51 @@ function backupBeforeToolDelete(tag, files) {
   files.forEach(function (fp) { try { if (fs.existsSync(fp)) fs.copyFileSync(fp, path.join(dir, path.basename(fp))); } catch (e) { console.warn("[tool-delete] 备份失败 " + fp + ": " + e.message); throw e; } });
   return dir;
 }
-app.post("/internal/diary/delete", async (req, reply) => {
-  try {
-    const id = Number((req.body || {}).id);
-    if (!Number.isInteger(id) || id < 1) return reply.code(400).send({ error: "id 必填（取自 list 返回的 id）" });
-    const e = diaryStore.getEntry(__dirname, id);
-    if (!e) return reply.code(404).send({ error: "没有这一条日记：id=" + id });
-    const dir = backupBeforeToolDelete("diary-" + id, [diaryStore.storePath(__dirname)]);
-    const st = diaryStore.loadStore(__dirname);
-    st.entries = st.entries.filter(x => Number(x.id) !== id);
-    diaryStore.saveStore(__dirname, st);
-    console.warn("[tool-delete] AI 删除日记 id=" + id + " kind=" + (e.kind || "diary") + " 备份=" + dir);
-    reply.send({ success: true, id, kind: e.kind === "letter" ? "letter" : "diary", preview: String(e.content || "").trim().replace(/\s+/g, " ").slice(0, 40), backup: dir });
-  } catch (err) {
-    console.error("[internal/diary/delete] 失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
-});
-/* [位置:server.js·/internal/diary/context-hide] [按日记 id 移出或恢复上下文固定展示] [仅更新 context_hidden 字段：移出后 Earlier Days 与时间线上下文均不再注入该日记，但 lovediary 检索与读取仍可查到] [注释时间 2026-11-24] */
-app.post("/internal/diary/context-hide", async (req, reply) => {
-  try {
-    const body = req.body || {};
-    const id = Number(body.id);
-    if (!Number.isInteger(id) || id < 1) return reply.code(400).send({ error: "id 必填（取自上下文或 list 返回的日记 id）" });
-    const e = diaryStore.getEntry(__dirname, id);
-    if (!e) return reply.code(404).send({ error: "没有这一条日记：id=" + id });
-    const wantHidden = body.hidden !== false;
-    diaryStore.updateEntry(__dirname, e.id, { context_hidden: wantHidden });
-    _diaryCtxHiddenCache.mtimeMs = -1;
-    try {
-      if (e.session) require("./context/context-snapshot-v2").markStale(__dirname, e.session, "diary-context-hide");
-    } catch (_) {}
-    console.log("[diary] 上下文展示状态更新 id=" + e.id + " context_hidden=" + wantHidden);
-    reply.send({ success: true, id: e.id, context_hidden: wantHidden });
-  } catch (err) {
-    console.error("[internal/diary/context-hide] 失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
-});
-app.post("/internal/paper/delete", async (req, reply) => {
-  try {
-    const nbBase = _paperNbBase(req);
-    if (!nbBase) return reply.code(400).send({ error: "当前会话未绑定笔记本" });
-    const id = Number((req.body || {}).id);
-    if (!Number.isInteger(id) || id < 1) return reply.code(400).send({ error: "id 必填（取自 list 返回的 id）" });
-    const paperStore = require("./lib/paper-store");
-    const e = paperStore.getEntry(nbBase, id);
-    if (!e) return reply.code(404).send({ error: "没有这一篇：id=" + id });
-    if (e.is_index) return reply.code(400).send({ error: "笔记本目录由系统维护，不能删" });
-    const dir = backupBeforeToolDelete("paper-" + id, [paperStore.storePath(nbBase), paperStore.historyPath(nbBase)]);
-    const papers = require("./lib/papers");
-    const r = papers.withBaseDir(nbBase, () => papers.portalDelete(id));
-    if (!r || !r.ok) return reply.code(400).send({ error: (r && r.error) || "删除失败" });
-    console.warn("[tool-delete] AI 删除笔记 id=" + id + " 标题=" + (e.title || "") + " 备份=" + dir);
-    reply.send({ success: true, id, title: e.title || "", backup: dir });
-  } catch (err) {
-    console.error("[internal/paper/delete] 失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
+
+require("./routes/papers-internal")(app, {
+  baseDir: __dirname,
+  backupBeforeToolDelete,
+  xieDiaryAuth,
 });
 
-app.get("/xie-diary/api/list", { preHandler: xieDiaryAuth }, async (req, reply) => {
-  try {
-    // 2026-10-03：日记改 data/diary.json，按 id 点名；list 回 id/session/hidden/created_at/content/vc
-    const entries = diaryStore.listEntries(__dirname).slice().sort((a, b) => b.id - a.id).map(e => ({
-      id: e.id, session: e.session, hidden: e.hidden, pin: e.pin === true, created_at: e.created_at,
-      kind: e.kind === "letter" ? "letter" : "diary", title: e.title || "",
-      content: e.content, vc: countDiaryVersions(e.id)
-    }));
-    reply.send({ entries });
-  } catch (err) {
-    console.error("[xie-diary] 门户列表失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
+require("./routes/diary-internal")(app, {
+  baseDir: __dirname,
+  diaryLib,
+  diaryStore,
+  onDiaryToolWritten,
+  getDatePartsInTimeZone,
+  TIME_ZONE,
+  backupBeforeToolDelete,
+  invalidateDiaryLetterKeepCache: () => { _diaryLetterKeepCache.mtimeMs = -1; },
 });
 
-// 小世界门户：切换某篇日记隐藏状态（2026-09-19 批6 D1）。与 /xie-diary/api/list 同级公开；
-// 与已删的管理台 /admin/diary/hide（2026-09-20 清理）曾操作同一份 data/diary_hidden.json，语义=不参与跨窗口注入、可恢复。
-app.post("/xie-diary/api/hide", { preHandler: xieDiaryAuth }, async (req, reply) => {
-  try {
-    const body = req.body || {};
-    const e = diaryStore.getEntry(__dirname, body.id);
-    if (!e) return reply.code(404).send({ error: "日记不存在：id=" + body.id });
-    const wantHidden = body.hidden !== false;
-    diaryStore.updateEntry(__dirname, e.id, { hidden: wantHidden });
-    reply.send({ success: true, id: e.id, hidden: wantHidden });
-  } catch (err) {
-    console.error("[xie-diary] 切换隐藏失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
+require("./routes/xie-diary")(app, {
+  xieDiaryAuth,
+  baseDir: __dirname,
+  diaryLib,
+  diaryStore,
+  readCrossInjectConfig,
+  getDatePartsInTimeZone,
+  TIME_ZONE,
+  syncDiaryTimelineMessages,
+  diaryBodyOnly,
+  invalidateDiaryLetterKeepCache: () => { _diaryLetterKeepCache.mtimeMs = -1; },
 });
 
-// 小世界门户：置顶/取消置顶某篇日记（1010-13）。置顶日记在跨窗口注入（Earlier Days）固定排最前、占份数；
-// 置顶上限 = cross_inject_diary_count（管理台跨窗口注入日记条数）。与 list/hide 同级公开。
-app.post("/xie-diary/api/pin", { preHandler: xieDiaryAuth }, async (req, reply) => {
-  try {
-    const body = req.body || {};
-    const e = diaryStore.getEntry(__dirname, body.id);
-    if (!e) return reply.code(404).send({ error: "日记不存在：id=" + body.id });
-    const wantPin = body.pin === true;
-    if (wantPin) {
-      const limit = Math.max(1, Number(readCrossInjectConfig().cross_inject_diary_count) || 3);
-      const curPinned = diaryStore.listEntries(__dirname).filter(x => x.pin === true).length;
-      if (!e.pin && curPinned >= limit) {
-        return reply.code(400).send({ error: "置顶已满（最多 " + limit + " 条），先取消一条再置顶" });
-      }
-    }
-    diaryStore.updateEntry(__dirname, e.id, { pin: wantPin });
-    const after = diaryStore.listEntries(__dirname).filter(x => x.pin === true).length;
-    reply.send({ success: true, id: e.id, pin: wantPin, pinned_count: after, limit: Math.max(1, Number(readCrossInjectConfig().cross_inject_diary_count) || 3) });
-  } catch (err) {
-    console.error("[xie-diary] 切换置顶失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-// ========================
-// 门户日记历史版本（2026-10-02；2026-10-03 改按日记 id 归档）
-// 编辑保存前把整份旧内容另存一份 → 编辑不再是不可逆覆盖。
-// 存 data/diary_versions/d<id>/v<ISO>.md：刻意不放在 diary 下，
-// 不会被跨窗口注入扫到（文件名也不匹配日记正则，双保险）。
-// ========================
-const DIARY_VERSIONS_DIR = path.join(__dirname, "data", "diary_versions");
-const DIARY_VERSION_MAX = 50;   // 每篇最多留 50 份，超出删最旧
-function diaryVersionDir(id) { return path.join(DIARY_VERSIONS_DIR, "d" + id); }
-function saveDiaryVersion(id, content) {
-  const dir = diaryVersionDir(id);
-  fs.mkdirSync(dir, { recursive: true });
-  const name = "v" + new Date().toISOString().replace(/[:.]/g, "-") + ".md";
-  fs.writeFileSync(path.join(dir, name), String(content == null ? "" : content), "utf-8");
-  try {   // 超出上限删最旧
-    const all = fs.readdirSync(dir).filter(n => /^v.+\.md$/.test(n)).sort();
-    for (let i = 0; i < all.length - DIARY_VERSION_MAX; i++) fs.unlinkSync(path.join(dir, all[i]));
-  } catch (e) { console.warn('[server.js:6846] cleanup failed:', e.message); }
-  return name;
-}
-function listDiaryVersions(id) {
-  const dir = diaryVersionDir(id);
-  let names = [];
-  try { names = fs.readdirSync(dir).filter(n => /^v.+\.md$/.test(n)); } catch (e) { return []; }
-  const pad = (x) => String(x).padStart(2, "0");
-  return names.sort().reverse().map((n) => {
-    let time = n.slice(1, -3), chars = 0;
-    try {
-      const st = fs.statSync(path.join(dir, n));
-      const d = new Date(st.mtimeMs);
-      time = d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " "
-           + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
-    } catch (e) { console.error('[server.js:6861]', e.message || e); }
-    try { chars = fs.readFileSync(path.join(dir, n), "utf-8").length; } catch (e) { console.error('[server.js:6862]', e.message || e); }
-    return { ts: n, time, chars };
-  });
-}
-function countDiaryVersions(id) {
-  try { return fs.readdirSync(diaryVersionDir(id)).filter(n => /^v.+\.md$/.test(n)).length; } catch (e) { return 0; }
-}
-function findDiaryVersion(id, ts) {
-  const n = String(ts || "");
-  if (!/^v[A-Za-z0-9_.:-]+\.md$/.test(n)) return null;    // 防目录穿越
-  const dir = diaryVersionDir(id);
-  const full = path.join(dir, n);
-  if (full !== dir && !full.startsWith(dir + path.sep)) return null;
-  return fs.existsSync(full) ? { full, name: n } : null;
-}
-// 门户：编辑日记（2026-09-20；2026-10-03 改 id + 只提交正文，头行按 created_at 保持）。
-app.post("/xie-diary/api/update", { preHandler: xieDiaryAuth }, async (req, reply) => {
-  try {
-    const body = req.body || {};
-    const e = diaryStore.getEntry(__dirname, body.id);
-    if (!e) return reply.code(404).send({ error: "日记不存在：id=" + body.id });
-    const newText = String(body.text === undefined ? "" : body.text).trim();
-    if (!newText) return reply.code(400).send({ error: "正文不能为空" });
-    // 落盘前把整份旧内容另存为历史版本（编辑不再是不可逆覆盖）
-    try { saveDiaryVersion(e.id, e.content); }
-    catch (ve) { console.error("[xie-diary] 保存历史版本失败:", ve.message); }
-    // 头行保持 created_at 的本地时间（与原格式一致），正文替换
-    const p = getDatePartsInTimeZone(new Date(e.created_at), TIME_ZONE);
-    const newContent = `## ${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}\n\n${newText}\n`;
-    diaryStore.updateEntry(__dirname, e.id, { content: newContent });
-    // 2026-10-19：按 diary_id 外键同步时间线（syncedEvents 字段保留 = 同步条数，旧前端字段兼容）
-    const sync = syncDiaryTimelineMessages(e.session, e.id, diaryLib.wrapDiaryTag(newText, e.created_at));
-    reply.send({ success: true, id: e.id, syncedEvents: sync.patched, timelineMissing: sync.missing, chars: newContent.length });
-  } catch (err) {
-    console.error("[xie-diary] 编辑日记失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-// 门户：某篇日记的历史版本列表（2026-10-02；2026-10-03 改 id）。只回时间与字数，不回正文。
-app.get("/xie-diary/api/versions", { preHandler: xieDiaryAuth }, async (req, reply) => {
-  try {
-    const e = diaryStore.getEntry(__dirname, req.query.id);
-    if (!e) return reply.code(404).send({ error: "日记不存在：id=" + req.query.id });
-    reply.send({ versions: listDiaryVersions(e.id) });
-  } catch (err) {
-    console.error("[xie-diary] 版本列表失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
-});
-// 门户：某个历史版本的正文（点「查看」时才取，避免列表一次拉几十份全文）
-app.get("/xie-diary/api/version", { preHandler: xieDiaryAuth }, async (req, reply) => {
-  try {
-    const e = diaryStore.getEntry(__dirname, req.query.id);
-    if (!e) return reply.code(404).send({ error: "日记不存在：id=" + req.query.id });
-    const v = findDiaryVersion(e.id, req.query.ts);
-    if (!v) return reply.code(404).send({ error: "历史版本不存在" });
-    reply.send({ content: fs.readFileSync(v.full, "utf-8") });
-  } catch (err) {
-    console.error("[xie-diary] 版本正文失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
-});
-// 门户：把某篇日记恢复到指定历史版本（2026-10-02；2026-10-03 改 id）。
-// 恢复前先把「当前内容」存为一个新版本 —— 恢复本身也可逆，永不丢内容。
-app.post("/xie-diary/api/restore", { preHandler: xieDiaryAuth }, async (req, reply) => {
-  try {
-    const body = req.body || {};
-    const e = diaryStore.getEntry(__dirname, body.id);
-    if (!e) return reply.code(404).send({ error: "日记不存在：id=" + body.id });
-    const v = findDiaryVersion(e.id, body.ts);
-    if (!v) return reply.code(404).send({ error: "历史版本不存在" });
-    saveDiaryVersion(e.id, e.content);
-    const old = fs.readFileSync(v.full, "utf-8");
-    diaryStore.updateEntry(__dirname, e.id, { content: old });
-    // 2026-10-19：按 diary_id 外键同步时间线（恢复的正文剥掉「## 时间」头行后重包裹）
-    const sync = syncDiaryTimelineMessages(e.session, e.id, diaryLib.wrapDiaryTag(diaryBodyOnly(old), e.created_at));
-    reply.send({ success: true, id: e.id, chars: old.length, syncedEvents: sync.patched, timelineMissing: sync.missing });
-  } catch (err) {
-    console.error("[xie-diary] 恢复历史版本失败:", err);
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-// 移动端管理页面
-app.get("/admin/mobile", { preHandler: mobileAuth }, async (req, reply) => {
-  const fss = require("fs");
-  const pathh = require("path");
-  const template = fss.readFileSync(pathh.join(__dirname, "admin", "admin-mobile.html"), "utf-8");
-  reply.type("text/html").header("Cache-Control", "no-store, no-cache, must-revalidate").header("Pragma", "no-cache").send(template);
-});
-app.get("/admin/mobile.css", async (req, reply) => {
-  reply.type("text/css").header("Cache-Control", "no-store, no-cache, must-revalidate").send(require("fs").readFileSync(path.join(__dirname, "admin", "admin-mobile.css"), "utf-8"));
-});
-app.get("/admin/mobile.js", async (req, reply) => {
-  reply.type("application/javascript").header("Cache-Control", "no-store, no-cache, must-revalidate").send(require("fs").readFileSync(path.join(__dirname, "admin", "admin-mobile.js"), "utf-8"));
-});
 
 // ========================
 // 日志与上下文查看 API
 // ========================
 
-// 获取唤醒提示词（wake_prompt.txt 当前内容）
-app.get("/admin/logs/wake-prompt", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const promptPath = path.join(__dirname, "config", "wake_prompt.txt");
-    reply.send({ text: fs.readFileSync(promptPath, "utf-8") });
-  } catch (err) {
-    reply.send({ text: "", error: err.message });
-  }
-});
-
-// 保存唤醒提示词
-app.post("/admin/logs/wake-prompt", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const text = String((req.body && req.body.text) || "").trim();
-    if (!text) return reply.code(400).send({ error: "内容不能为空" });
-    atomicWriteFileSync(path.join(__dirname, "config", "wake_prompt.txt"), text + "\n");
-    reply.send({ ok: true });
-  } catch (err) {
-    reply.code(500).send({ error: err.message });
-  }
-});
-
-
-
-// 1005 补回：永久注入上下文（pinned memories）CRUD
-// [位置:server.js·/admin/logs/pinned*] [永久上下文按 preset_id 隔离读写] [11-28：取消全局默认 data/pinned.json，仅按 preset_id 读写独立文件] [注释时间 2026-11-28]
-function _pinnedPresetId(req) {
-  const q = (req.query && req.query.preset_id) || (req.body && req.body.preset_id) || "";
-  return String(q || "").trim();
-}
-app.get("/admin/logs/pinned/counts", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const presetPinned = require("./lib/preset-pinned");
-    reply.send({ ok: true, counts: presetPinned.counts(__dirname) });
-  } catch (err) { reply.code(500).send({ error: err.message }); }
-});
-app.post("/admin/logs/pinned/clone", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const presetPinned = require("./lib/preset-pinned");
-    const { from_preset_id, to_preset_id } = req.body || {};
-    const list = await presetPinned.clone(__dirname, from_preset_id, to_preset_id);
-    reply.send({ ok: true, count: list.length });
-  } catch (err) { reply.code(400).send({ error: err.message }); }
-});
-app.delete("/admin/logs/pinned/scope/:preset_id", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const presetPinned = require("./lib/preset-pinned");
-    const ok = await presetPinned.removeScope(__dirname, req.params.preset_id);
-    reply.send({ ok });
-  } catch (err) { reply.code(500).send({ error: err.message }); }
-});
-app.get("/admin/logs/pinned", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const pid = _pinnedPresetId(req);
-    if (!pid) return reply.send({ list: [] });
-    const presetPinned = require("./lib/preset-pinned");
-    return reply.send({ list: presetPinned.list(__dirname, pid), preset_id: pid });
-  } catch (err) { reply.code(500).send({ error: err.message }); }
-});
-app.post("/admin/logs/pinned", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const { title, content, order } = req.body || {};
-    const pid = _pinnedPresetId(req);
-    if (!pid) return reply.code(400).send({ error: "请先选择一个预设（全局默认永久上下文已取消）" });
-    const presetPinned = require("./lib/preset-pinned");
-    const mem = await presetPinned.add(__dirname, pid, { title, content, order });
-    return reply.send({ success: true, memory: mem });
-  } catch (err) { reply.code(500).send({ error: err.message }); }
-});
-app.put("/admin/logs/pinned/:id", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const { title, content, order } = req.body || {};
-    const updates = {};
-    if (title !== undefined) updates.title = title;
-    if (content !== undefined) updates.content = content;
-    if (order !== undefined) updates.order = order;
-    const pid = _pinnedPresetId(req);
-    if (!pid) return reply.code(400).send({ error: "请先选择一个预设（全局默认永久上下文已取消）" });
-    const presetPinned = require("./lib/preset-pinned");
-    const mem = await presetPinned.update(__dirname, pid, req.params.id, updates);
-    if (!mem) return reply.code(404).send({ error: "not found" });
-    return reply.send({ success: true, memory: mem });
-  } catch (err) { reply.code(500).send({ error: err.message }); }
-});
-app.post("/admin/logs/pinned/reorder", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const ids = (req.body || {}).ids;
-    const pid = _pinnedPresetId(req);
-    if (!pid) return reply.code(400).send({ error: "请先选择一个预设（全局默认永久上下文已取消）" });
-    const presetPinned = require("./lib/preset-pinned");
-    const list = await presetPinned.reorder(__dirname, pid, ids);
-    if (!list) return reply.code(400).send({ error: "无效的排序数据" });
-    return reply.send({ success: true, list });
-  } catch (err) { reply.code(500).send({ error: err.message }); }
-});
-app.delete("/admin/logs/pinned/:id", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const pid = _pinnedPresetId(req);
-    if (!pid) return reply.code(400).send({ error: "请先选择一个预设（全局默认永久上下文已取消）" });
-    const presetPinned = require("./lib/preset-pinned");
-    const ok = await presetPinned.remove(__dirname, pid, req.params.id);
-    return reply.send({ ok });
-  } catch (err) { reply.code(500).send({ error: err.message }); }
-});
-
-// 1005 补回：最后一次发给 LLM 的完整上下文
-app.get("/admin/logs/context", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    // 1021：带 session_id 时只返回该会话自己最近一次真正发出去的请求；没有就如实返回空，不回退到全局那份
-    const _qSid = String((req.query || {}).session_id || "").trim();
-    if (_qSid) {
-      const cap = readLastLLMOfSession(_qSid);
-      if (!cap) { reply.send({ messages: [], total: 0, captureTime: null, session_id: _qSid }); return; }
-      const ms = cap.messages.map(m => {
-        if (m.role === "_divider") return { role: "_divider", content: m.content };
-        return { role: m.role, content: m.content, images: m.images, attachments: m.attachments, tool_calls: m.tool_calls, tool_call_id: m.tool_call_id,
-          reasoning_content: m.reasoning_content || undefined, thinking_blocks: m.thinking_blocks || undefined, anthropic_content_blocks: m.anthropic_content_blocks || undefined };
-      });
-      // 2026-10-23 需求 50：把该会话快照里的工具定义一并带回，小手机「当前请求上下文」多一行「工具定义」
-      //（上游实报的 token 含工具定义，只数 messages 就对不上）。没有快照就不带。
-      // 10-29 #46：优先读会话存档文件里实际发出的 tools（setLastLLMCapture 第 4 参带来的，10-29 起才有）；
-      // 旧存档没有这个字段时回落快照（历史快照的 tools 自 1026 解冻后恒为 null，等于没有）。
-      let _tn = 0, _tt = "";
-      if (Array.isArray(cap.tools) && cap.tools.length) { _tn = cap.tools.length; _tt = JSON.stringify(cap.tools); }
-      else try {
-        const _sf = lastLLMSessionFile(_qSid);
-        const _snap = _sf && JSON.parse(fs.readFileSync(path.join(__dirname, "data", "session_ctx_snapshots_v2", path.basename(_sf)), "utf8"));
-        if (_snap && Array.isArray(_snap.tools) && _snap.tools.length) { _tn = _snap.tools.length; _tt = JSON.stringify(_snap.tools); }
-      } catch (e) { /* 没有快照就不带 */ }
-      reply.send({ messages: ms, total: ms.length, captureTime: cap.captureTime || null, session_id: _qSid, tools_n: _tn, tools_text: _tt });
-      return;
-    }
-    if (!lastLLMMessages) { reply.send({ messages: [], total: 0, captureTime: null }); return; }
-    const messages = lastLLMMessages.map(m => {
-      if (m.role === "_divider") return { role: "_divider", content: m.content };
-      return { role: m.role, content: m.content, images: m.images, attachments: m.attachments, tool_calls: m.tool_calls, tool_call_id: m.tool_call_id,
-        reasoning_content: m.reasoning_content || undefined, thinking_blocks: m.thinking_blocks || undefined, anthropic_content_blocks: m.anthropic_content_blocks || undefined };
-    });
-    if (lastLLMCaptureTime && lastLLMCaptureTime !== lastLoggedContextCaptureTime) {
-      lastLoggedContextCaptureTime = lastLLMCaptureTime;
-      try {
-        require("./lib/llm_log").record("activity_last_request", {
-          url: "/admin/logs/context",
-          request: JSON.stringify({ captureTime: lastLLMCaptureTime }),
-          response: JSON.stringify({ messages, total: messages.length, captureTime: lastLLMCaptureTime }),
-          meta: { captureTime: lastLLMCaptureTime }
-        });
-      } catch (e) { /* 诊断日志不影响管理台读取上下文 */ }
-    }
-    reply.send({ messages, total: messages.length, captureTime: lastLLMCaptureTime });
-  } catch (err) { reply.code(500).send({ error: err.message }); }
-});
-// 1005 补回：标星列表（含 in_context 标记）
-app.get("/admin/context-compaction/marked-list", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const res = contextReplacements.listMarked();
-    try {
-      const norm = function (s) { return String(s || "").toLowerCase().replace(/\s+/g, ""); };
-      let captureText = "";
-      if (Array.isArray(lastLLMMessages)) {
-        captureText = lastLLMMessages.map(function (m) {
-          const c = m && m.content;
-          if (typeof c === "string") return c;
-          if (Array.isArray(c)) return c.map(function (p) { return (p && typeof p.text === "string") ? p.text : ""; }).join("");
-          return "";
-        }).join("\n");
-        captureText = norm(captureText);
-      }
-      if (captureText) {
-        (res.results || []).forEach(function (r) {
-          const full = norm(r.content);
-          if (!full) { r.in_context = false; return; }
-          const probe = full.length > 100 ? full.slice(0, 100) : full;
-          r.in_context = captureText.indexOf(probe) >= 0;
-        });
-      } else {
-        (res.results || []).forEach(function (r) { r.in_context = false; });
-      }
-    } catch (e) {
-      (res.results || []).forEach(function (r) { if (r.in_context === undefined) r.in_context = false; });
-    }
-    reply.send(res);
-  } catch (err) { reply.code(500).send({ error: err.message }); }
-});
-app.post("/admin/context-compaction/marked/update", { preHandler: basicAuth }, async (req, reply) => {
-  const body = req.body || {};
-  const key = String(body.key || "").trim();
-  const content = String(body.content || "").trim();
-  if (!key) return reply.code(400).send({ error: "key 无效" });
-  if (!content) return reply.code(400).send({ error: "正文内容不能为空" });
-  try {
-    const r = contextReplacements.updateMark(key, { content: content });
-    if (!r.ok) return reply.code(400).send({ error: r.error || "更新失败" });
-    reply.send({ ok: true, content: r.content });
-  } catch (err) { reply.code(500).send({ error: err.message }); }
-});
-
-// 1005 补回：唤醒日志
-app.get("/admin/logs/wake-up", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const lines = parseInt(req.query.lines) || 200;
-    const logPath = process.env.WAKE_UP_LOG_PATH || require("path").join(PROJECT_ROOT, "data", "gateway-out.log");
-    try {
-      let raw = "";
-      try {
-        const st = fs.statSync(logPath);
-        const readBytes = Math.min(st.size, 3 * 1024 * 1024);
-        const buf = Buffer.alloc(readBytes);
-        const fd = fs.openSync(logPath, "r");
-        try { fs.readSync(fd, buf, 0, readBytes, st.size - readBytes); } finally { fs.closeSync(fd); }
-        raw = buf.toString("utf-8");
-        if (readBytes < st.size) raw = raw.slice(raw.indexOf("\n") + 1);
-      } catch (e) {
-        raw = fs.readFileSync(logPath, "utf-8");
-      }
-      const allLines = raw.split("\n").filter(l => l.trim());
-      const KEEP = ["开始自动唤醒", "====", "[wake-scheduler]", "[wake-chat]", "[diary]"];
-      const DROP = ["块已落盘", "直连完成", "已设定定时唤醒", "唤醒周期已重置",
-        "唤醒调度器已在 gateway 内启动", "wake_completion_forward", "Wake Result",
-        "[tag-parser]", "[wake-event]"];
-      const filtered = allLines.filter(l => KEEP.some(k => l.includes(k)) && !DROP.some(k => l.includes(k)));
-      const tailLines = filtered.slice(-lines);
-      reply.send({ lines: tailLines, total: filtered.length });
-    } catch {
-      reply.send({ lines: [], total: 0, error: "日志文件不存在" });
-    }
-  } catch (err) { reply.code(500).send({ error: err.message }); }
+// 日志、永久上下文与唤醒提示词（12 条）：2026-12-01 批 5 拆到 routes/admin-logs.js
+require("./routes/admin-logs")(app, {
+  basicAuth,
+  baseDir: __dirname,
+  atomicWriteFileSync,
+  readLastLLMOfSession,
+  lastLLMSessionFile,
+  getLastLLMMessages: function () { return lastLLMMessages; },
+  getLastLLMCaptureTime: function () { return lastLLMCaptureTime; },
 });
 
 // 多模态 content 拆分：文字保留原文，图片/音频/文件只留标记，
@@ -8220,237 +4014,38 @@ async function sendPushNotification({ title, body, sessionId, channel } = {}) {
 }
 
 // 前端在聊天页切后台时，AI 回复结束后调这个接口弹 Bark 通知
-app.post("/v1/notify/reply-done", async (req, reply) => {
-  try {
-    const preview = String((req.body && req.body.preview) || "").trim();
-    if (!preview) return reply.send({ ok: false, reason: "empty" });
-    const sessionId = String((req.body && req.body.session_id) || "").trim() || "default";
-    // 2026-09-26 用户拍板：通知不显示标题行，preview 全文作为正文（title 置空）
-    const r = await sendPushNotification({ title: "", body: preview.slice(0, 200), sessionId, channel: "webpush" });
-    reply.send(r);
-  } catch (e) { reply.code(500).send({ error: e.message }); }
-});
-
-// iOS 桌面 PWA 系统通知（WebPush 通道）：VAPID 公钥下发 + 订阅上报
-// 鉴权走全局 /v1 hook（公网需 GATEWAY_API_KEY 或管理员登录态），与聊天页其他 /v1 接口同口径
-app.get("/v1/push/vapid-public-key", async (req, reply) => {
-  reply.send({ ok: true, publicKey: require("./lib/webpush").getPublicKey() });
-});
-app.post("/v1/push/subscribe", async (req, reply) => {
-  const body = req.body || {};
-  const r = require("./lib/webpush").upsertSubscription(body.session_id, body.subscription);
-  if (!r.ok) return reply.code(400).send(r);
-  reply.send(r);
-});
-
-
-
-
-// ======================== 聊天页设置云端同步 ========================
-// 把 chat.html 的前端设置（api_key / system_prompt / cfg）整体存到服务器，
-// 换浏览器输入同一 key 后自动拉取覆盖本地，保持一致。用 basicAuth（管理台会话 cookie 亦可）。
+// /v1/notify/reply-done 与 /v1/push/*（3 条）已于 2026-12-01 批 6a 并入 routes/push-events.js
+// 聊天页设置与小世界管理/免登分享（8 条）：2026-12-01 批 6a 拆到 routes/world-chat-settings.js（CHAT_SETTINGS_FILE 5260 行也用，留在此处注入）
 const CHAT_SETTINGS_FILE = path.join(__dirname, "config", "chat-settings.json");
-// 参数归属表：设置页(chat-settings.json.cfg)只该改「界面/聊天显示类」参数；凡属管理台专属的行为参数
-// （记忆池/跨窗口注入/容量提醒/上下文上限/历史分页等）一律拒绝从设置页接口写入与下发，杜绝"同名摆设"假开关。
-function consoleOwnedCfgKeys() {
-  const blocked = new Set([
-    // 容量提醒 / 上下文上限 / 历史分页：管理台唯一权威（设置页不显示假开关）
-    "capacity_remind_enabled", "capacity_remind_threshold", "context_limit", "history_limit",
-    "pagination", "history_pagination", "conversation_pagination", "max_history",
-    // 记忆池 / 跨窗口注入：由控制台 /config 与 /memory-pool/config 管理
-    "cross_inject_enabled", "cross_inject_diary", "cross_inject_diary_count", "cross_inject_diary_days",
-    "cross_inject_memory", "cross_inject_memory_per_category", "cross_inject_push",
-    "cross_inject_summary_days",
-    // 记忆解析 / 清理 / 去重（reparse_enabled/warm/max_chars/max_items 已于 0928 删除，无功能读取点）
-    "reparse_merge_max_chars",
-    "reparse_system_prompt", "reparse_user_prompt",
-    "clean_enabled", "clean_max_items", "clean_ref_dup_threshold", "clean_ref_threshold", "clean_ref_topk",
-    "clean_system_prompt", "clean_temperature", "clean_user_prompt",
-    "dedup_anchor_threshold", "dedup_cross_threshold", "dedup_threshold",
-    "retrieval_top_k", "decay_days", "auto_pin_retrieval_count"
-  ]);
-  // 2026-09-28：V1 记忆池删除，不再从 memory_pool_config.json 运行时并入拦截键
-  return blocked;
-}
-app.get("/admin/chat-settings", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    if (!fs.existsSync(CHAT_SETTINGS_FILE)) return reply.send({ ok: true, exists: false });
-    const data = JSON.parse(fs.readFileSync(CHAT_SETTINGS_FILE, "utf-8")) || {};
-    // api_key（GATEWAY key）不回明文：置空+api_key_set 布尔（2026-09-20 审查 P1-1 收尾）；
-    // PUT 端空值视为「未改动」保留现值，脱敏回写不会抹掉真 key
-    if (typeof data.api_key === "string") {
-      data.api_key_set = !!data.api_key.trim();
-      data.api_key = "";
-    }
-    if (data.cfg && typeof data.cfg === "object") {
-      const blocked = consoleOwnedCfgKeys();
-      const cleanCfg = {};
-      for (const k of Object.keys(data.cfg)) if (!blocked.has(k)) cleanCfg[k] = data.cfg[k];
-      data.cfg = cleanCfg;
-    }
-    reply.send({ ok: true, exists: true, data });
-  } catch (err) { reply.code(500).send({ error: err.message }); }
+require("./routes/world-chat-settings")(app, {
+  basicAuth,
+  baseDir: __dirname,
+  CHAT_SETTINGS_FILE,
+  writeJsonFileAtomic,
+  getSessionSecret,
 });
-app.put("/admin/chat-settings", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const body = (req.body && typeof req.body === "object") ? req.body : {};
-    // 以现文件为基合并（此前整份覆盖：PUT 不带 api_key/system_prompt 会把现值抹掉）；
-    // api_key 空串=未改动，保留现值（配合 GET 脱敏回写协议）
-    let clean = {};
-    try { if (fs.existsSync(CHAT_SETTINGS_FILE)) clean = JSON.parse(fs.readFileSync(CHAT_SETTINGS_FILE, "utf-8")) || {}; } catch (e) { clean = {}; }
-    if (!clean || typeof clean !== "object" || Array.isArray(clean)) clean = {};
-    if (typeof body.api_key === "string" && body.api_key.trim()) clean.api_key = body.api_key;
-    if (typeof body.system_prompt === "string") clean.system_prompt = body.system_prompt;
-    // 设置页只提交本次变化字段，按键合并到服务器权威配置；旧版 cfg 整包写入仍兼容，
-    // 但同样合并而不是整对象替换，避免旧浏览器/另一设备缺少新字段时把云端配置抹掉。
-    const cfgPatch = (body.cfg_patch && typeof body.cfg_patch === "object" && !Array.isArray(body.cfg_patch))
-      ? body.cfg_patch
-      : ((body.cfg && typeof body.cfg === "object" && !Array.isArray(body.cfg)) ? body.cfg : null);
-    if (cfgPatch) {
-      const blocked = consoleOwnedCfgKeys();
-      const cfg = (clean.cfg && typeof clean.cfg === "object" && !Array.isArray(clean.cfg)) ? { ...clean.cfg } : {};
-      for (const k of Object.keys(cfgPatch)) {
-        const v = cfgPatch[k];
-        // 背景图/透明度按主题独立存放；用 dotted patch 精确设置或删除一项，
-        // 避免一个设备改 warm 主题时覆盖另一设备刚改的 dark 主题。
-        const bgMatch = /^(bg_by_theme|bg_opacity_by_theme)\.([a-z0-9_-]+)$/.exec(k);
-        if (bgMatch) {
-          const mapKey = bgMatch[1], themeKey = bgMatch[2];
-          if (blocked.has(mapKey)) continue;
-          const map = (cfg[mapKey] && typeof cfg[mapKey] === "object" && !Array.isArray(cfg[mapKey])) ? { ...cfg[mapKey] } : {};
-          if (v === null || v === undefined || v === "") delete map[themeKey];
-          else map[themeKey] = v;
-          cfg[mapKey] = map;
-          continue;
-        }
-        if (blocked.has(k)) { console.warn("[chat-settings] 拦截管理台专属参数从设置页写入:", k); continue; }
-        cfg[k] = v;
-      }
-      clean.cfg = cfg;
-    }
-    const _prevTTGlobal = (function () { try { const _o = JSON.parse(fs.readFileSync(CHAT_SETTINGS_FILE, "utf-8")); return (_o && _o.cfg) ? _o.cfg.time_tag_to_ai : undefined; } catch (e) { return undefined; } })();
-    writeJsonFileAtomic(CHAT_SETTINGS_FILE, clean);
-    // 1025：全局时间缀开关变化 → 影响所有「跟随默认」会话的固化历史 → 清全部快照（下轮懒生成）
-    if (cfgPatch && Object.prototype.hasOwnProperty.call(cfgPatch, "time_tag_to_ai") && cfgPatch.time_tag_to_ai !== _prevTTGlobal) {
-      try {
-        const sv2 = require("./context/context-snapshot-v2");
-        const _dir = path.join(__dirname, "data", "session_ctx_snapshots_v2");
-        let _n = 0;
-        if (fs.existsSync(_dir)) {
-          for (const _f of fs.readdirSync(_dir)) {
-            if (!_f.endsWith(".json") || _f.startsWith(".stale-")) continue;
-            const _sid = _f.replace(/\.json$/, "");
-            try { sv2.deleteSnapshot(__dirname, _sid); sv2.clearStale(__dirname, _sid); _n++; } catch (e) {}
-          }
-        }
-        console.log("[chat-settings] time_tag_to_ai 全局开关变化，已清全部快照 " + _n + " 个（下轮懒生成）");
-      } catch (e) { console.warn("[chat-settings] 时间缀开关清快照失败:", e.message); }
-    }
-    reply.send({ ok: true, saved: true });
-  } catch (err) { reply.code(500).send({ error: err.message }); }
-});
-
-// [位置:server.js·/admin/world-pages] [小世界页面清单（只读）] [10-24：手机「我的 → 小世界」列出他用 world 工具摆的页面；实现见 lib/world-pages.js（注意：这是 AI 的 world 沙盒目录，和旧门户 workspace/index.html「小世界·月下」无关）] [注释时间 2026-10-24]
-app.get("/admin/world-pages", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const wp = require("./lib/world-pages");
-    const secret = getSessionSecret();
-    const pages = wp.list().map(p => ({ ...p, share: wp.buildShareUrl(secret, p.path) }));
-    reply.send({ ok: true, pages, sandboxShare: wp.buildSandboxShareUrl(secret) });
-  }
-  catch (err) { reply.code(500).send({ error: err.message }); }
-});
-
-// [位置:server.js·/admin/world-pages/upload] [小世界新建/上传文件] [2026-11-25：小世界右上角 + 上传 HTML 页面；2026-11-27改：改为编辑页直接粘贴新建，支持 {name, ext, content} 与旧 base64 {name, data}，允许 .html/.md/.txt/.json，HTML 落 <name>/index.html，其余落 <name><ext>]
-const WORLD_ALLOWED_EXT = new Set([".html", ".md", ".txt", ".json"]);
-app.post("/admin/world-pages/upload", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const { name, data, content, ext } = req.body || {};
-    const rawText = (typeof content === "string")
-      ? content
-      : (data ? Buffer.from(String(data).replace(/^data:[^;]+;base64,/, ""), "base64").toString("utf8") : "");
-    if (!name || !rawText.trim()) return reply.code(400).send({ ok: false, msg: "缺名字或内容" });
-    let e = String(ext || ".html").trim().toLowerCase();
-    if (!e.startsWith(".")) e = "." + e;
-    if (!WORLD_ALLOWED_EXT.has(e)) return reply.code(400).send({ ok: false, msg: "不支持的文件类型" });
-    const baseName = String(name).trim().replace(/\.(?:html?|md|txt|json)$/i, "");
-    const safe = baseName.replace(/[^\w\u4e00-\u9fa5.-]/g, "_").replace(/^\.+/, "").slice(0, 40);
-    if (!safe) return reply.code(400).send({ ok: false, msg: "名字无效" });
-    const root = path.join(__dirname, "little-world", "apps", "world");
-    await fs.promises.mkdir(root, { recursive: true });
-    if (e === ".html") {
-      const dir = path.join(root, safe);
-      await fs.promises.mkdir(dir, { recursive: true });
-      await fs.promises.writeFile(path.join(dir, "index.html"), rawText, "utf8");
-      return reply.send({ ok: true, path: safe + "/" });
-    }
-    const fname = safe + e;
-    await fs.promises.writeFile(path.join(root, fname), rawText, "utf8");
-    reply.send({ ok: true, path: fname });
-  } catch (err) { reply.code(500).send({ ok: false, msg: err.message }); }
-});
-
-// [位置:server.js·/admin/world-pages/delete] [小世界删除页面或文件] [2026-11-27：小世界列表长按气泡两段确认删除；仅允许删除 little-world/apps/world/ 下的目录型页面或单文件，防路径穿越与符号链接]
-app.post("/admin/world-pages/delete", { preHandler: basicAuth }, async (req, reply) => {
-  try {
-    const rawPath = String((req.body && req.body.path) || "").trim();
-    if (!rawPath) return reply.code(400).send({ ok: false, msg: "缺少目标路径" });
-    const norm = rawPath.replace(/^\/+/, "").replace(/\/+$/, "");
-    if (!norm || norm.includes("..") || norm.includes("\\") || norm.includes("\0") || norm.split("/").some(s => !s || s === "." || s.startsWith("."))) {
-      return reply.code(400).send({ ok: false, msg: "路径无效" });
-    }
-    const root = path.join(__dirname, "little-world", "apps", "world");
-    let realRoot;
-    try { realRoot = fs.realpathSync(root); } catch (_) { return reply.code(404).send({ ok: false, msg: "目录不存在" }); }
-    const target = path.resolve(realRoot, norm);
-    if (target === realRoot || !target.startsWith(realRoot + path.sep)) {
-      return reply.code(400).send({ ok: false, msg: "路径超出范围" });
-    }
-    let st;
-    try { st = fs.lstatSync(target); } catch (_) { return reply.code(404).send({ ok: false, msg: "文件不存在" }); }
-    if (st.isSymbolicLink()) return reply.code(400).send({ ok: false, msg: "不支持删除符号链接" });
-    const realTarget = fs.realpathSync(target);
-    if (realTarget === realRoot || !realTarget.startsWith(realRoot + path.sep)) {
-      return reply.code(400).send({ ok: false, msg: "路径超出范围" });
-    }
-    if (st.isDirectory()) {
-      await fs.promises.rm(realTarget, { recursive: true, force: false });
-    } else if (st.isFile()) {
-      if (path.basename(realTarget) === "index.html" && path.dirname(realTarget) === realRoot) {
-        return reply.code(400).send({ ok: false, msg: "不能删除入口文件" });
-      }
-      await fs.promises.unlink(realTarget);
-    } else {
-      return reply.code(400).send({ ok: false, msg: "不支持的文件类型" });
-    }
-    return reply.send({ ok: true, deleted: rawPath });
-  } catch (err) { reply.code(500).send({ ok: false, msg: err.message }); }
-});
-
-// [位置:server.js·/w/:key/* & /ws/:key/*] [小世界按页独立路径钥匙免登录访问] [11-26：经 nginx /heartbeat/ 反代直达网关，
-// 无需改 nginx.conf；每页用独立 HMAC 钥匙隔离，相对路径子资源（图片/PDF/CSS/JS）同前缀自动放行，跨页不可复用，并保留 CSP sandbox 隔离]
-function serveWorldShare(req, reply) {
-  const r = require("./lib/world-pages").resolveShareFile(getSessionSecret(), req.url);
-  if (r.status === 301) return reply.code(301).redirect(r.redirect);
-  if (r.status !== 200) {
-    return reply.code(r.status).type("text/plain; charset=utf-8").send(r.error || "Forbidden");
-  }
-  if (r.sandboxCsp) {
-    reply.header("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-popups allow-modals");
-  }
-  reply.header("X-Content-Type-Options", "nosniff");
-  reply.header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
-  reply.header("Content-Length", String(r.size));
-  reply.type(r.mime);
-  return reply.send(fs.createReadStream(r.file));
-}
-app.get("/w/:key/*", serveWorldShare);
-app.get("/ws/:key", serveWorldShare);
-app.get("/ws/:key/*", serveWorldShare);
 
 // ================= [位置:server.js·会话杂项接口] [会话改名/人设/归档/置顶/锁定唤醒/分支/当前会话 + 子智能体详情/状态/终止] [2026-11-03 server.js 拆分批 2：路由整段（原 8630-8891 行）已拆到 routes/session-misc.js，归档名单读写拆到 lib/session-archive.js，逻辑未改；SESSION_NAMES_FILE 别处也用（约 5354 行），定义留在这里] [注释时间 2026-11-03]
 // 会话改名映射跨设备同步（存 data/session-names.json）
 const SESSION_NAMES_FILE = path.join(__dirname, "data", "session-names.json");
+// 运维杂项管理路由（3 条：restart / alerts / backup/status）：2026-12-01 批 6a 拆到 routes/admin-ops.js
+require("./routes/admin-ops")(app, {
+  basicAuth,
+  baseDir: __dirname,
+  readRestartCommand,
+  readNeteaseSession,
+  fetchNeteaseAccount,
+  readJsonFileSafe,
+  SESSION_NAMES_FILE,
+  contextCompactor,
+  TIMELINE_FILE,
+  TIMELINE_DIR_NAME,
+  latestActualPromptTokens,
+  estimateAlertTokens,
+  upstreamAlert,
+  MANAGED_SERVICES,
+  runShellAsync,
+});
 require("./routes/session-misc")(app, { basicAuth, subagentRunner, writeJsonFileAtomic, sessionCfg, baseDir: __dirname, SESSION_NAMES_FILE, readSessionArchive, writeSessionArchive });
 
 // 唤醒原始日志（wake-up 独立进程的 pm2 日志尾读）：2026-09-15 进程退役后日志不再增长，

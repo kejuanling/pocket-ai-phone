@@ -1,21 +1,23 @@
 /* [位置:phone-drawer.css·整个文件] [极简主题全局布局样式] [聊天为根 + 左侧栏抽屉（我的/会话列表/设置）+ 极简设置页吸顶分类条；仅在 html.min-layout 下生效，不影响月夜玻璃与宽屏] [注释时间 2026-11-19] */
 
-/* [位置:phone-drawer.css·极简全局根底色与仰面天空锁屏] [极简布局锁屏使用专属仰面天空（顶部实色无缝融进状态栏），解锁后隐藏天空层；水纹/噪点与气泡垂面层在极简下隐藏] [2026-11-27] */
-html.min-layout,html.min-layout body{background-color:#f3f3f1}
+/* [位置:phone-drawer.css·极简全局根底色与仰面天空壁纸] [2026-12-01 解绑布局与锁屏壁纸：仰面天空样式改由 html[data-lockwall="sky"] 控制（小手机/极简布局均可选用）；极简布局仅在解锁后（ph-unlocked）强制隐藏壁纸层并恢复纸面底色] [2026-11-27；2026-12-01 改] */
+html.min-layout.ph-unlocked,html.min-layout.ph-unlocked body,html[data-lockwall="sky"],html[data-lockwall="sky"] body{background-color:#f3f3f1}
+html.min-layout.ph-unlocked.ph-dark,html.min-layout.ph-unlocked.ph-dark body,html[data-lockwall="sky"].ph-dark,html[data-lockwall="sky"].ph-dark body{background-color:#09090b}
 html.min-layout #home{visibility:hidden!important;pointer-events:none!important}
-html.min-layout #device{background:#f3f3f1!important}
-html.min-layout.ph-dark #device,html.min-layout #device[data-theme="dark"]{background:#09090b!important}
-html.min-layout #ripple,html.min-layout #grain,html.min-layout #waterc,html.min-layout.ph-unlocked #sky{display:none!important}
+html.min-layout.ph-unlocked #device,html[data-lockwall="sky"] #device{background:#f3f3f1!important}
+html.min-layout.ph-unlocked.ph-dark #device,html.min-layout.ph-unlocked #device[data-theme="dark"],html[data-lockwall="sky"].ph-dark #device,html[data-lockwall="sky"] #device[data-theme="dark"]{background:#09090b!important}
+html.min-layout.ph-unlocked #ripple,html.min-layout.ph-unlocked #grain,html.min-layout.ph-unlocked #waterc,html.min-layout.ph-unlocked #sky{display:none!important}
 .sk-mbg,.sk-mbg2,.sk-mrim,.sk-mfade{display:none}
-html.min-layout #sky .sk,html.min-layout #sky .sk-breath,html.min-layout #sky .sk-sun,html.min-layout #sky .sk-lcloud,html.min-layout #sky .sk-flash{display:none!important}
-html.min-layout #sky .sk-mbg,html.min-layout #sky .sk-mbg2,html.min-layout #sky .sk-mrim,html.min-layout #sky .sk-mfade{display:block;position:absolute;inset:0;pointer-events:none}
-html.min-layout #sky .sk-mbg,html.min-layout #sky .sk-mbg2{z-index:0}
-html.min-layout #sky .sk-mbg2{opacity:0;transition:opacity 3.2s ease-in-out;will-change:opacity}
-html.min-layout #sky.nofx .sk-mbg2{transition:none!important}
-html.min-layout #sky .sk-mrim{z-index:1;transition:opacity 2.6s ease}
-html.min-layout #sky .sk-lune{z-index:2;transition:transform 4.2s ease-in-out,opacity 3.2s ease-in-out}
-html.min-layout #sky #skyc{z-index:3}
-html.min-layout #sky .sk-mfade{z-index:4}
+html[data-lockwall="sky"] #ripple,html[data-lockwall="sky"] #grain,html[data-lockwall="sky"] #waterc{display:none!important}
+html[data-lockwall="sky"] #sky .sk,html[data-lockwall="sky"] #sky .sk-breath,html[data-lockwall="sky"] #sky .sk-sun,html[data-lockwall="sky"] #sky .sk-lcloud,html[data-lockwall="sky"] #sky .sk-flash{display:none!important}
+html[data-lockwall="sky"] #sky .sk-mbg,html[data-lockwall="sky"] #sky .sk-mbg2,html[data-lockwall="sky"] #sky .sk-mrim,html[data-lockwall="sky"] #sky .sk-mfade{display:block;position:absolute;inset:0;pointer-events:none}
+html[data-lockwall="sky"] #sky .sk-mbg,html[data-lockwall="sky"] #sky .sk-mbg2{z-index:0}
+html[data-lockwall="sky"] #sky .sk-mbg2{opacity:0;transition:opacity 3.2s ease-in-out;will-change:opacity}
+html[data-lockwall="sky"] #sky.nofx .sk-mbg2{transition:none!important}
+html[data-lockwall="sky"] #sky .sk-mrim{z-index:1;transition:opacity 2.6s ease}
+html[data-lockwall="sky"] #sky .sk-lune{z-index:2;transition:transform 4.2s ease-in-out,opacity 3.2s ease-in-out}
+html[data-lockwall="sky"] #sky #skyc{z-index:3}
+html[data-lockwall="sky"] #sky .sk-mfade{z-index:4}
 
 /* 根聊天页：铺满设备，无返回退场 */
 html.min-layout .win.tk-layer{z-index:20!important}
@@ -353,21 +355,43 @@ html.min-layout #device[data-theme="dark"] .win:not(.mn-cs-host):not(.mn-me-host
 html.min-layout .win.tk-layer{background:var(--tkbg,#f9f9f7)!important}
 html.min-layout #device[data-theme="dark"] .win.tk-layer{background:#09090b!important}
 
-/* [位置:phone-drawer.css·极简锁屏配色] [极简仰面天空锁屏文字与卡片：日间深墨蓝字+半透白卡适配中心晴蓝，夜间柔白字+深玻卡适配墨黑星穹] [2026-11-27] */
-html.min-layout #lock{
+/* [位置:phone-drawer.css·锁屏壁纸昼夜配色] [按所选锁屏壁纸（sea/sky）与外观明暗（ph-dark/data-theme）独立定色，不受整体布局或真实时间 data-night 错配干扰] [2026-11-27；2026-12-01 解绑为 data-lockwall] */
+html[data-lockwall="sky"]:not(.ph-dark) #device #lock{
   --ink:#1a2433;--ink2:rgba(24,32,46,.68);--ink3:rgba(24,32,46,.48);
   --clk:rgba(22,30,44,.88);--hb:rgba(26,36,51,.32);
   --acc:#1a2433;--acc2:#4e5c70;
   --glass:rgba(255,255,255,.62);--glass2:rgba(255,255,255,.78);--line:rgba(255,255,255,.78);
   --shadow:0 8px 24px rgba(30,48,78,.08);
 }
-html.min-layout.ph-dark #lock,
-html.min-layout #device[data-theme="dark"] #lock{
+html[data-lockwall="sky"].ph-dark #device #lock,
+html[data-lockwall="sky"] #device[data-theme="dark"] #lock{
   --ink:#e9e9e9;--ink2:rgba(233,233,233,.66);--ink3:rgba(233,233,233,.44);
   --clk:rgba(238,240,245,.92);--hb:rgba(233,233,233,.40);
   --acc:#e9e9e9;--acc2:#a8a8a8;
   --glass:rgba(255,255,255,.065);--glass2:rgba(255,255,255,.10);--line:rgba(255,255,255,.13);
   --shadow:none;
+}
+html[data-lockwall="sea"]:not(.ph-dark) #device #lock{
+  --ink:#2a3042;--ink2:rgba(42,48,66,.68);--ink3:rgba(42,48,66,.46);
+  --clk:rgba(36,44,66,.88);--hb:rgba(42,48,66,.40);
+  --acc:#7d9ccf;--acc2:#a9bfe6;
+  --glass:rgba(255,255,255,.36);--glass2:rgba(255,255,255,.55);--line:rgba(255,255,255,.75);
+  --shadow:0 10px 30px rgba(96,120,160,.16);
+}
+html[data-lockwall="sea"].ph-dark #device #lock,
+html[data-lockwall="sea"] #device[data-theme="dark"] #lock{
+  --ink:#eef1ff;--ink2:rgba(238,241,255,.76);--ink3:rgba(238,241,255,.50);
+  --clk:rgba(255,255,255,.94);--hb:rgba(255,255,255,.55);
+  --acc:#a9bfe6;--acc2:#cdd8fc;
+  --glass:rgba(255,255,255,.09);--glass2:rgba(255,255,255,.16);--line:rgba(255,255,255,.22);
+  --shadow:0 8px 28px rgba(8,12,40,.30);
+}
+html[data-lockwall="sky"] #device[data-theme="dark"] #home{
+  --ink:#eef1ff;--ink2:rgba(238,241,255,.76);--ink3:rgba(238,241,255,.5);
+  --glass:rgba(255,255,255,.09);--glass2:rgba(255,255,255,.16);--line:rgba(255,255,255,.22);
+  --lab:rgba(238,241,255,.88);--sqs:#e6ebff;--hw-ac:#cdd8fc;--hw-ac2:#bccaf6;
+  --pg:rgba(255,255,255,.28);--pgon:rgba(255,255,255,.8);--hb:rgba(255,255,255,.55);
+  --sh1:rgba(255,255,255,.16);--sh2:rgba(255,255,255,.04);
 }
 
 /* 4. 通用卡片、子页、底板、确认框、返回按钮：实色纸面 + 0.5px 细线，去毛玻璃与蓝光晕 */

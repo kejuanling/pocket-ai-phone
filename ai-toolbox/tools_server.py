@@ -166,8 +166,7 @@ def _attach_mcp_images(payload, img_paths, max_images=9):
     return {"__mcp_raw_result__": {"content": [{"type": "text", "text": text}] + img_blocks}}
 
 def tool_her_murmurs(args):
-    # 2026-10-16：默认只返回最近 1 条（原 5 条），可用 offset 翻页；接口返回本身就是从新到旧
-    # 2026-11-26：附带每条碎碎念的配图（MCP image 块，单次上限 9 张），支持看图模型直看 / 非看图模型自动转写
+    # [位置:tools_server.py·tool_her_murmurs] [碎碎念支持关键词筛选、总数与分页] [补 total/has_more 与可选 q 多词筛选，保留配图自动附带] [注释时间 2026-12-01]
     try:
         count = int(args.get("limit", args.get("count", 1)) or 1)
     except (TypeError, ValueError):
@@ -181,7 +180,24 @@ def tool_her_murmurs(args):
     data = api_get(f"{BASE_URL}:8777/diary/api/entries")
     if "_error" in data:
         return {"error": data["_error"]}
-    entries = data[offset:offset + count]
+    rows = data if isinstance(data, list) else []
+    q = str(args.get("q") or "").strip()
+    if q:
+        terms = [t.lower() for t in re.split(r"[\s,，、]+", q) if t.strip()]
+        filtered = []
+        for e in rows:
+            if not isinstance(e, dict):
+                continue
+            parts = [str(e.get("text") or "")]
+            for c in (e.get("comments") or []):
+                if isinstance(c, dict):
+                    parts.append(str(c.get("text") or ""))
+            hay = " ".join(parts).lower()
+            if all(t in hay for t in terms):
+                filtered.append(e)
+        rows = filtered
+    total = len(rows)
+    entries = rows[offset:offset + count]
     img_paths = []
     for e in entries:
         if isinstance(e, dict):
@@ -189,7 +205,8 @@ def tool_her_murmurs(args):
                 fp = _safe_local_img(_DIARY_IMG_DIR, u, "/diary/api/img/")
                 if fp:
                     img_paths.append(fp)
-    return _attach_mcp_images({"entries": entries}, img_paths, max_images=9)
+    payload = {"total": total, "has_more": (offset + len(entries)) < total, "entries": entries}
+    return _attach_mcp_images(payload, img_paths, max_images=9)
 # [位置:tools_server.py·her_murmurs 旧注册] [死代码清理] [2026-10-28 审查：这里注册的旧版 her_murmurs
 # 在下方 :355 被 merged 版（action=list/reply）覆盖，启动后从未生效；tool_her_murmurs 函数保留
 # （merged 的 list 分支仍调用它）] [清理时间 2026-10-28]
@@ -232,19 +249,29 @@ TOOLS["lovediary_add"] = {
 # ── 查看谢的日记（2026-09-16；2026-10-03 改走网关内部接口）──
 # 只返回正文（自带「## 时间」头 = 时间+正文），不再拼会话编号/文件路径；隐藏篇由网关字段过滤。
 def tool_lovediary_list(args):
-    # 1025 两段式检索：q+limit=按关键词搜（返回 id+date+片段，省上下文），id=看某篇全文；
-    # 都不带时保持原行为（date 某天 / count 最近 N 篇全文）。优先级：id > q > date > 默认。
+    # [位置:tools_server.py·tool_lovediary_list] [日记读/搜统一底层调用] [支持单篇 start_line/end_line/numbered 分段读与搜索 offset 分页] [注释时间 2026-12-01]
     qs = {}
     did = args.get("id")
     if did is not None and str(did).strip() != "":
         try: qs["id"] = int(did)
-        except Exception: return {"error": "id 应为数字（来自搜索结果或 list）"}
+        except Exception: return {"error": "id 应为数字（来自 diary_search 或 diary_read）"}
+        for k in ("start_line", "end_line"):
+            if args.get(k) not in (None, ""):
+                qs[k] = args.get(k)
+        if args.get("numbered") is True:
+            qs["numbered"] = "1"
     else:
         q = str(args.get("q") or "").strip()
         if q:
             qs["q"] = q
             try: qs["limit"] = max(1, min(int(args.get("limit", 10) or 10), 30))
             except Exception: qs["limit"] = 10
+            try:
+                off = max(0, int(args.get("offset", 0) or 0))
+                if off:
+                    qs["offset"] = off
+            except Exception:
+                pass
         else:
             date = (args.get("date") or "").strip()
             if date:
@@ -258,7 +285,6 @@ def tool_lovediary_list(args):
     data = api_get_key(url)
     if "_error" in data:
         return {"error": data["_error"]}
-    # [位置:tools_server.py·lovediary_list 出口] [批2：count 回显砍；默认分支从 message 抠出 total] [2026-10-28]
     if isinstance(data, dict):
         data.pop("count", None)
         if "total" in data:
@@ -268,6 +294,50 @@ def tool_lovediary_list(args):
             if _m:
                 data["total"] = int(_m.group(1))
     return data
+
+
+def tool_diary_read(args):
+    a = dict(args or {})
+    a.pop("q", None)
+    return tool_lovediary_list(a)
+
+
+def tool_diary_search(args):
+    q = str((args or {}).get("q") or "").strip()
+    if not q:
+        return {"error": "q 必填：搜索关键词（空格分隔多词全命中）"}
+    res = tool_lovediary_list({"q": q, "limit": (args or {}).get("limit", 10), "offset": (args or {}).get("offset", 0)})
+    if isinstance(res, dict) and "entries" in res:
+        res["items"] = res.pop("entries")
+    return res
+
+
+def tool_diary_edit(args):
+    # [位置:tools_server.py·tool_diary_edit] [按 id 局部替换或改写日记/信封] [转调 /internal/diary/edit，保留原 id 与时间戳] [注释时间 2026-12-01]
+    a = args or {}
+    try:
+        did = int(a.get("id"))
+    except (TypeError, ValueError):
+        return {"error": "id 必填（取自 diary_search 或 diary_read）"}
+    payload = {"id": did}
+    for k in ("old", "new", "content", "title"):
+        if a.get(k) is not None:
+            payload[k] = str(a.get(k))
+    if a.get("replace_all") is not None:
+        payload["replace_all"] = bool(a.get("replace_all"))
+    if not any(k in payload for k in ("old", "content", "title")):
+        return {"error": "至少提供 old+new、content 或 title 之一"}
+    data = api_post_key("%s:3000/internal/diary/edit" % BASE_URL, payload)
+    if "_error" in data:
+        return {"error": "修改日记失败: %s" % data["_error"]}
+    if not data.get("success"):
+        return {"error": "修改日记失败: %s" % data}
+    out = {"ok": True, "id": data.get("id", did)}
+    if data.get("title"):
+        out["title"] = data["title"]
+    if data.get("hits") is not None:
+        out["hits"] = data["hits"]
+    return out
 
 TOOLS["lovediary_list"] = {
     "description": "查看谢自己写过的陪伴日记。不带参数=返回最近 1 篇全文；带 q=关键词 搜索（返回 id+日期+片段，limit 控制条数默认 10 最大 30），看中哪篇再带 id 看全文；带 date=YYYY-MM-DD 返回那一天；带 count=N 返回最近 N 篇（默认 1，最大 30）。",
@@ -286,17 +356,16 @@ TOOLS["lovediary_list"] = {
 
 # ── 留纸（2026-09-12；2026-10-03 改走网关内部接口 data/papers.json）──
 def tool_notebook_add(args):
-    # 2026-10-22 批 B：AI 只写 标题 / 正文 / 一句话摘要 / 原因。分类取消；关键词（tags）只有用户能写，这里不收
+    # [位置:tools_server.py·tool_notebook_add] [AI 新建笔记去掉 reason 字段] [仅接收标题、正文、一句话摘要与文件夹，不再暴露原因字段] [注释时间 2026-11-29]
     content = (args.get("content") or "").strip()
     if not content:
         return {"error": "content 必填：要留纸的正文（故事/梦/随手创作等）"}
     title = (args.get("title") or "").strip()[:100]
     summary = " ".join(str(args.get("summary") or "").split())[:500]
-    reason = " ".join(str(args.get("reason") or "").split())[:200]
     folder = str(args.get("folder") or "").strip()   # 10-29：放进哪个文件夹（完整路径，不存在会自动建）
     session_id = str(args.get("session_id") or "").strip()
     data = api_post_key("%s:3000/internal/paper" % BASE_URL,
-                        {"content": content, "title": title, "summary": summary, "reason": reason,
+                        {"content": content, "title": title, "summary": summary,
                          "folder": folder or None, "session_id": session_id or None})
     if "_error" in data:
         return {"error": "AI 的笔记本保存失败: %s" % data["_error"]}
@@ -343,44 +412,46 @@ def tool_todo_add(args):
     return res
 
 # ── 5. 经期 ──
-def _period_predict():
-    """预计下次经期区间 (start, end)；口径与小手机月历 phone-cal.js fillPred 完全一致：
-    周期 = 相邻两次开始日间隔（18~45 天内的）的平均，没有就 28；
-    持续 = 每次经期天数（2~10 天内的）的平均，没有就 5；预计开始 = 最近一次开始 + 周期。
-    没有任何经期记录返回 None。只读，不返回依据（次数/距今天数）。"""
-    rows = api_get(f"{BASE_URL}:8777/monthly/api/periods")
+def _period_predict(rows=None):
+    """预计下次经期区间 (start, end) 及最近 3 次记录；口径与小手机月历 fillPred 一致。"""
+    if rows is None:
+        rows = api_get(f"{BASE_URL}:8777/monthly/api/periods")
     if not isinstance(rows, list):
-        return None
+        return None, []
     ds = []
     for r in rows:
         try:
-            # strptime 而非 fromisoformat：服务跑在系统 python3.6 上，没有 date.fromisoformat（3.7+）
             _d = lambda x: datetime.datetime.strptime(str(x)[:10], "%Y-%m-%d").date()
             ds.append((_d(r["start"]), _d(r.get("end") or r["start"])))
         except Exception:
             continue
     if not ds:
-        return None
+        return None, []
     ds.sort()
     gaps = [(ds[i][0] - ds[i - 1][0]).days for i in range(1, len(ds))]
     gaps = [g for g in gaps if 18 <= g <= 45]
     lens = [(e - s).days + 1 for s, e in ds]
     lens = [l for l in lens if 2 <= l <= 10]
-    cyc = int(sum(gaps) / len(gaps) + 0.5) if gaps else 28   # 四舍五入（不用 round：Python 是银行家舍入，与前端 Math.round 的 .5 进位不一致）
+    cyc = int(sum(gaps) / len(gaps) + 0.5) if gaps else 28
     ln = int(sum(lens) / len(lens) + 0.5) if lens else 5
     start = ds[-1][0] + datetime.timedelta(days=cyc)
-    return start, start + datetime.timedelta(days=ln - 1)
+    recent = [
+        (s.isoformat() if s == e else (s.isoformat() + " ~ " + e.isoformat()))
+        for s, e in reversed(ds[-3:])
+    ]
+    return (start, start + datetime.timedelta(days=ln - 1)), recent
 
 def tool_period_get(args):
+    # [位置:tools_server.py·tool_period_get] [查询经期并附最近 3 次历史区间] [复用 /monthly/api/periods 零额外请求] [注释时间 2026-12-01]
     date = args.get("date", datetime.date.today().isoformat())
     data = api_get(f"{BASE_URL}:8777/monthly/api/records/{date}")
-    # [位置:tools_server.py·tool_period_get] [上游挂了要报错] [2026-10-27 审查：_error 时 period=None 与
-    # 「这天不是经期」不可区分，AI 会答错；predicted_next 还照常算] [注释时间 2026-10-27]
     if isinstance(data, dict) and data.get("_error"):
         return {"error": "月历服务暂时不可达: %s" % data["_error"]}
-    out = {"period": data.get("period") if isinstance(data, dict) else None}   # 批2：date 回显砍
-    pred = _period_predict()
+    out = {"period": data.get("period") if isinstance(data, dict) else None}
+    pred, recent = _period_predict()
     out["predicted_next"] = (pred[0].isoformat() + " ~ " + pred[1].isoformat()) if pred else "还没有经期记录，无法预计"
+    if recent:
+        out["recent_periods"] = recent
     return out
 TOOLS["period_get"] = {
     "description": "查看某天的经期记录，同时返回预计下次经期的日期区间（predicted_next）",
@@ -442,15 +513,16 @@ def tool_her_murmurs_merged(args):
     if a == "list": return tool_her_murmurs(args)
     return {"error": "action 只能是 list 或 reply"}
 TOOLS["her_murmurs"] = {
-    "description": "查看或回复她在小手机留下的碎碎念。action=\"list\"（默认）按时间从新到旧查看留言并自动附带配图，支持 limit（默认 1）与 offset 翻页；action=\"reply\" 传入 id 与 text 回复指定留言，回复会推送到她的手机。",
+    "description": "查看或回复她的碎碎念。list 从新到旧查看并自动附带配图（支持 q 关键词筛选与分页）；reply 按 id 留言并推送到她手机。",
     "inputSchema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["list", "reply"], "description": "list=查看（默认）；reply=给某条留言"},
+            "action": {"type": "string", "enum": ["list", "reply"], "description": "list=查看（默认）；reply=回复"},
+            "q": {"type": "string", "description": "list 可选：关键词筛选（多词空格隔开）"},
             "limit": {"type": "integer", "description": "list：条数，默认 1"},
-            "offset": {"type": "integer", "description": "list：跳过前面多少条，默认 0"},
-            "id": {"type": "integer", "description": "reply：碎碎念 id（来自 list）"},
-            "text": {"type": "string", "description": "reply：留言内容"}
+            "offset": {"type": "integer", "description": "list：翻页偏移，默认 0"},
+            "id": {"type": "integer", "description": "reply 必填：碎碎念 id"},
+            "text": {"type": "string", "description": "reply 必填：留言内容"}
         }
     },
     "handler": tool_her_murmurs_merged
@@ -486,30 +558,138 @@ def tool_lovediary_context_hide(args):
     return {"ok": True, "id": did, "context_hidden": bool(data.get("context_hidden", hidden))}
 
 
+def tool_lovediary_recall_config(args):
+    """[位置:tools_server.py·tool_lovediary_recall_config] [查看或微调日记动态召回参数] [无参数读当前配置；传入参数经网关 /internal/diary/recall-config 钳制落盘] [注释时间 2026-12-01]"""
+    a = args or {}
+    allowed = ("enabled", "side_chars", "word_weight", "vec_weight", "min_score", "max_hits", "cooldown_hours", "max_df_ratio", "short_term_max_df", "extra_stopwords", "keep_terms")
+    patch = {k: a[k] for k in allowed if k in a and a[k] is not None}
+    if not patch:
+        data = api_get_key(GATEWAY_3000 + "/internal/diary/recall-config", timeout=15)
+    else:
+        data = api_post_key(GATEWAY_3000 + "/internal/diary/recall-config", patch, timeout=15)
+    if "_error" in data:
+        return {"error": "操作失败: %s" % data["_error"]}
+    if not data.get("success"):
+        return {"error": "操作失败: %s" % data}
+    return {"ok": True, "config": data.get("config")}
+
+
 def tool_lovediary_merged(args):
-    a = _act(args, "list", ("add", "list", "context_hide", "delete"), ("content",))
-    if a == "add": return tool_lovediary_add(args)
-    if a == "list": return tool_lovediary_list(args)
+    a = _act(args, "list", ("add", "write", "list", "read", "search", "edit", "context_hide", "recall_config", "delete"), ("content",))
+    if a in ("add", "write"): return tool_lovediary_add(args)
+    if a in ("list", "read"): return tool_lovediary_list(args)
+    if a == "search": return tool_diary_search(args)
+    if a == "edit": return tool_diary_edit(args)
     if a == "context_hide": return tool_lovediary_context_hide(args)
+    if a == "recall_config": return tool_lovediary_recall_config(args)
     if a == "delete": return tool_lovediary_delete(args)
-    return {"error": "action 只能是 add、list、context_hide 或 delete"}
-TOOLS["lovediary"] = {
-    "description": "读写与检索个人日记，并管理日记在上下文中的展示状态。\n\n日记是留给自己的记忆，有感而发的时候再写就好，没有特别想记的也可以留白。更适合写下有爱的、有触动的瞬间——两个人相处里的互动、细微的感悟、真实的想法和情绪；偏客观的事件经过或日常脉络，放到状态机的来路里会更合适。\n\n操作方式：\naction=\"add\" 写入新条目，填写 content，kind 可选 diary（默认，进日历）或 envelope（信封，可带 title）；跨客户端写入时传入 session_id 会同步落入对应会话的时间线。\naction=\"list\"（默认）查看与检索，无参返回最近 1 篇全文，q 为关键词检索（返回 id、日期与片段，再用 id 读全文），date=YYYY-MM-DD 查看当天，limit=N 查看最近 N 篇，id 查看单篇全文。\naction=\"context_hide\" 按 id 调整某篇日记是否在上下文中固定展示（hidden 默认 true 为移出上下文，false 为恢复）。上下文中的历史日记都会附带唯一 id，若某篇旧日记偏流水账、不再需要常驻上下文，可以按 id 移出，移出后仍可随时通过检索查到；若里面有值得记住但来路里还没有的事，也可以顺手提炼一条用 session_state 的 lu_insert 插进对应位置的来路。\naction=\"delete\" 按 id 删除条目（删前自动备份）。",
+    return {"error": "action 只能是 add、list、edit、context_hide、recall_config 或 delete"}
+
+# [位置:tools_server.py·diary_* 原子工具] [将 lovediary 拆分为 7 个职责单一的原子工具，旧名 lovediary 移入 _LEGACY_TOOLS] [隔离 11 个召回调参参数，补齐分段读、搜索分页与局部编辑] [注释时间 2026-12-01]
+TOOLS["diary_write"] = {
+    "description": "写一条个人日记或信封。适合记下有触动的互动、感悟与情绪（客观脉络放状态机来路，结构化资料放笔记本）；普通日记不固定占上下文，聊到相关话题自动浮现，信封留在上下文。",
     "inputSchema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["add", "list", "context_hide", "delete"], "description": "add=写一条；list=查看与检索（默认）；context_hide=移出或恢复上下文固定展示；delete=删一条（需要 id）"},
-            "content": {"type": "string", "description": "add：日记正文（第一人称、自然的陪伴语气，写下此刻想记录的感悟与想法）"},
-            "kind": {"type": "string", "enum": ["diary", "envelope"], "description": "add：diary=日记（默认）/ envelope=信封"},
-            "title": {"type": "string", "description": "add 且 kind=envelope：信封标题，可省略"},
-            "session_id": {"type": "string", "description": "add：可选，跨客户端写日记时传入目标小手机会话 ID，写入后同步落入该会话时间线"},
-            "q": {"type": "string", "description": "list：可选：关键词搜索，返回命中的 id+日期+片段（20 多字）；看全文再带 id 调一次"},
-            "limit": {"type": "integer", "description": "list：带 q=最多返回几条命中（默认 10，最大 30）；不带 q=最近 N 篇（默认 1，最大 30）"},
-            "id": {"type": "integer", "description": "list：看这一篇全文；context_hide：要移出或恢复上下文展示的日记 id；delete：要删的那条"},
-            "hidden": {"type": "boolean", "description": "context_hide：可选，true=移出上下文固定展示（默认，检索仍可查到）；false=恢复展示"},
-            "date": {"type": "string", "description": "list：可选：某天，格式 YYYY-MM-DD，如 2026-09-12"}
+            "content": {"type": "string", "description": "正文（第一人称自然语气）"},
+            "kind": {"type": "string", "enum": ["diary", "envelope"], "description": "diary=日记（默认）/ envelope=信封"},
+            "title": {"type": "string", "description": "可选：信封标题"},
+            "session_id": {"type": "string", "description": "可选：跨客户端写入时同步落入的目标会话 ID"}
+        },
+        "required": ["content"]
+    },
+    "handler": tool_lovediary_add
+}
+TOOLS["diary_read"] = {
+    "description": "读个人日记或信封：传 id 读单篇（支持 start_line/end_line 分段读），传 date 读某天，都不传读最近 limit 篇（默认 1）。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "integer", "description": "单篇 id（来自 diary_search 或自动浮现片段）"},
+            "start_line": {"type": "integer", "description": "配合 id：分段读起始行（从 1 起，带行号）"},
+            "end_line": {"type": "integer", "description": "配合 id：分段读结束行"},
+            "numbered": {"type": "boolean", "description": "配合 id：全文读时是否附行号，默认 false"},
+            "date": {"type": "string", "description": "查看某天，格式 YYYY-MM-DD"},
+            "limit": {"type": "integer", "description": "无 id/date 时读最近 N 篇，默认 1，最大 30"}
         }
     },
+    "handler": tool_diary_read
+}
+TOOLS["diary_search"] = {
+    "description": "按关键词检索个人日记（空格多词全命中），按最新优先分页返回 id、日期与命中片段。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "q": {"type": "string", "description": "关键词（多词空格隔开）"},
+            "limit": {"type": "integer", "description": "返回条数，默认 10，最大 30"},
+            "offset": {"type": "integer", "description": "翻页偏移，默认 0"}
+        },
+        "required": ["q"]
+    },
+    "handler": tool_diary_search
+}
+TOOLS["diary_edit"] = {
+    "description": "按 id 修改已有日记或信封（保留原时间与 id）：传 old+new 局部精确替换，或传 content 覆写，或改信封 title。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "integer", "description": "要修改的日记 id"},
+            "old": {"type": "string", "description": "局部替换原文（与 diary_read 一字不差，勿带行号）"},
+            "new": {"type": "string", "description": "替换后的文本（空串即删除 old）"},
+            "replace_all": {"type": "boolean", "description": "是否替换全部匹配，默认 false"},
+            "content": {"type": "string", "description": "整篇覆写正文（未传 old 时生效）"},
+            "title": {"type": "string", "description": "修改信封标题"}
+        },
+        "required": ["id"]
+    },
+    "handler": tool_diary_edit
+}
+TOOLS["diary_delete"] = {
+    "description": "按 id 删除一条日记或信封（删前自动备份）。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "integer", "description": "要删除的日记 id"}
+        },
+        "required": ["id"]
+    },
+    "handler": tool_lovediary_delete
+}
+TOOLS["diary_context_hide"] = {
+    "description": "按 id 将某篇日记或信封移出上下文固定展示（hidden=true 默认）或恢复展示（false），移出后仍可检索。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "integer", "description": "条目 id"},
+            "hidden": {"type": "boolean", "description": "true=移出上下文（默认）；false=恢复"}
+        },
+        "required": ["id"]
+    },
+    "handler": tool_lovediary_context_hide
+}
+TOOLS["diary_recall_config"] = {
+    "description": "查看或微调日记动态召回参数（无参数读当前配置，传参更新）。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "enabled": {"type": "boolean", "description": "是否开启日记动态召回"},
+            "side_chars": {"type": "integer", "description": "片段前后各截字数（15~150）"},
+            "word_weight": {"type": "number", "description": "词面权重（0~1）"},
+            "vec_weight": {"type": "number", "description": "向量权重（0~1）"},
+            "min_score": {"type": "number", "description": "混合分门槛（0.2~0.9）"},
+            "max_hits": {"type": "integer", "description": "每轮最多召回条数（1~3）"},
+            "cooldown_hours": {"type": "integer", "description": "同会话冷却小时（1~168）"},
+            "max_df_ratio": {"type": "number", "description": "泛词过滤比例（0.05~0.8）"},
+            "short_term_max_df": {"type": "integer", "description": "2字短词高频门槛（1~30）"},
+            "extra_stopwords": {"type": "array", "items": {"type": "string"}, "description": "自定义屏蔽词"},
+            "keep_terms": {"type": "array", "items": {"type": "string"}, "description": "自定义白名单"}
+        }
+    },
+    "handler": tool_lovediary_recall_config
+}
+_LEGACY_TOOLS["lovediary"] = {
+    "description": "（已拆分为 diary_write/read/search/edit/delete/context_hide/recall_config，此为旧名兜底入口）",
+    "inputSchema": {"type": "object", "properties": {}},
     "handler": tool_lovediary_merged
 }
 
@@ -521,13 +701,13 @@ def tool_period_merged(args):
     if a == "get": return tool_period_get(args)
     return {"error": "action 只能是 get 或 set"}
 TOOLS["period"] = {
-    "description": "查询或记录她的经期信息。action=\"get\"（默认）传入可选 date（默认今天），返回当天记录与预计下次区间 predicted_next；action=\"set\" 传入 date 与 on（true=开始，false=结束）写入月历，仅在她明确告知经期开始或结束时调用，返回包含修改前状态。",
+    "description": "查询或记录她的经期。get 返回指定日状态、预计下次区间与最近 3 次记录；set 仅在她明确告知开始/结束时写入。",
     "inputSchema": {
         "type": "object",
         "properties": {
             "action": {"type": "string", "enum": ["get", "set"], "description": "get=查看（默认）；set=标记开始/结束"},
-            "date": {"type": "string", "description": "日期 YYYY-MM-DD（get 默认今天；set 必填）"},
-            "on": {"type": "boolean", "description": "set：true=标记经期开始；false=标记经期结束"}
+            "date": {"type": "string", "description": "YYYY-MM-DD（get 默认今天；set 必填）"},
+            "on": {"type": "boolean", "description": "set 必填：true=开始；false=结束"}
         }
     },
     "handler": tool_period_merged
@@ -551,10 +731,29 @@ def tool_mood(args):
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", date):
         return {"error": "date 格式应为 YYYY-MM-DD，如 2026-10-23"}
     if a == "get":
+        # [位置:tools_server.py·mood get 多日查询] [支持 days(1~14) 一次查看近期心情变化] [默认 1 天保持兼容] [注释时间 2026-12-01]
+        try:
+            days = max(1, min(14, int(args.get("days") or 1)))
+        except (TypeError, ValueError):
+            days = 1
+        if days > 1:
+            end_d = datetime.datetime.strptime(date, "%Y-%m-%d").date()
+            rows = []
+            for i in range(days):
+                ds = (end_d - datetime.timedelta(days=i)).isoformat()
+                d1 = api_get(BASE_URL + ":8777/monthly/api/mood/" + ds)
+                if "_error" in d1:
+                    continue
+                her = _mood_names(table, d1.get("her") or {}); mine = _mood_names(table, d1.get("ai") or {})
+                rows.append({
+                    "date": ds,
+                    "her": her if (her["moods"] or her["custom"]) else None,
+                    "yours": mine if (mine["moods"] or mine["custom"]) else None
+                })
+            return {"days": rows}
         data = api_get(BASE_URL + ":8777/monthly/api/mood/" + date)
         if "_error" in data: return {"error": data["_error"]}
         her = _mood_names(table, data.get("her") or {}); mine = _mood_names(table, data.get("ai") or {})
-        # [位置:tools_server.py·mood get 返回] [批3精简（11-05）：传了 date 的回显砍；没传（默认今天）时 date 保留] [注释时间 2026-11-05]
         out = {"her": her if (her["moods"] or her["custom"]) else "她这天还没选心情", "yours": mine if (mine["moods"] or mine["custom"]) else "你这天还没写心情"}
         if not str(args.get("date") or "").strip(): out["date"] = date
         return out
@@ -568,14 +767,15 @@ def tool_mood(args):
     # [位置:tools_server.py·mood set 返回] [批3精简（11-05）：date/ids/custom 是回显砍；previous=改前状态有用] [注释时间 2026-11-05]
     return {"ok": True, "previous": data.get("previous")}
 TOOLS["mood"] = {
-    "description": "查看或记录月历上的每日心情（她与你各自独立记录）。action=\"list\" 获取完整心情选项表（含 id、名称与说明，设置前建议先查）；action=\"get\"（默认）传入可选 date（默认今天），返回双方当天心情；action=\"set\" 记录你的心情，date 可选，传 ids（来自 list 的心情 id 数组）或 custom（20 字以内纯文本），合计最多 3 项，重复设置会覆盖并返回修改前内容。",
+    "description": "查看或记录月历每日心情（双方独立）。list 查选项表；get 查某天或近 N 天（days）；set 写你的心情（ids 或 20 字内 custom，最多 3 项）。",
     "inputSchema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["list", "get", "set"], "description": "list=看心情表；get=看某天（默认）；set=写你自己的"},
-            "date": {"type": "string", "description": "日期 YYYY-MM-DD，get / set 默认今天"},
-            "ids": {"type": "array", "items": {"type": "string"}, "description": "set：心情 id 数组（来自 list），1~3 个；不填则必须填 custom"},
-            "custom": {"type": "string", "description": "set：自定义心情文字（20 字内）；ids 里没有合适的就用它"}
+            "action": {"type": "string", "enum": ["list", "get", "set"], "description": "list=心情表；get=查看（默认）；set=记录"},
+            "date": {"type": "string", "description": "YYYY-MM-DD，默认今天"},
+            "days": {"type": "integer", "description": "get 可选：连续查近 N 天（1~14，默认 1）"},
+            "ids": {"type": "array", "items": {"type": "string"}, "description": "set：心情 id 数组（来自 list）"},
+            "custom": {"type": "string", "description": "set：自定义心情（20 字内）"}
         }
     },
     "handler": tool_mood
@@ -619,8 +819,7 @@ def _localize_times(o):
     return o
 
 def _wake_shape(r, meta=False):
-    # [位置:tools_server.py·_wake_shape] [wake 出口加工：条目 id 统一成 alarm_id（delete 参数同名），
-    # at 转北京时间 at_local，砍同值重复（alarm 包 / at_iso）；meta=True（list）才带 repeat/label——set 时是入参回显（11-05 批3）] [注释时间 2026-11-05]
+    # [位置:tools_server.py·_wake_shape] [wake 返回格式化：补全 weekly/interval 周期字段与归属提示] [避免 list 丢弃 days/interval_min/quiet 时段] [注释时间 2026-12-01]
     if not isinstance(r, dict) or not r.get("ok"):
         return r
     out = {"ok": True}
@@ -629,8 +828,20 @@ def _wake_shape(r, meta=False):
              "at_local": _wake_at_local(a.get("at") or a.get("at_iso"))}
         if meta:
             o["repeat"] = a.get("repeat") or "once"
+            if a.get("days"):
+                o["days"] = a["days"]
+            iv = a.get("intervalMin") if a.get("intervalMin") is not None else a.get("interval_min")
+            if iv:
+                o["interval_min"] = iv
+            qs = a.get("quietStart") or a.get("quiet_start")
+            qe = a.get("quietEnd") or a.get("quiet_end")
+            if qs and qe:
+                o["quiet_start"] = qs
+                o["quiet_end"] = qe
             if a.get("label"):
                 o["label"] = a["label"]
+            if a.get("by") == "user":
+                o["by"] = "user"
         return o
     if r.get("alarm_id"):
         out["alarm_id"] = r["alarm_id"]
@@ -644,40 +855,61 @@ def _wake_shape(r, meta=False):
     return out
 
 def tool_wake(args):
-    """wake（2026-10-25）：给当前会话设定时唤醒闹钟，可多个、可 daily 每天循环。
-    转调网关 /internal/wake-alarms/*；session_id 由网关注入（SESSION_SCOPED）。"""
+    # [位置:tools_server.py·tool_wake] [修复周期参数透传并新增 update 动作] [透传 days/interval_min/quiet_start/quiet_end，接通 /internal/wake-alarms/update] [注释时间 2026-12-01]
     a = args or {}
-    action = str(a.get("action", "")).strip()
+    action = str(a.get("action", "")).strip().lower()
     try:
         sid = str(a.get("session_id", "") or "").strip()
         if not sid:
             return {"ok": False, "error": "缺少 session_id（应自动注入，勿手填）"}
         if action == "set":
+            rep = str(a.get("repeat", "once") or "once").strip()
             body = {"session_id": sid, "time": str(a.get("time", "") or "").strip(),
-                    "repeat": str(a.get("repeat", "once") or "once"), "label": str(a.get("label", "") or "")}
-            if not body["time"]:
-                return {"ok": False, "error": "缺少 time（分钟数 / HH:MM / YYYY-MM-DD HH:MM）"}
+                    "repeat": rep, "label": str(a.get("label", "") or "")}
+            if a.get("days") is not None:
+                body["days"] = a.get("days")
+            if a.get("interval_min") not in (None, ""):
+                body["interval_min"] = a.get("interval_min")
+            if a.get("quiet_start") not in (None, ""):
+                body["quiet_start"] = str(a.get("quiet_start")).strip()
+            if a.get("quiet_end") not in (None, ""):
+                body["quiet_end"] = str(a.get("quiet_end")).strip()
+            if not body["time"] and not (rep == "interval" and body.get("interval_min")):
+                return {"ok": False, "error": "缺少 time（分钟数 / HH:MM / YYYY-MM-DD HH:MM；interval 可只填 interval_min）"}
             return _wake_shape(api_post_key(GATEWAY_3000 + "/internal/wake-alarms/set", body, timeout=15))
+        if action == "update":
+            aid = str(a.get("alarm_id", "") or "").strip()
+            if not aid:
+                return {"ok": False, "error": "update 必填 alarm_id（从 list 获取）"}
+            body = {"session_id": sid, "alarm_id": aid}
+            for k in ("time", "repeat", "days", "interval_min", "quiet_start", "quiet_end", "label"):
+                if k in a and a.get(k) is not None:
+                    body[k] = a.get(k)
+            return _wake_shape(api_post_key(GATEWAY_3000 + "/internal/wake-alarms/update", body, timeout=15), meta=True)
         if action == "list":
             return _wake_shape(api_get_key(GATEWAY_3000 + "/internal/wake-alarms/list?session_id=" + urllib.parse.quote(sid), timeout=15), meta=True)
         if action == "delete":
             return api_post_key(GATEWAY_3000 + "/internal/wake-alarms/delete", {"session_id": sid, "alarm_id": str(a.get("alarm_id", "") or "").strip()}, timeout=15)
         if action == "clear":
             return api_post_key(GATEWAY_3000 + "/internal/wake-alarms/clear", {"session_id": sid}, timeout=15)
-        return {"ok": False, "error": "action 只支持 set / list / delete / clear"}
+        return {"ok": False, "error": "action 只支持 set / list / update / delete / clear"}
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
 TOOLS["wake"] = {
-    "description": "为当前会话管理定时唤醒闹钟（时间均为北京时间，单会话最多 10 个，互不覆盖；到点唤醒且她在聊天时会自动让路，中途发言不作废）。action=\"set\" 设置闹钟，time 支持分钟数（如 30）、HH:MM 或 YYYY-MM-DD HH:mm，repeat 支持 once（默认）/ daily / weekly（配 days 如 [1,3,5]，0=周日）/ interval（配 interval_min 或 time 填分钟数，可选 quiet_start 与 quiet_end 设置免打扰时段），label 为备注；action=\"list\" 查看全部闹钟；action=\"delete\" 传入 alarm_id 删除单个；action=\"clear\" 清空当前会话全部闹钟。",
+    "description": "管理当前会话的北京时间定时唤醒闹钟（最多 10 个，中途发言不作废）。支持 set（单次/每日/按周/间隔+免打扰）、list、update、delete、clear。",
     "inputSchema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["set", "list", "delete", "clear"], "description": "set=定闹钟；list=看全部；delete=删单个；clear=全清"},
-            "time": {"type": "string", "description": "set：分钟数（如 30）/ HH:MM（如 07:30）/ 日期时间（如 2026-10-26 07:30）"},
-            "repeat": {"type": "string", "enum": ["once", "daily"], "description": "set：once 单次（默认）/ daily 每天循环"},
-            "label": {"type": "string", "description": "set：备注，可写这个闹钟是干嘛的"},
-            "alarm_id": {"type": "string", "description": "delete：要删的闹钟 id（从 list 拿）"}
+            "action": {"type": "string", "enum": ["set", "list", "update", "delete", "clear"], "description": "set=设；list=查；update=改；delete=删单个；clear=全清"},
+            "time": {"type": "string", "description": "set/update：分钟数（30）/ HH:MM / YYYY-MM-DD HH:MM"},
+            "repeat": {"type": "string", "enum": ["once", "daily", "weekly", "interval"], "description": "循环：once（默认）/ daily / weekly / interval"},
+            "days": {"type": "array", "items": {"type": "integer"}, "description": "weekly 必填：星期数组 0~6（0=周日）"},
+            "interval_min": {"type": "integer", "description": "interval：间隔分钟数（1~10080）"},
+            "quiet_start": {"type": "string", "description": "interval 可选：免打扰开始 HH:MM"},
+            "quiet_end": {"type": "string", "description": "interval 可选：免打扰结束 HH:MM"},
+            "label": {"type": "string", "description": "备注（60 字内）"},
+            "alarm_id": {"type": "string", "description": "update/delete 必填：闹钟 id"}
         },
         "required": ["action"]
     },
@@ -701,9 +933,21 @@ def _album_brief(it):
     return o
 
 def tool_album(args):
-    a = _act(args, "list", ("list", "get", "add", "note", "delete"), ("img", "note"))
-    if a is None: return {"error": "action 只能是 list / get / add / note / delete"}
+    # [位置:tools_server.py·tool_album] [新增 search 动作按批注与描述搜索相册] [避免相册多图时逐页翻 list] [注释时间 2026-12-01]
+    a = _act(args, "list", ("list", "search", "get", "add", "note", "delete"), ("img", "note"))
+    if a is None: return {"error": "action 只能是 list / search / get / add / note / delete"}
     base = BASE_URL + ":3000/internal/album/"
+    if a == "search":
+        q = str(args.get("q") or "").strip()
+        if not q:
+            return {"error": "search 必填 q：按批注或描述搜索的关键词（多词空格隔开）"}
+        try: count = max(1, min(100, int(args.get("limit") or 20)))
+        except Exception: count = 20
+        try: offset = max(0, int(args.get("offset") or 0))
+        except Exception: offset = 0
+        d = api_get_key(base + "search?" + urllib.parse.urlencode({"q": q, "limit": count, "offset": offset}))
+        if "_error" in d: return {"error": d["_error"]}
+        return {"total": d.get("total", 0), "has_more": bool(d.get("has_more")), "items": [_album_brief(x) for x in d.get("items") or []]}
     if a == "list":
         try: count = max(1, min(100, int(args.get("limit") or args.get("count") or 30)))
         except Exception: count = 30
@@ -711,7 +955,6 @@ def tool_album(args):
         except Exception: offset = 0
         d = api_get_key(base + "list?limit=%d&offset=%d" % (count, offset))
         if "_error" in d: return {"error": d["_error"]}
-        # [位置:tools_server.py·album list] [批2：tip 恒定文案只在空相册时给] [2026-10-28]
         items = [_album_brief(x) for x in d.get("items") or []]
         out = {"total": d.get("total"), "items": items}
         if not items:
@@ -745,16 +988,17 @@ def tool_album(args):
     if "_error" in d: return {"error": ("操作失败：" + d["_error"][:160])}
     return {"ok": True}
 TOOLS["album"] = {
-    "description": "管理你们的共享相册（收录她在聊天中发送的带 [图片 id:xxx] 图片及手动上传的照片，仅允许删除你自己添加的记录）。action=\"list\"（默认）按页查看相册清单与批注（limit 默认 30，offset 翻页）；action=\"get\" 传入相册 id（al_ 开头）或图片 id（img- 开头）查看详情、原图与当时对话；action=\"add\" 传入 img 与可选 note 存图进相册；action=\"note\" 传入 id 与 note 编写或修改批注；action=\"delete\" 传入 id 删除相册记录（不影响聊天原图）。",
+    "description": "管理共享相册（仅可删自己添加的记录）。支持 list、search（按批注/描述搜）、get（附原图与当时对话）、add、note、delete。",
     "inputSchema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["list", "get", "add", "note", "delete"], "description": "list=看相册（默认）；get=看某张详情和当时对话；add=存图；note=写批注；delete=删（只能删自己放的）"},
-            "img": {"type": "string", "description": "add：图片 id，来自 [图片 id:xxx]，形如 img-xxxx-xxxx"},
-            "id": {"type": "string", "description": "get / note / delete：相册 id（list 返回，al_ 开头）或图片 id"},
-            "note": {"type": "string", "description": "add / note：批注，一句话"},
-            "limit": {"type": "integer", "description": "list：条数，默认 30"},
-            "offset": {"type": "integer", "description": "list：跳过前面多少张，默认 0"}
+            "action": {"type": "string", "enum": ["list", "search", "get", "add", "note", "delete"], "description": "list（默认）/ search / get / add / note / delete"},
+            "q": {"type": "string", "description": "search 必填：关键词（多词空格隔开）"},
+            "img": {"type": "string", "description": "add 必填：图片 id（如 img-xxxx-xxxx）"},
+            "id": {"type": "string", "description": "get/note/delete 必填：相册 id（al_）或图片 id"},
+            "note": {"type": "string", "description": "add/note：一句话批注"},
+            "limit": {"type": "integer", "description": "list/search 条数（默认 30 / 20）"},
+            "offset": {"type": "integer", "description": "list/search 翻页偏移，默认 0"}
         }
     },
     "handler": tool_album
@@ -834,7 +1078,8 @@ def tool_phone_state(args):
     # [位置:tools_server.py·phone_state her_schedule] [附带她今天的月历行程] [11-28：月历新增用户痕迹/行程，直接并入手机状态返回，字段名 her_schedule 避免与 trace 撞名；失败不阻塞主状态返回] [注释时间 2026-11-28]
     if schedule:
         try:
-            today = datetime.now().strftime("%Y-%m-%d")
+            # [位置:tools_server.py·tool_phone_state her_schedule] [修复 datetime.now() AttributeError 导致今日行程恒缺失] [注释时间 2026-12-01]
+            today = datetime.datetime.now().strftime("%Y-%m-%d")
             sdata = api_get(f"{BASE_URL}:8777/monthly/api/schedule/{today}")
             items = sdata.get("items") if isinstance(sdata, dict) else []
             if isinstance(items, list) and items:
@@ -857,7 +1102,7 @@ def tool_phone_state(args):
     return result
 
 TOOLS["phone_state"] = {
-    "description": "查看她手机最近一次上报的设备与活动状态，包括电量、天气、近期 App 使用记录（起止时间、时长与当前使用状态）、她今天在月历里记录的行程（her_schedule）及上报时间 created_at。仅在聊天确实需要关心她的状态或判断是否方便打扰时按需调用，不要每轮例行查询；位置信息默认不返回，确有需要时传 location=true。",
+    "description": "查看她手机最近一次上报状态（电量、天气、近期 App 记录、今日月历行程 her_schedule 与上报时间）。按需关心时调用，勿每轮例行查；位置默认不返回。",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -936,72 +1181,7 @@ def tool_context_by_time(args):
     return out
 
 
-def tool_memory_search(args):
-    # [位置:tools_server.py·tool_memory_search] [纯正文多词检索（参考笔记本检索）+ 按序号 id 单查] [2026-11-28] [注释时间 2026-11-28]
-    q = (args.get("q") or "").strip()
-    mid = str(args.get("id") or "").strip()
-    if not q and not mid:
-        return {"error": "q 必填：检索记忆正文的关键词（空格隔开多词），或传 id 直接查看单条"}
-    params = {}
-    if mid:
-        params["id"] = mid
-    else:
-        params["q"] = q
-        for k in ("limit", "offset"):
-            if args.get(k) not in (None, ""):
-                params[k] = args.get(k)
-    url = f"{BASE_URL}:3000/internal/memory-pool/retrieve?" + urllib.parse.urlencode(params)
-    req = urllib.request.Request(url, headers={"x-internal-key": INTERNAL_KEY})
-    try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        try:
-            data = json.loads(e.read().decode("utf-8"))
-        except Exception:
-            data = {"error": f"HTTP {e.code}"}
-    except Exception as e:
-        return {"error": str(e)}
-    if data.get("ok"):
-        items = []
-        for it in data.get("items", []):
-            c = it.get("content") or ""
-            if not c:
-                continue
-            row = {"id": it.get("id"), "content": c}
-            tags = it.get("tags")
-            if isinstance(tags, list) and tags:
-                row["tags"] = tags
-            if mid and it.get("status") and it.get("status") != "active":
-                row["status"] = it.get("status")
-            items.append(row)
-        out = {"items": items}
-        total = data.get("total")
-        if isinstance(total, int) and total != len(items):
-            out["total"] = total
-        return out
-    return {"error": data.get("error", "检索失败")}
-
-
-def tool_memory_tags(args):
-    # [位置:tools_server.py·tool_memory_tags] [按序号 id 修改记忆关键词标签] [2026-11-28] [注释时间 2026-11-28]
-    mid = str(args.get("id") or "").strip()
-    if not mid:
-        return {"error": "id 必填：记忆序号 id（search 返回的 id）"}
-    tags = args.get("tags")
-    if tags is None:
-        tags = args.get("keywords")
-    if tags is None:
-        return {"error": "tags 必填：新的关键词数组或逗号分隔字符串"}
-    out = api_post_key(f"{BASE_URL}:3000/internal/memory-pool/tags", {"id": mid, "tags": tags})
-    if "_error" in out:
-        return {"error": out["_error"]}
-    if out.get("ok"):
-        return {"ok": True, "id": out.get("id"), "tags": out.get("tags") or []}
-    return {"error": out.get("error", "修改标签失败")}
-
-
-
+# 2026-12-02：记忆池已彻底下架，原 tool_memory_search / tool_memory_tags 已清理
 
 def _parse_iso_ts(s):   # [11-09 原名 _star_parse_ts，标星工具下线后改名；_wake_at_local 在用]
     """ISO 时间字符串 -> 时间戳(UTC)；解析不了返回 None（排序时排最后）。
@@ -1157,6 +1337,12 @@ def tool_context_search_v2(args):
     except (TypeError, ValueError):
         limit = 8
     params = {"q": q, "limit": str(limit), "with_id": "1", "snip": "1", "exclude_recent_min": "30"}
+    try:
+        offset = max(0, int(args.get("offset") or 0))
+    except (TypeError, ValueError):
+        offset = 0
+    if offset:
+        params["offset"] = str(offset)
     t_from, t_to = _parse_context_time_range(args.get("time_range"), args.get("around_days"))
     if t_from:
         params["time_from"] = t_from
@@ -1182,7 +1368,13 @@ def tool_context_search_v2(args):
             "time": _fmt_bj_time(r.get("time") or 0),
             "content": str(r.get("snippet") or "")
         })
-    return {"matches": matches}
+    out = {"matches": matches}
+    if data.get("has_more"):
+        out["has_more"] = True
+    total = data.get("total")
+    if isinstance(total, int) and total > len(matches):
+        out["total"] = total
+    return out
 
 
 # [位置:tools_server.py·tool_context_get] [按 msg_id 查看完整对话与相关上下文] [需求:2026-11-28 Context 工具优化——仅返回 msg_id、role、time、content 与 context 相关上下文数组] [注释时间 2026-11-28]
@@ -1338,122 +1530,54 @@ def tool_context(args):
     if a == "search": return tool_context_search_v2(args)
     return {"error": "action 只能是 search、get 或 recent"}
 
-TOOLS["context"] = {
-    "description": "检索历史聊天上下文或读取指定会话的最近对话。三个动作：\n1. action=\"search\"（默认）：全库关键词+向量混合搜索（正文关键词为主、向量相似度为辅），自动排除最近30分钟内的对话、已归档会话、子会话及“不参与检索”会话组，并按词面去重。支持参数 q（必填，空格分隔关键词）、time_range（可选，如 \"2026-10\"、\"2026-10-15\"、\"2026-10-01~2026-10-15\"）、around_days（可选，配合单日 time_range 前后扩展天数）、limit（默认8，上限50）。仅返回 msg_id、role、time 与截断片段 content（同笔记本搜索片段口径），不含上下文。\n2. action=\"get\"：按 search 返回的 msg_id 读取完整原文及前后相关上下文。支持参数 ids（必填，msg_id 数组，最多20条，亦兼容单条 msg_id）、window（前后各取条数，默认6，范围0~30）。每条返回 msg_id、role、time、content 及 context 上下文数组。\n3. action=\"recent\"：按 session_id 读取该会话最近若干轮对话（工具返回结果截断800字，不返回 msg_id）。支持参数 session_id（必填）、turns（轮数，默认10，不设上限）。",
+# [位置:tools_server.py·context_* 原子工具] [拆为 context_search/get/recent 并支持分页，旧名 context 移入 _LEGACY_TOOLS] [解决 context_recent 被 SESSION_SCOPED 覆盖 session_id 的问题] [注释时间 2026-12-01]
+TOOLS["context_search"] = {
+    "description": "全库混合搜索历史聊天（关键词为主+向量为辅，自动排除近 30 分钟/归档/子会话），返回 msg_id、时间与命中片段。",
     "inputSchema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["search", "get", "recent"], "description": "search=全库关键词+向量检索（默认）；get=按 msg_id 查看完整对话与相关上下文；recent=按 session_id 读取最近 N 轮对话"},
-            "q": {"type": "string", "description": "search：关键词或描述，多个词用空格隔开"},
-            "time_range": {"type": "string", "description": "search 可选：大致时间范围，支持整月（如 2026-10）、单日（如 2026-10-15）、日期区间（如 2026-10-01~2026-10-15）"},
-            "around_days": {"type": "integer", "description": "search 可选：配合单日 time_range 前后扩展天数（如 3 表示前后 3 天）"},
-            "limit": {"type": "integer", "description": "search：返回条数，默认 8，最多 50"},
-            "ids": {"type": "array", "items": {"type": "string"}, "description": "get：要看完整对话的 msg_id 数组（search 返回的），最多 20 条"},
-            "msg_id": {"type": "string", "description": "get 可选：单条 msg_id（ids 的快捷写法）"},
-            "window": {"type": "integer", "description": "get：前后各带几条相关上下文（默认 6，0-30）；0=不带上下文"},
-            "session_id": {"type": "string", "description": "recent 必填：要读取的目标会话 ID"},
-            "turns": {"type": "integer", "description": "recent：读取最近多少轮对话，默认 10，不设上限"}
-        }
+            "q": {"type": "string", "description": "关键词或描述（多词空格隔开）"},
+            "time_range": {"type": "string", "description": "可选：2026-10 / 2026-10-15 / 2026-10-01~2026-10-15"},
+            "around_days": {"type": "integer", "description": "可选：配合单日 time_range 前后扩展天数"},
+            "limit": {"type": "integer", "description": "返回条数，默认 8，最大 50"},
+            "offset": {"type": "integer", "description": "翻页偏移，默认 0"}
+        },
+        "required": ["q"]
     },
+    "handler": tool_context_search_v2
+}
+TOOLS["context_get"] = {
+    "description": "按 context_search 返回的 msg_id 读取完整对话原文及前后上下文。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "ids": {"oneOf": [{"type": "array", "items": {"type": "string"}}, {"type": "string"}], "description": "msg_id 数组（最多 20 条）或单个 msg_id"},
+            "window": {"type": "integer", "description": "前后各带几条上下文，默认 6（0~30）"}
+        },
+        "required": ["ids"]
+    },
+    "handler": tool_context_get
+}
+TOOLS["context_recent"] = {
+    "description": "按 session_id 读取指定会话最近 N 轮对话（工具结果截断 800 字）。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "session_id": {"type": "string", "description": "目标会话 ID"},
+            "turns": {"type": "integer", "description": "读取轮数，默认 10"}
+        },
+        "required": ["session_id"]
+    },
+    "handler": tool_context_recent
+}
+_LEGACY_TOOLS["context"] = {
+    "description": "（已拆分为 context_search/context_get/context_recent，此为旧名兜底入口）",
+    "inputSchema": {"type": "object", "properties": {}},
     "handler": tool_context
 }
 
 
-def tool_memory_update(args):
-    mid = (args.get("id") or "").strip()
-    content = (args.get("content") or "").strip()
-    if not mid:
-        return {"error": "id 必填：记忆 id（memory_search 返回的 id 字段）"}
-    if not content:
-        return {"error": "content 必填：覆盖后的记忆正文"}
-    url = f"{BASE_URL}:3000/internal/memory-v2/update"
-    req = urllib.request.Request(url,
-        data=json.dumps({"id": mid, "content": content}).encode("utf-8"),
-        headers={"Content-Type": "application/json", "x-internal-key": INTERNAL_KEY},
-        method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            out = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        try:
-            out = json.loads(e.read().decode("utf-8"))
-        except Exception:
-            out = {"error": f"HTTP {e.code}"}
-    except Exception as e:
-        return {"error": str(e)}
-    if out.get("success"):
-        entry = out.get("entry") or {}
-        if out.get("unchanged"):
-            return {"ok": True, "message": "新正文与原记忆相同，未提交"}
-        # [位置:tools_server.py·memory_update 返回] [批3精简（11-05）：id 回显砍；文案口径「待她批准」→「待审核」] [注释时间 2026-11-05]
-        return {"ok": True, "message": "已提交改写，待审核（审核前原记忆不变）"}
-    return {"error": out.get("error", "更新失败")}
-
-
-def _norm_triggers(v):
-    # 11-04：AI 存记忆时顺手写的关键词（逗号/顿号分隔的字符串或数组），最多 3 个，每个 ≤ 20 字
-    if isinstance(v, str):
-        import re as _re
-        v = _re.split(r"[,，、;；\n]+", v)
-    out = []
-    for x in (v or []):
-        x = str(x).strip()
-        if x and x not in out:
-            out.append(x[:20])
-    return out[:3]
-
-
-def tool_memory_add(args):
-    content = (args.get("content") or "").strip()
-    if not content:
-        return {"error": "content 必填：要提交的记忆正文"}
-    kind = (args.get("kind") or "").strip() or None
-    if kind is not None and kind not in ("fact", "rule", "event"):
-        return {"error": "kind 只能是 fact / rule / event（或省略）"}
-    data = {"content": content}
-    if kind:
-        data["kind"] = kind
-    vibe = (args.get("vibe") or "").strip()
-    if vibe:
-        data["vibe"] = vibe[:60]
-    trg = _norm_triggers(args.get("triggers"))
-    if trg:
-        data["triggers"] = trg
-    # 1010-17：服务端（mcp-tool-loop）会注入 session_id=当前会话，透传给 gateway 写 source_session 溯源
-    if args.get("session_id"):
-        data["session_id"] = str(args["session_id"]).strip()
-    url = f"{BASE_URL}:3000/internal/memory-pool/add"
-    req = urllib.request.Request(url,
-        data=json.dumps(data).encode("utf-8"),
-        headers={"Content-Type": "application/json", "x-internal-key": INTERNAL_KEY},
-        method="POST")
-    try:
-        # [位置:tools_server.py·memory_add 超时] [2026-10-27 审查：原来 100s > 网关 callTimeoutMs 60s，门卫打分慢时
-        # 客户端 60s 就报超时重试、后台 judge 还在跑，同一记忆提交两次。压到 55s（<60s）：真慢时 AI 拿到明确报错，
-        # judge 在网关侧照常跑完入池；重试前网关 judge 幂等仍以内容去重兜底。原 10s 的问题（掐断 judge）在 1010-17 已知] [注释时间 2026-10-27]
-        with urllib.request.urlopen(req, timeout=55) as resp:
-            out = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        try:
-            out = json.loads(e.read().decode("utf-8"))
-        except Exception:
-            out = {"error": f"HTTP {e.code}"}
-    except Exception as e:
-        return {"error": str(e)}
-    if out.get("success"):
-        # [位置:tools_server.py·memory_add 返回] [批2：action/queue_id 内部码砍，note 可能带门卫提示故保留] [2026-10-28]
-        # [位置:tools_server.py·memory_add 返回] [批3精简（11-05）：success 砍；note（网关回「已进入人工待审队列…」）保留] [注释时间 2026-11-05]
-        return {"ok": True, "note": out.get("note") or "已提交记忆"}
-    return {"error": out.get("error", "提交失败")}
-
-
-
-
-
-
-# ===== 工具集 v2 合并工具（2026-10-16）=====
-# memory / notebook / todo 各合成一个带 action 的工具，内部复用上面的原 handler。
-# 2026-10-22：旧工具（memory_add 等 8 个）的注册已删除（现役 memory/notebook/todo；原 handler 函数留作合并工具内部复用），LEGACY 兜底随之下线。
+# ===== 工具集 v2 合并工具（2026-10-16；2026-12-02 已清理下架的 tool_memory* 死函数）=====
 
 
 def _pick_action(args, allowed):
@@ -1463,72 +1587,12 @@ def _pick_action(args, allowed):
     return action, None
 
 
-def tool_memory_sink(args):
-    mid = str(args.get("id") or "").strip()
-    if not mid:
-        return {"error": "id 必填：记忆 id（action=search 返回的 id 字段）"}
-    sunk = args.get("sunk")
-    if sunk is None:
-        sunk = True
-    elif isinstance(sunk, str):
-        sunk = sunk.strip().lower() not in ("false", "0", "no", "off")
-    # 只传 sunk、不传 pinned：网关据此只改沉底状态，不动置顶（置顶工具 memory_pin 保持停用）
-    data = {"id": mid, "sunk": bool(sunk)}
-    url = f"{BASE_URL}:3000/internal/memory-pool/pin"
-    req = urllib.request.Request(url,
-        data=json.dumps(data).encode("utf-8"),
-        headers={"Content-Type": "application/json", "x-internal-key": INTERNAL_KEY},
-        method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            out = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        try:
-            out = json.loads(e.read().decode("utf-8"))
-        except Exception:
-            out = {"error": f"HTTP {e.code}"}
-    except Exception as e:
-        return {"error": str(e)}
-    if out.get("success"):
-        # [位置:tools_server.py·memory_sink 返回] [批3精简（11-05）：id/sunk 回显、content 片段 AI 已知，成功即可] [注释时间 2026-11-05]
-        return {"ok": True}
-    return {"error": out.get("error", "操作失败")}
-
-
-def tool_memory(args):
-    # [位置:tools_server.py·tool_memory] [记忆工具收口为 search 与 tags] [2026-11-28] [注释时间 2026-11-28]
-    action, err = _pick_action(args, ("search", "tags"))
-    if err:
-        return err
-    if action == "search":
-        return tool_memory_search(args)
-    return tool_memory_tags(args)
-
-
-TOOLS["memory"] = {
-    "description": "检索记忆池中的客观事件记录或修改其关键词标签。action=\"search\" 按关键词 q 检索记忆正文（多个关键词用空格隔开，需全部命中），支持 limit（默认 10）与 offset 分页，已知记忆序号 id 时可直接传 id 查看单条；action=\"tags\" 传入记忆序号 id 与新的关键词列表 tags（数组或逗号分隔字符串），直接覆盖更新该条记忆的检索关键词标签。",
-    "inputSchema": {
-        "type": "object",
-        "properties": {
-            "action": {"type": "string", "enum": ["search", "tags"], "description": "要执行的操作：search / tags"},
-            "q": {"type": "string", "description": "search：检索记忆正文的关键词（多个关键词用空格隔开，需全部命中；只传 id 单查时可省略）"},
-            "limit": {"type": "integer", "description": "search 返回条数，默认 10"},
-            "offset": {"type": "integer", "description": "search 翻页偏移，默认 0"},
-            "id": {"type": "string", "description": "tags 必填：记忆序号 id（search 返回的 id）；search 时传 id = 直接看这一条"},
-            "tags": {"oneOf": [{"type": "array", "items": {"type": "string"}}, {"type": "string"}], "description": "tags 必填：新的检索关键词列表（字符串数组或逗号分隔字符串）"}
-        },
-        "required": ["action"]
-    },
-    "handler": tool_memory
-}
-
-
 def _slim_note(d):
-    # 11-04 工具精简第二轮：笔记条目里的空串 / pinned:false / created_at（updated_at 已带）对 AI 没有信息量，不再返回
+    # [位置:tools_server.py·_slim_note] [精简笔记列表条目并过滤 reason] [去掉空串、pinned:false、created_at 与已下线的 reason 字段] [注释时间 2026-11-29]
     if not isinstance(d, dict): return d
     out = {}
     for k, v in d.items():
-        if k == "created_at" or v == "" or v is None or (k == "pinned" and v is False): continue
+        if k in ("created_at", "reason") or v == "" or v is None or (k == "pinned" and v is False): continue
         out[k] = v
     return out
 
@@ -1572,8 +1636,6 @@ def tool_notebook_read(args):
         "total_lines": full.get("total_lines"),
         "chars": full.get("chars"),
     }
-    if full.get("reason"):
-        out["reason"] = full.get("reason")
     if full.get("start_line") is not None:
         out["start_line"] = full.get("start_line")
         out["end_line"] = full.get("end_line")
@@ -1652,7 +1714,13 @@ def tool_notebook_list_v2(args):
 # [位置:tools_server.py·tool_notebook_write] [新建笔记或整篇覆写/追加] [11-29：对齐原生 write_file，不传 id 新建，传 id 默认整篇覆写（可 mode=append 追加）] [注释时间 2026-11-29]
 def tool_notebook_write(args):
     if args.get("id") in (None, ""):
-        return tool_notebook_add(args)
+        res = tool_notebook_add(args)
+        if isinstance(res, dict) and res.get("id") is not None and args.get("pinned") is True:
+            sid = str(args.get("session_id") or "").strip()
+            p = api_post_key("%s:3000/internal/paper/pin" % BASE_URL, {"id": res["id"], "pinned": True, "session_id": sid})
+            if isinstance(p, dict) and p.get("success"):
+                res["pinned"] = True
+        return res
     raw_mode = str(args.get("mode") or "replace").strip().lower()
     if raw_mode not in ("replace", "append"):
         return {"error": "write 传 id 时 mode 只能是 replace（整篇覆盖）或 append（追加到末尾）"}
@@ -1700,12 +1768,12 @@ def tool_notebook_edit(args):
     if mode not in ("append", "replace", "patch"):
         return {"error": "mode 只能是 append、replace 或 patch"}
     payload = {"id": pid, "mode": mode, "session_id": sid}
-    for k in ("content", "old", "new", "title", "summary", "reason"):
+    for k in ("content", "old", "new", "title", "summary"):
         if args.get(k) is not None:
             payload[k] = str(args.get(k))
     if args.get("replace_all") is not None:
         payload["replace_all"] = bool(args.get("replace_all"))
-    has_body_or_meta = any(k in payload for k in ("content", "old", "title", "summary", "reason"))
+    has_body_or_meta = any(k in payload for k in ("content", "old", "title", "summary"))
     if not has_body_or_meta:
         if move_data is not None or pin_data is not None:
             res = {"title": str((move_data or pin_data).get("title") or "（无标题）")}
@@ -1714,7 +1782,7 @@ def tool_notebook_edit(args):
             if pin_data is not None:
                 res["pinned"] = bool(pin_data.get("pinned"))
             return res
-        return {"error": "没有要改的内容：old+new / content / title / summary / reason / pinned / folder 至少给一个"}
+        return {"error": "没有要改的内容：old+new / content / title / summary / pinned / folder 至少给一个"}
     data = api_post_key("%s:3000/internal/paper/edit" % BASE_URL, payload)
     if "_error" in data:
         return {"error": "AI 的笔记本修改失败: %s" % data["_error"]}
@@ -1818,37 +1886,114 @@ def tool_notebook(args):
     return tool_notebook_edit(args)
 
 
-TOOLS["notebook"] = {
-    "description": "管理个人笔记本，用来安放沉淀下来的长期记忆与随手整理的内容。\n\n展示与使用方式：\n笔记本目录与每篇笔记的摘要会一直呈现在上下文中，方便随时知道自己记过什么。\n置顶笔记的正文会直接进入上下文，适合存放长期稳定且需要反复参考的内容；未置顶笔记可分文件夹自由记录，按需读取。\n\n操作方式：\naction=\"list\" 浏览目录，无参返回概览与文件夹树，传 folder 查看该目录的直接子文件夹与笔记，支持 limit/offset 翻页；\naction=\"read\" 按 id 读笔记（返回干净正文、总行数与字数），长笔记可配 start_line/end_line 分段读（带行号，复制 old 片段时去掉行号前缀）；\naction=\"search\" 按 q 全文检索（空格多词全命中，regex=true 支持正则，folder 可限定目录并递归子目录），返回命中行号与片段；\naction=\"write\" 新建笔记（传 title、content，可选 folder 自动建目录、summary 摘要），或传 id+mode=\"replace\"/\"append\" 整篇覆写或追加；\naction=\"edit\" 按 id 精细修改：传 old+new 局部精确替换（replace_all=true 全替换，new 空串即删除），也可改 title、summary、pinned（true 置顶）或传 folder 移动笔记（空串移回根目录）；\naction=\"delete\" 按 id 删除笔记（删前自动备份）；\naction=\"folder\" 管理文件夹：op 支持 add（按 path 逐级新建）、rename（path 改为 new_name）、delete（仅删空目录）、summary（改 path 的一句话摘要）。",
+# [位置:tools_server.py·notebook_* 原子工具] [将 22 参 notebook 拆为 7 个沙盒风格原子工具，旧名 notebook 移入 _LEGACY_TOOLS] [注释时间 2026-12-01]
+TOOLS["notebook_list"] = {
+    "description": "浏览个人笔记本目录：无参返回概览与文件夹树，传 folder 返回该目录直接子文件夹与笔记，支持翻页。",
     "inputSchema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["list", "read", "search", "write", "edit", "delete", "folder"], "description": "要执行的操作：list / read / search / write / edit / delete / folder"},
-            "id": {"type": "integer", "description": "read / edit / delete 必填；write 传入表示改写已有笔记，不传表示新建"},
-            "start_line": {"type": "integer", "description": "read：分段读起始行号（从 1 起，带行号返回）"},
-            "end_line": {"type": "integer", "description": "read：分段读结束行号（不传默认从 start_line 起读 200 行）"},
-            "numbered": {"type": "boolean", "description": "read：全文读时设为 true 也可附带行号，默认 false（便于直接复制 old 片段）"},
-            "q": {"type": "string", "description": "search 必填：搜索关键词（空格分隔多词全命中），配 regex=true 支持正则"},
-            "regex": {"type": "boolean", "description": "search：为 true 时按正则搜索，默认 false"},
-            "recursive": {"type": "boolean", "description": "search：传 folder 时是否递归搜索子文件夹，默认 true"},
-            "limit": {"type": "integer", "description": "list / search：返回条数，默认 10，最多 50"},
-            "offset": {"type": "integer", "description": "list / search：翻页偏移，默认 0"},
-            "content": {"type": "string", "description": "write：正文；edit：追加或覆写正文"},
-            "title": {"type": "string", "description": "write / edit：笔记标题"},
-            "summary": {"type": "string", "description": "write / edit：一句话摘要；folder(op=summary) 必填：文件夹摘要"},
-            "reason": {"type": "string", "description": "write / edit：可选，记录原因"},
-            "mode": {"type": "string", "enum": ["replace", "append", "patch"], "description": "write 传 id 时默认 replace（可 append）；edit 传 old+new 自动走 patch，否则默认 append"},
-            "old": {"type": "string", "description": "edit 局部替换：要替换的原正文片段（须与正文一字不差且唯一命中，勿带行号前缀）"},
-            "new": {"type": "string", "description": "edit 局部替换：替换后的新文本（传空串即删除 old 片段）"},
-            "replace_all": {"type": "boolean", "description": "edit 局部替换：为 true 时替换正文里所有匹配的 old 片段，默认 false"},
-            "folder": {"type": "string", "description": "list：查看指定文件夹（fid 或路径）的直接子文件夹与笔记；search：限定目录；write：新建时放进的文件夹（自动建）；edit：移动笔记到目标文件夹（空串移回根目录，不存在自动建）"},
-            "pinned": {"type": "boolean", "description": "edit / write：true=置顶 / false=取消置顶（置顶正文进上下文 Pinned Notes 块）"},
-            "op": {"type": "string", "enum": ["add", "rename", "delete", "summary"], "description": "folder 必填：add（逐级新建）/ rename（重命名）/ delete（删空目录）/ summary（改摘要）"},
-            "path": {"type": "string", "description": "folder 必填：文件夹完整路径（rename/delete/summary 也认 fid）"},
-            "new_name": {"type": "string", "description": "folder(op=rename) 必填：新文件夹名（不含 /，1-30 字）"}
-        },
-        "required": ["action"]
+            "folder": {"type": "string", "description": "可选：文件夹路径或 fid"},
+            "limit": {"type": "integer", "description": "返回条数，默认 10，最大 50"},
+            "offset": {"type": "integer", "description": "翻页偏移，默认 0"}
+        }
     },
+    "handler": tool_notebook_list_v2
+}
+TOOLS["notebook_read"] = {
+    "description": "按 id 读取笔记正文、总行数与字数；长笔记可传 start_line/end_line 带行号分段读。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "integer", "description": "笔记 id"},
+            "start_line": {"type": "integer", "description": "分段读起始行（从 1 起）"},
+            "end_line": {"type": "integer", "description": "分段读结束行（默认读 200 行）"},
+            "numbered": {"type": "boolean", "description": "全文读时是否带行号，默认 false"}
+        },
+        "required": ["id"]
+    },
+    "handler": tool_notebook_read
+}
+TOOLS["notebook_search"] = {
+    "description": "全文检索笔记本（多词全命中或 regex=true 正则），返回命中行号与片段，可限定 folder 递归搜索。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "q": {"type": "string", "description": "关键词（空格隔开）或正则"},
+            "folder": {"type": "string", "description": "可选：限定目录路径或 fid"},
+            "regex": {"type": "boolean", "description": "是否正则匹配，默认 false"},
+            "recursive": {"type": "boolean", "description": "传 folder 时是否递归子目录，默认 true"},
+            "limit": {"type": "integer", "description": "返回条数，默认 10，最大 50"},
+            "offset": {"type": "integer", "description": "翻页偏移，默认 0"}
+        },
+        "required": ["q"]
+    },
+    "handler": tool_notebook_search
+}
+TOOLS["notebook_write"] = {
+    "description": "新建笔记（放长期结构化资料与约定），或传 id 对已有笔记整篇覆写/追加。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "content": {"type": "string", "description": "笔记正文"},
+            "title": {"type": "string", "description": "标题"},
+            "folder": {"type": "string", "description": "可选：文件夹路径（不存在自动建）"},
+            "summary": {"type": "string", "description": "可选：一句话摘要"},
+            "pinned": {"type": "boolean", "description": "可选：true=置顶进上下文"},
+            "id": {"type": "integer", "description": "可选：传入则改写该笔记，不传则新建"},
+            "mode": {"type": "string", "enum": ["replace", "append"], "description": "传 id 时：replace（默认）或 append"}
+        },
+        "required": ["content"]
+    },
+    "handler": tool_notebook_write
+}
+TOOLS["notebook_edit"] = {
+    "description": "按 id 精细修改笔记：old+new 局部精确替换，或改标题/摘要/置顶，或传 folder 移动笔记（空串回根目录）。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "integer", "description": "笔记 id"},
+            "old": {"type": "string", "description": "要替换的原文（唯一命中，勿带行号）"},
+            "new": {"type": "string", "description": "替换文本（空串即删除 old）"},
+            "replace_all": {"type": "boolean", "description": "替换全部匹配，默认 false"},
+            "title": {"type": "string", "description": "新标题"},
+            "summary": {"type": "string", "description": "新摘要"},
+            "pinned": {"type": "boolean", "description": "true=置顶 / false=取消置顶"},
+            "folder": {"type": "string", "description": "移动到目标文件夹（空串移回根目录）"},
+            "content": {"type": "string", "description": "未传 old 时配合 mode 覆写或追加正文"},
+            "mode": {"type": "string", "enum": ["patch", "append", "replace"], "description": "传 old 自动 patch；否则默认 append"}
+        },
+        "required": ["id"]
+    },
+    "handler": tool_notebook_edit
+}
+TOOLS["notebook_delete"] = {
+    "description": "按 id 删除一篇普通笔记（删前自动备份）。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "integer", "description": "要删除的笔记 id"}
+        },
+        "required": ["id"]
+    },
+    "handler": tool_notebook_delete
+}
+TOOLS["notebook_folder"] = {
+    "description": "管理笔记本文件夹：add（逐级新建）、rename（重命名）、delete（删空目录）、summary（改摘要）。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "op": {"type": "string", "enum": ["add", "rename", "delete", "summary"], "description": "add / rename / delete / summary"},
+            "path": {"type": "string", "description": "文件夹完整路径（rename/delete/summary 也认 fid）"},
+            "new_name": {"type": "string", "description": "rename 必填：新名称（不含 /，1~30 字）"},
+            "summary": {"type": "string", "description": "summary 必填：一句话摘要"}
+        },
+        "required": ["op", "path"]
+    },
+    "handler": tool_notebook_folder
+}
+_LEGACY_TOOLS["notebook"] = {
+    "description": "（已拆分为 notebook_list/read/search/write/edit/delete/folder，此为旧名兜底入口）",
+    "inputSchema": {"type": "object", "properties": {}},
     "handler": tool_notebook
 }
 
@@ -1883,7 +2028,7 @@ def tool_todo(args):
 
 
 TOOLS["todo"] = {
-    "description": "管理她的待办清单。action=\"add\" 新增待办，text 必填，remind_at 可选（YYYY-MM-DD HH:mm，须为未来时间，到点自动推送提醒）；action=\"list\" 查看全部未完成待办及对应 id；action=\"delete\" 传入 id 删除待办，仅在她明确要求、已办完或取消时调用。",
+    "description": "管理她的待办清单。add 新增（可带未来时间 remind_at 定时推送）；list 看未完成清单；delete 仅在她明确要求、已办完或取消时删。",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -1966,19 +2111,29 @@ def _world_usage():
 
 
 def tool_world_list(args):
+    # [位置:tools_server.py·tool_world_list] [支持 depth 限制目录深度并回传 dirs] [注释时间 2026-12-01]
     base, err = _world_path(args.get("path"), want_file=False)
     if err:
         return err
     if not os.path.isdir(base):
         return {"error": "目录不存在：" + str(args.get("path") or "")}
-    # [位置:tools_server.py·tool_world_list] [统计并入同一遍 walk] [2026-10-27 审查 P2：原来文件清单走一遍
-    # os.walk、配额统计（_world_usage）再全量走一遍，小世界文件多了双倍 IO；根目录 list 时并成一遍。
-    # 只在 base 就是小世界根目录时合并，子目录 list 的 count/used_bytes 仍是全库口径（回退 _world_usage）] [注释时间 2026-10-27]
+    try:
+        max_depth = int(args.get("depth") or 0)
+    except (TypeError, ValueError):
+        max_depth = 0
     items = []
+    dirs_out = []
     total, count = 0, 0
-    at_root = os.path.realpath(base) == os.path.realpath(WORLD_ROOT)
+    base_real = os.path.realpath(base)
+    at_root = base_real == os.path.realpath(WORLD_ROOT) and max_depth <= 0
     for dp, dns, fns in os.walk(base):
         dns[:] = sorted(d for d in dns if not d.startswith("."))
+        rel_dp = os.path.relpath(dp, base)
+        cur_depth = 0 if rel_dp == "." else rel_dp.count(os.sep) + 1
+        if max_depth > 0 and (cur_depth + 1) >= max_depth:
+            for d in dns:
+                dirs_out.append(_world_rel(os.path.join(dp, d)) + "/")
+            dns[:] = []
         for fn in sorted(fns):
             fp = os.path.join(dp, fn)
             try:
@@ -1995,8 +2150,9 @@ def tool_world_list(args):
                               "updated": datetime.datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M")})
     if not at_root:
         total, count = _world_usage()
-    # [位置:tools_server.py·tool_world_list 返回] [批2：配额数字只在用量超 80% 时返回] [2026-10-28]
-    out = {"files": items}   # [批3精简（11-05）：base_url 恒定砍（页面地址在工具描述里）；count 砍（10-28）：和 files 条数重复，文件数接近上限时才给] [2026-11-05]
+    out = {"files": items}
+    if dirs_out:
+        out["dirs"] = dirs_out
     if count * 5 >= WORLD_MAX_FILES * 4:
         out["count"] = count
         out["max_files"] = WORLD_MAX_FILES
@@ -2007,6 +2163,7 @@ def tool_world_list(args):
 
 
 def tool_world_read(args):
+    # [位置:tools_server.py·tool_world_read] [统一行号前缀为 6 位右对齐 | 格式，新增 numbered 参数] [与 notebook_read 口径一致] [注释时间 2026-12-01]
     real, err = _world_path(args.get("path"))
     if err:
         return err
@@ -2018,7 +2175,8 @@ def tool_world_read(args):
     out = {"size": len(text.encode("utf-8")), "url": ((WORLD_URL + "/" + _world_rel(real)) if WORLD_URL else _world_rel(real)), "total_lines": total_lines}
     # [位置:tools_server.py·tool_world_read 分段读] [read 可带 start_line/end_line 定点看片段省 token，返回带行号] [注释时间 2026-11-07]
     start, end = args.get("start_line"), args.get("end_line")
-    if start not in (None, "") or end not in (None, ""):
+    want_num = args.get("numbered") is True
+    if start not in (None, "") or end not in (None, "") or want_num:
         try:
             start = 1 if start in (None, "") else int(start)
             end = 0 if end in (None, "") else int(end)
@@ -2031,13 +2189,13 @@ def tool_world_read(args):
         lines = text.split("\n")
         if lines and lines[-1] == "":
             lines.pop()
-        if start > total_lines:
+        if total_lines > 0 and start > total_lines:
             return {"error": "文件共 %d 行，start_line=%d 超出" % (total_lines, start)}
         if not end or end > total_lines:
             end = total_lines
         parts, used, last = [], 0, start - 1
         for i in range(start, end + 1):
-            piece = "%d\u2192%s" % (i, lines[i - 1])
+            piece = "%6d | %s" % (i, lines[i - 1])
             if parts and used + len(piece) + 1 > WORLD_READ_MAX:
                 break
             parts.append(piece)
@@ -2054,6 +2212,84 @@ def tool_world_read(args):
     else:
         out["content"] = text
     return out
+
+
+def tool_world_search(args):
+    # [位置:tools_server.py·tool_world_search] [小世界跨文件全文/正则搜索] [返回文件路径、行号与命中行，可直接接 world_read 分段读] [注释时间 2026-12-01]
+    q = str((args or {}).get("q") or "").strip()
+    if not q:
+        return {"error": "q 必填：搜索关键词（空格多词）或正则"}
+    base, err = _world_path((args or {}).get("path"), want_file=False)
+    if err:
+        return err
+    if not os.path.isdir(base):
+        return {"error": "目录不存在：" + str((args or {}).get("path") or "")}
+    use_regex = (args or {}).get("regex") is True or str((args or {}).get("regex") or "").lower() == "true"
+    try:
+        limit = max(1, min(50, int((args or {}).get("limit") or 20)))
+    except (TypeError, ValueError):
+        limit = 20
+    pat = None
+    terms = []
+    if use_regex:
+        try:
+            pat = re.compile(q, re.IGNORECASE)
+        except re.error as e:
+            return {"error": "正则表达式无效: %s" % e}
+    else:
+        terms = [t.lower() for t in re.split(r"\s+", q) if t]
+    items = []
+    total_files = 0
+    for dp, dns, fns in os.walk(base):
+        dns[:] = sorted(d for d in dns if not d.startswith("."))
+        for fn in sorted(fns):
+            if fn.startswith(".") or not fn.lower().endswith(WORLD_EXTS):
+                continue
+            fp = os.path.join(dp, fn)
+            try:
+                with open(fp, encoding="utf-8", errors="replace") as f:
+                    lines = f.read().splitlines()
+            except OSError:
+                continue
+            file_hits = []
+            for idx, ln in enumerate(lines, 1):
+                matched = bool(pat.search(ln)) if use_regex else all(t in ln.lower() for t in terms)
+                if matched:
+                    file_hits.append({"line": idx, "text": ln.strip()[:160]})
+                    if len(file_hits) >= 5:
+                        break
+            if file_hits:
+                total_files += 1
+                if len(items) < limit:
+                    items.append({"path": _world_rel(fp), "matches": file_hits})
+    return {"total": total_files, "items": items}
+
+
+def tool_world_move(args):
+    # [位置:tools_server.py·tool_world_move] [重命名或移动小世界文件] [自动建目标父目录并清理源空目录，免读+写+删三步] [注释时间 2026-12-01]
+    a = args or {}
+    src, err = _world_path(a.get("from") or a.get("src"))
+    if err:
+        return err
+    dst, err = _world_path(a.get("to") or a.get("dst"))
+    if err:
+        return err
+    if src == dst:
+        return {"error": "from 和 to 相同，无需移动"}
+    if not os.path.isfile(src):
+        return {"error": "源文件不存在：" + str(a.get("from") or "")}
+    overwrite = a.get("overwrite") is True or str(a.get("overwrite") or "").lower() == "true"
+    with _world_lock:
+        if os.path.exists(dst) and not overwrite:
+            return {"error": "目标文件已存在（如需覆盖请传 overwrite=true）：" + str(a.get("to") or "")}
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        os.replace(src, dst)
+        d = os.path.dirname(src)
+        root = os.path.realpath(WORLD_ROOT)
+        while d != root and d.startswith(root + os.sep) and not os.listdir(d):
+            os.rmdir(d)
+            d = os.path.dirname(d)
+    return {"ok": True, "path": _world_rel(dst)}
 
 
 def tool_world_write(args):
@@ -2157,7 +2393,7 @@ def tool_world_delete(args):
 
 
 def tool_world(args):
-    action, err = _pick_action(args, ("list", "read", "write", "edit", "delete"))
+    action, err = _pick_action(args, ("list", "read", "search", "write", "edit", "move", "delete"))
     if err:
         return err
     try:
@@ -2166,33 +2402,123 @@ def tool_world(args):
             return tool_world_list(args)
         if action == "read":
             return tool_world_read(args)
+        if action == "search":
+            return tool_world_search(args)
         if action == "write":
             return tool_world_write(args)
         if action == "edit":
             return tool_world_edit(args)
+        if action == "move":
+            return tool_world_move(args)
         return tool_world_delete(args)
     except Exception as e:
         return {"error": "小世界操作失败: %s" % e}
 
 
-TOOLS["world"] = {
-    # [位置:tools_server.py·TOOLS.world] [小世界工具入口] [11-07 加 edit（old/new 定点替换 + append 追加）与 read 分段（start_line/end_line 带行号），改已有文件免整页重写] [注释时间 2026-11-07]
-    "description": "管理小世界静态页面文件（她在小手机「小世界」页查看；仅允许文本类文件如 html/css/js/json/md/txt/svg/csv/xml，单文件不超过 512KB、总量不超过 20MB，不可执行命令）。action=\"list\" 列出目录（path 为空即根目录）；action=\"read\" 读取文件内容（返回带行号，可配 start_line 与 end_line 分段读以节省上下文）；action=\"write\" 传入 path 与完整 content 新建或整份覆盖；action=\"edit\" 局部修改已有文件，传 old 与 new（old 须从 read 原样复制且唯一命中，replace_all=true 全替换，new 空串即删除），或传 append=true 与 new 追加到文件末尾；action=\"delete\" 删除指定文件。小改动优先用 edit/append，新建或大幅重构再用 write。",
+def _world_wrap(fn):
+    def _h(args):
+        try:
+            os.makedirs(WORLD_ROOT, exist_ok=True)
+            return fn(args)
+        except Exception as e:
+            return {"error": "小世界操作失败: %s" % e}
+    return _h
+
+
+# [位置:tools_server.py·world_* 原子工具] [将小世界拆为 7 个对齐原生沙盒的文件工具，旧名 world 移入 _LEGACY_TOOLS] [注释时间 2026-12-01]
+TOOLS["world_list"] = {
+    "description": "列出小世界静态页面目录与文本文件（她在小手机「小世界」页查看）。",
     "inputSchema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["list", "read", "write", "edit", "delete"], "description": "要执行的操作：list / read / write / edit / delete"},
-            "path": {"type": "string", "description": "相对小世界根目录的路径，如 index.html、room/notes.md；list 可留空表示根目录"},
-            "content": {"type": "string", "description": "write 必填：完整文件内容"},
-            "old": {"type": "string", "description": "edit 必填：要替换的原文，从 read 结果原样复制（含空格缩进换行），须唯一命中"},
-            "new": {"type": "string", "description": "edit 必填：替换成的内容（空串=删掉 old）；append=true 时为追加内容"},
-            "replace_all": {"type": "boolean", "description": "edit 可选：true=替换所有命中（默认只替换一处；多处命中且没开它会报错）"},
-            "append": {"type": "boolean", "description": "edit 可选：true=把 new 追加到文件末尾（原文件末尾没换行会先补一个），此时不用 old"},
-            "start_line": {"type": "integer", "description": "read 可选：起始行（1 起），和 end_line 搭配看指定片段"},
-            "end_line": {"type": "integer", "description": "read 可选：结束行（含），缺省读到末尾"}
-        },
-        "required": ["action"]
+            "path": {"type": "string", "description": "可选：相对目录，留空为根目录"},
+            "depth": {"type": "integer", "description": "可选：最大遍历深度（0 或不传=递归全部）"}
+        }
     },
+    "handler": _world_wrap(tool_world_list)
+}
+TOOLS["world_read"] = {
+    "description": "读取小世界文本文件内容与总行数，支持 start_line/end_line 带行号分段读。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "相对路径，如 index.html"},
+            "start_line": {"type": "integer", "description": "分段读起始行（1 起）"},
+            "end_line": {"type": "integer", "description": "分段读结束行（含）"},
+            "numbered": {"type": "boolean", "description": "全文读时是否附行号，默认 false"}
+        },
+        "required": ["path"]
+    },
+    "handler": _world_wrap(tool_world_read)
+}
+TOOLS["world_search"] = {
+    "description": "跨文件搜索小世界文本（空格多词或 regex=true 正则），返回路径、行号与命中行。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "q": {"type": "string", "description": "关键词或正则"},
+            "path": {"type": "string", "description": "可选：限定子目录"},
+            "regex": {"type": "boolean", "description": "是否正则匹配，默认 false"},
+            "limit": {"type": "integer", "description": "最多返回文件数，默认 20，最大 50"}
+        },
+        "required": ["q"]
+    },
+    "handler": _world_wrap(tool_world_search)
+}
+TOOLS["world_write"] = {
+    "description": "新建或整份覆写小世界文本文件（限 html/css/js/json/md/txt/svg/csv/xml，单文件 <=512KB）。小改动优先用 world_edit。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "相对路径，如 room/index.html"},
+            "content": {"type": "string", "description": "完整文件内容"}
+        },
+        "required": ["path", "content"]
+    },
+    "handler": _world_wrap(tool_world_write)
+}
+TOOLS["world_edit"] = {
+    "description": "局部修改已有小世界文件：old+new 精确替换（空串即删），或 append=true 末尾追加。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "相对路径"},
+            "old": {"type": "string", "description": "要替换的原文（唯一命中，勿带行号）"},
+            "new": {"type": "string", "description": "替换文本或追加内容（空串即删 old）"},
+            "replace_all": {"type": "boolean", "description": "替换全部匹配，默认 false"},
+            "append": {"type": "boolean", "description": "true=追加到末尾（此时不需 old）"}
+        },
+        "required": ["path", "new"]
+    },
+    "handler": _world_wrap(tool_world_edit)
+}
+TOOLS["world_move"] = {
+    "description": "重命名或移动小世界文件（自动建目标目录并清理源空目录）。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "from": {"type": "string", "description": "源相对路径"},
+            "to": {"type": "string", "description": "目标相对路径"},
+            "overwrite": {"type": "boolean", "description": "目标已存在时是否覆盖，默认 false"}
+        },
+        "required": ["from", "to"]
+    },
+    "handler": _world_wrap(tool_world_move)
+}
+TOOLS["world_delete"] = {
+    "description": "删除小世界指定文件。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "相对路径"}
+        },
+        "required": ["path"]
+    },
+    "handler": _world_wrap(tool_world_delete)
+}
+_LEGACY_TOOLS["world"] = {
+    "description": "（已拆分为 world_list/read/search/write/edit/move/delete，此为旧名兜底入口）",
+    "inputSchema": {"type": "object", "properties": {}},
     "handler": tool_world
 }
 
@@ -2389,8 +2715,11 @@ def tool_netease(args):
         v = args.get(k)
         if v is None or v == "" or (isinstance(v, (list, tuple)) and not v):
             return {"error": "action=%s 缺必填参数：%s" % (action, {"songId":"song","songid":"song","songIds":"songs"}.get(k,k))}
-    if action == "add_to_playlist":
-        args = dict(args or {})
+    args.pop("action", None)
+    if action in ("lyrics", "push"):
+        args.pop("song", None)
+    elif action == "add_to_playlist":
+        args.pop("songs", None)
         args["playlistId"] = NETEASE_PLAYLIST_ID if NETEASE_PLAYLIST_ID else args.get("playlistId")
         args["confirm"] = True
     res = _proxy_mcp_tool(_NETEASE_UPSTREAM, up, args)
@@ -2433,7 +2762,7 @@ def tool_netease(args):
     return res
 
 TOOLS["netease"] = {
-    "description": "连接网易云音乐进行查歌、听歌与推歌。action=\"search\" 传入 query 搜歌（limit 默认 10 最大 20，支持 offset 翻页）；action=\"recent\" 查看她最近一周的听歌记录（limit 默认 5 最大 20）；action=\"lyrics\" 传入歌曲 id（song）获取歌词、翻译与罗马音；action=\"listen\" 传入歌曲 id 或分享链接（song）读取歌曲音乐结构（VIP 曲目可能受限）；action=\"add_to_playlist\" 传入 1-100 个歌曲 id（songs）加入她的「谢」歌单；action=\"push\" 传入单个歌曲 id（song）推送到她手机播放。",
+    "description": "网易云音乐查歌、听歌与推歌。支持 search、recent（她近一周听歌）、lyrics、listen（音乐结构）、add_to_playlist（加「谢」歌单）、push（推到她手机播放）。",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -2451,7 +2780,7 @@ TOOLS["netease"] = {
 
 # 截图 / 看图 / 子智能体（11-04 从 yun-mcp-v2 复制进工具集，见 vision_tools.py）
 import vision_tools as _vision_tools
-_vision_tools.register(TOOLS)
+_vision_tools.register(TOOLS, _LEGACY_TOOLS)
 
 # 旧名兜底：合并前用过的 6 个名字仍可调用（:2086 调用侧 TOOLS.get or _LEGACY_TOOLS.get），但不在 tools/list 里出现
 for _n, _legacy_action in (("netease_search", "search"), ("netease_recent_play", "recent"), ("netease_lyrics", "lyrics"), ("netease_music_listen", "listen"), ("netease_playlist_add_songs", "add_to_playlist"), ("netease_push_to_phone", "push")):
@@ -2744,12 +3073,12 @@ if __name__ == "__main__":
     print(f"小世界MCP工具集启动 -> http://{LISTEN_HOST}:{PORT}")
     # [位置:tools_server.py·启动自检] [2026-10-27 审查：token 没配上也打印「已加载」，实际全部 401 还看不出来] [注释时间 2026-10-27]
     if not API_TOKEN:
-        print("⚠️ 警告: MCP_TOOLS_API_TOKEN 未设置，所有请求都会 401（客户端表现为连不上）", flush=True)
+        print("[tools-server] 警告: MCP_TOOLS_API_TOKEN 未设置，所有请求都会 401（客户端表现为连不上）", flush=True)
     else:
-        print("🔑 鉴权: Bearer Token (API_TOKEN 已从环境变量 MCP_TOOLS_API_TOKEN 加载)")
-    print(f"📡 暴露 {len(TOOLS)} 个工具:")
+        print("[tools-server] 鉴权: Bearer Token (API_TOKEN 已从环境变量 MCP_TOOLS_API_TOKEN 加载)")
+    print(f"[tools-server] 暴露 {len(TOOLS)} 个工具:")
     for name in sorted(TOOLS.keys()):
-        print(f"   ├─ {name}")
+        print(f"   - {name}")
     server = None
     while True:
         try:
@@ -2758,7 +3087,7 @@ if __name__ == "__main__":
         except Exception as e:
             # systemd restart 时旧进程释放端口有间隙：重试间隔 1s（原 5s 会让新进程最长 5 秒无法接管）
             # [位置:tools_server.py·主循环] [2026-10-27 审查：崩溃重试前不关旧 socket，监听句柄泄漏] [注释时间 2026-10-27]
-            print(time.strftime("[%F %T]") + f" ⚠️ 服务器崩溃: {e}，1秒后重启...", flush=True)
+            print(time.strftime("[%F %T]") + f" [tools-server] 服务器崩溃: {e}，1秒后重启...", flush=True)
             if server is not None:
                 try: server.server_close()
                 except Exception: pass

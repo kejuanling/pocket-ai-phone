@@ -63,7 +63,8 @@ if(CLOUD){ LC=document.createElement('i'); LC.className='sk-lcloud'; LC.innerHTM
   document.head.appendChild(cs); }
 var L={dawn:sky.querySelector('.sk-dawn'),dusk:sky.querySelector('.sk-dusk'),night:sky.querySelector('.sk-night'),wash:sky.querySelector('.sk-wash'),fog:sky.querySelector('.sk-fog'),sun:sky.querySelector('.sk-sun'),moon:sky.querySelector('.sk-lune'),flash:sky.querySelector('.sk-flash'),mbg:sky.querySelector('.sk-mbg'),mbg2:sky.querySelector('.sk-mbg2'),mrim:sky.querySelector('.sk-mrim'),mfade:sky.querySelector('.sk-mfade')};
 /* [位置:phone-sky2.js·极简仰面天空] [极简主题专属仰视穹顶锁屏：接入实时天气与真实月相，白天中心晴蓝向外柔散、夜晚墨黑展开深靛星穹，氛围参数每次受控随机，前四种天气无块状云，顶部始终无缝融回状态栏原色] [2026-11-27] */
-function isMin(){ return document.documentElement.classList.contains('min-layout'); }
+function isMinLayout(){ return document.documentElement.classList.contains('min-layout'); }
+function isSkyWall(){ var lw=document.documentElement.getAttribute('data-lockwall'); return lw?lw==='sky':isMinLayout(); }
 function isMinDark(){ return document.documentElement.classList.contains('ph-dark')||D.getAttribute('data-theme')==='dark'||(P.appear&&P.appear.isDark?P.appear.isDark():cur.night>.5); }
 var MIN_PAL={
   clear:  {n:['#09090b','#131a2f','#223258'],d:['#86b8ea','#bad7f3','#f3f3f1']},
@@ -126,22 +127,59 @@ resize(); addEventListener('resize',function(){ resize(); seed(); });
 /* ---------- 月相（真实日期） ---------- */
 function moonPhase(d){ var syn=29.530588853, ref=Date.UTC(2000,0,6,18,14)/864e5, days=d.getTime()/864e5-ref; return ((days%syn)+syn)%syn/syn; }
 var lunePhase=-1, moonX=0, moonY=0, moonA=0, mist=0;
-/* 月亮（预览版 phone-sky2.js，10-20：要清晰，模糊随机）：
-   每次打开随机一个「透亮度」：一半以上的时候是清清楚楚的硬边月亮，偶尔隔着薄雾、边缘化开一点；月相仍按真实日期 */
-var HAZE=Math.random()<.6?Math.random()*.12:.25+Math.random()*.6, RING=Math.random()<.4;
+/* [位置:phone-sky2.js·drawLune] [写实月相与月海盘面绘制] [以真实日期月相叠加真实月海暗斑分布、高地细肌理、临边昏暗与克制清冷月华，去除随机过度模糊，保证高分屏与水波折射下清冽写实] [注释时间 2026-12-01] */
+var RING=Math.random()<.3;
 function drawLune(){
   var p=moonPhase(new Date()); if(Math.abs(p-lunePhase)<.004) return; lunePhase=p;
-  var c=L.moon, x=c.getContext('2d'), R=118; x.clearRect(0,0,640,640); x.save(); x.translate(320,320);
-  var soft=.97-HAZE*.22, gr=x.createRadialGradient(-R*.18,-R*.2,0,0,0,R);   /* 盘面：亮而实，边缘只留 HAZE 决定的那一点点化开 */
-  gr.addColorStop(0,'#fffaf0'); gr.addColorStop(.62,'#f5efe3'); gr.addColorStop(soft,'#ece4d4'); gr.addColorStop(1,'rgba(232,224,210,'+(HAZE>.2?0:.85)+')');
+  var c=L.moon, x=c.getContext('2d'), R=114; x.clearRect(0,0,640,640); x.save(); x.translate(320,320);
+  /* 1. 月面基底：微弱临边昏暗 + 清亮微暖月岩灰白 */
+  var gr=x.createRadialGradient(-R*.14,-R*.16,R*.05,0,0,R);
+  gr.addColorStop(0,'#fffdf6'); gr.addColorStop(.58,'#f5f0e4'); gr.addColorStop(.88,'#e6e0d2'); gr.addColorStop(.985,'#d7d0c0'); gr.addColorStop(1,'rgba(215,208,192,0)');
   x.fillStyle=gr; x.beginPath(); x.arc(0,0,R,0,6.283); x.fill();
-  /* 一点月海的影子，看得出是月亮不是灯 */
+  /* 2. 真实月海分布与高地肌理（风暴洋/雨海/澄海/静海/丰富海/危海/云海/湿海 + 细碎陨石坑颗粒） */
   x.save(); x.globalCompositeOperation='source-atop';
-  [[-.28,-.22,.3,.09],[.18,-.32,.2,.07],[.06,.14,.34,.08],[-.36,.3,.18,.06],[.4,.26,.15,.05]].forEach(function(m){ var cx=R*m[0], cy=R*m[1], r=R*m[2], g2=x.createRadialGradient(cx,cy,0,cx,cy,r); g2.addColorStop(0,'rgba(168,160,146,'+m[3]+')'); g2.addColorStop(.7,'rgba(168,160,146,'+(m[3]*.55).toFixed(3)+')'); g2.addColorStop(1,'rgba(168,160,146,0)'); x.fillStyle=g2; x.beginPath(); x.arc(cx,cy,r,0,6.283); x.fill(); }); x.restore();
-  /* 暗面：用一个错开的圆去盖，交界永远是弯弯的弧线；画到画布外，只让模糊的影子落回来擦掉 */
-  var waxing=p<.5, k=(1-Math.cos(2*Math.PI*p))/2, cres=k<.5, d=cres?R*(.15+1.32*k):R*1.62*(1-k);   /* k=亮的比例；上下弦时两边都正好亮一半，衔接不跳 */
-  var sx=waxing?1:-1, ro=-.38, OFF=4000;
-  /* [位置:phone-sky2.js·drawLune 内弧过渡] [月牙内弧（亮暗交界）多一层淡过渡] [11-11：交界太硬；先用更大的盖圆各半透明擦两次（亮面边缘渐淡成两级台阶），再正常擦一次；新月/满月附近 sc→0 不加，避免细月牙被吃掉、满月边缘被擦] [注释时间 2026-11-11] */
+  var maria=[
+    /* 风暴洋（左侧大暗区） */
+    [-.46,-.04,.34,.44,-.18,.22],[-.34,.20,.24,.28,.12,.18],[-.52,-.26,.22,.20,-.25,.16],
+    /* 雨海（左上圆弧暗海） */
+    [-.18,-.28,.30,.27,-.1,.26],[-.06,-.42,.18,.14,.15,.15],
+    /* 澄海 & 静海（中右） */
+    [.18,-.26,.20,.19,.08,.24],[.34,.02,.24,.22,-.15,.26],[.12,.04,.16,.14,.2,.14],
+    /* 丰富海 & 危海（右侧边缘标志性暗斑） */
+    [.52,.18,.17,.22,.1,.22],[.62,-.18,.11,.13,-.06,.27],
+    /* 云海 & 湿海（中下与左下） */
+    [-.14,.32,.24,.17,.08,.20],[-.38,.36,.15,.14,-.1,.18],[.08,.44,.16,.12,.12,.14]
+  ];
+  maria.forEach(function(m){
+    x.save(); x.translate(R*m[0],R*m[1]); x.rotate(m[4]); x.scale(1,m[3]/m[2]);
+    var g2=x.createRadialGradient(0,0,R*m[2]*.08,0,0,R*m[2]);
+    g2.addColorStop(0,'rgba(112,116,130,'+m[5]+')');
+    g2.addColorStop(.55,'rgba(122,126,140,'+(m[5]*.68).toFixed(3)+')');
+    g2.addColorStop(.86,'rgba(136,140,152,'+(m[5]*.24).toFixed(3)+')');
+    g2.addColorStop(1,'rgba(136,140,152,0)');
+    x.fillStyle=g2; x.beginPath(); x.arc(0,0,R*m[2],0,6.283); x.fill(); x.restore();
+  });
+  /* 确定性细碎陨石坑与高地颗粒（固定种子，每次打开月面纹理一致） */
+  var mr=mulberry(20261201);
+  for(var ci=0;ci<160;ci++){
+    var ang=mr()*6.283, rad=Math.sqrt(mr())*R*.94, cx=Math.cos(ang)*rad, cy=Math.sin(ang)*rad;
+    var cr=R*(.012+mr()*.052), dark=mr()>.36, al=dark?(.04+mr()*.09):(.03+mr()*.07);
+    var gc=x.createRadialGradient(cx,cy,0,cx,cy,cr);
+    gc.addColorStop(0,dark?'rgba(98,102,116,'+al.toFixed(3)+')':'rgba(255,252,244,'+al.toFixed(3)+')');
+    gc.addColorStop(.68,dark?'rgba(108,112,126,'+(al*.4).toFixed(3)+')':'rgba(255,252,244,'+(al*.35).toFixed(3)+')');
+    gc.addColorStop(1,'rgba(128,128,136,0)');
+    x.fillStyle=gc; x.beginPath(); x.arc(cx,cy,cr,0,6.283); x.fill();
+  }
+  /* 第谷坑与哥白尼坑微弱亮斑 */
+  [[.06,.56,.09,.18],[-.22,-.04,.07,.14]].forEach(function(b){
+    var gb=x.createRadialGradient(R*b[0],R*b[1],0,R*b[0],R*b[1],R*b[2]);
+    gb.addColorStop(0,'rgba(255,253,246,'+b[3]+')'); gb.addColorStop(.45,'rgba(252,248,238,'+(b[3]*.38).toFixed(3)+')'); gb.addColorStop(1,'rgba(252,248,238,0)');
+    x.fillStyle=gb; x.beginPath(); x.arc(R*b[0],R*b[1],R*b[2],0,6.283); x.fill();
+  });
+  x.restore();
+  /* 3. 真实月相明暗界线：保留利落弧线与细腻球面过渡 */
+  var waxing=p<.5, k=(1-Math.cos(2*Math.PI*p))/2, cres=k<.5, d=cres?R*(.15+1.32*k):R*1.62*(1-k);
+  var sx=waxing?1:-1, ro=-.36, OFF=4000;
   function erase(ext,sh,col){
     x.save(); x.globalCompositeOperation='destination-out'; x.fillStyle='#000'; x.shadowColor=col; x.shadowBlur=sh; x.shadowOffsetX=-OFF;
     x.translate(OFF,0); x.rotate(ro); x.scale(sx,1); x.beginPath();
@@ -150,21 +188,27 @@ function drawLune(){
     x.fill('evenodd'); x.restore();
   }
   var sc=Math.min(1,k*5,(1-k)*5);
-  if(sc>.05){ erase(R*.2*sc,R*.1,'rgba(0,0,0,.22)'); erase(R*.1*sc,R*.07,'rgba(0,0,0,.3)'); }
-  erase(0,R*(.035+HAZE*.3),'#000');
-  /* 月晕垫在底下：一圈暖白，一圈更大更淡的冷光 */
-  x.globalCompositeOperation='destination-over';
-  /* 月晕：贴着月亮一圈亮的光辉，往外一圈淡一圈，像真的月亮那样一层层化开；外面偶尔一道彩色的晕环。强弱每次随机 */
-  var GL=.75+Math.random()*.6;
-  /* 每一圈都从 0 开始画、月亮半径以内全透明——不然暗面会被月晕填亮，看着像一个更大的白盘 */
+  if(sc>.05){ erase(R*.09*sc,R*.055,'rgba(0,0,0,.20)'); }
+  erase(0,R*.038,'#000');
+  /* 4. 极淡地球反照轮廓（月牙/弦月时给暗面留一丁点球体存在感） */
+  x.save(); x.globalCompositeOperation='destination-over';
+  var es=Math.max(0,(1-k)*.045);
+  if(es>.006){
+    var ge=x.createRadialGradient(0,0,R*.3,0,0,R);
+    ge.addColorStop(0,'rgba(150,168,208,'+(es*.7).toFixed(3)+')');
+    ge.addColorStop(.92,'rgba(162,178,216,'+es.toFixed(3)+')');
+    ge.addColorStop(1,'rgba(162,178,216,0)');
+    x.fillStyle=ge; x.beginPath(); x.arc(0,0,R*.99,0,6.283); x.fill();
+  }
+  /* 5. 克制清冽的月华：紧贴亮面的薄光边 + 轻柔外晕，不糊月面 */
   function ring(r0,r1,stops){ var g=x.createRadialGradient(0,0,0,0,0,r1); g.addColorStop(0,'rgba(0,0,0,0)'); g.addColorStop(Math.max(0,r0/r1-.001),'rgba(0,0,0,0)'); stops.forEach(function(t){ g.addColorStop(Math.min(1,(r0+(r1-r0)*t[0])/r1),t[1]); }); x.fillStyle=g; x.beginPath(); x.arc(0,0,r1,0,6.283); x.fill(); }
   function col(r,gb,a){ return 'rgba('+r+','+gb+','+Math.max(0,a).toFixed(3)+')'; }
-  /* 贴身的光辉跟着亮的那一弯走：把画好的月亮当成形状，只取它的影子（模糊一层层加大）垫到底下 */
   var tmp=document.createElement('canvas'); tmp.width=640; tmp.height=640; tmp.getContext('2d').drawImage(c,0,0);
-  [[R*.07,.42],[R*.22,.38],[R*.55,.26],[R*1.05,.16]].forEach(function(l){ x.save(); x.setTransform(1,0,0,1,0,0); x.globalCompositeOperation='destination-over';
-    x.shadowColor='rgba(255,246,226,'+Math.min(1,l[1]*GL*(1-HAZE*.3)).toFixed(3)+')'; x.shadowBlur=l[0]*(1+HAZE*.6); x.shadowOffsetX=4000; x.drawImage(tmp,-4000,0); x.restore(); });
-  if(RING) ring(R*1.95,R*2.55,[[0,col(210,'222,255',0)],[.35,col(214,'226,255',.07*GL)],[.55,col(246,'226,214',.06*GL)],[1,col(246,'226,214',0)]]);
-  ring(R*1.5,R*2.7,[[0,col(201,'214,236',0)],[.3,col(201,'214,236',.06)],[1,col(201,'214,236',0)]]);
+  [[R*.07,.32],[R*.26,.20],[R*.65,.095]].forEach(function(l){ x.save(); x.setTransform(1,0,0,1,0,0); x.globalCompositeOperation='destination-over';
+    x.shadowColor='rgba(244,248,255,'+l[1].toFixed(3)+')'; x.shadowBlur=l[0]; x.shadowOffsetX=4000; x.drawImage(tmp,-4000,0); x.restore(); });
+  if(RING) ring(R*1.85,R*2.45,[[0,col(204,'218,252',0)],[.38,col(210,'224,255',.045)],[.62,col(242,'226,216',.035)],[1,col(242,'226,216',0)]]);
+  ring(R*1.35,R*2.55,[[0,col(196,'212,240',0)],[.28,col(196,'212,240',.042)],[1,col(196,'212,240',0)]]);
+  x.restore();
   x.restore();
 }
 
@@ -180,9 +224,12 @@ function update(first){
   var clear=1-e.cloud*.75;
   cur={night:night,rain:e.rain,snow:e.snow,fog:e.fog,cloud:e.cloud,thunder:e.thunder,star:night*clear*(1-e.rain*.9)*(1-e.fog*.6),glint:(1-night)*(1-e.cloud*.7)*(1-e.rain)*(1-e.fog*.5)};
   if(first) sky.classList.add('nofx');
-  L.dawn.style.opacity=(dawn*.62*(1-e.rain*.4)).toFixed(3);
-  L.dusk.style.opacity=(dusk*.7*(1-e.rain*.4)).toFixed(3);
-  L.night.style.opacity=(night*.97).toFixed(3);
+  var apM=(P.appear&&P.appear.get)?P.appear.get():'auto';
+  var vNight=apM==='night'?1:(apM==='day'?0:night);
+  var vDawn=apM==='auto'?dawn:0, vDusk=apM==='auto'?dusk:0;
+  L.dawn.style.opacity=(vDawn*.62*(1-e.rain*.4)).toFixed(3);
+  L.dusk.style.opacity=(vDusk*.7*(1-e.rain*.4)).toFixed(3);
+  L.night.style.opacity=(vNight*.97).toFixed(3);
   L.wash.style.opacity=Math.min(.85,(e.rain*.7+e.snow*.35+e.cloud*.28)*(1-night*.35)).toFixed(3);
   L.fog.style.opacity=(e.fog*.8).toFixed(3);
   /* 太阳：日出时从左侧爬起，正午在屏外上方，日落沉向右侧；有云有雨就淡下去 */
@@ -197,8 +244,8 @@ function update(first){
   var mp=t>=12?(t-ss)/(24-ss+sr):(t+24-ss)/(24-ss+sr);
   var mq=Math.max(0,Math.min(1,mp)); drawLune();
   var lit=(1-Math.cos(2*Math.PI*lunePhase))/2;
-  moonX=W-64-W*.04*mq;   /* [位置:phone-sky2.js·月亮 X] [月亮完整显示] [11-10：原圆心离右边 24px、半径约 59px，右侧被屏幕切掉约 35px；左挪到右缘留 ~13px（11-11：再右移 8px），缓移幅度 5%→4% 保证整夜都不出屏] [注释时间 2026-11-10] */ moonA=night*Math.max(clear,.5+.4*e.fog)*(1-e.rain*.85)*(1-e.fog*.1)*(.6+.4*lit);
-  moonY=H*.055+52-H*.01*Math.sin(Math.PI*mq); mist=Math.max(e.fog,Math.max(0,e.cloud-.35)*.9);
+  moonX=W-58-W*.035*mq; moonA=night*Math.max(clear,.5+.4*e.fog)*(1-e.rain*.85)*(1-e.fog*.1)*(.6+.4*lit);
+  moonY=H*.046+46-H*.01*Math.sin(Math.PI*mq); mist=Math.max(e.fog,Math.max(0,e.cloud-.35)*.9);
   L.moon.style.transform='translate3d('+moonX.toFixed(0)+'px,'+moonY.toFixed(0)+'px,0)';
   L.moon.style.opacity=moonA.toFixed(3);
   if(LC){ LC.style.transform=L.moon.style.transform; LC.style.opacity=moonA.toFixed(3); }
@@ -207,9 +254,10 @@ function update(first){
   if(!isN&&night>.55) D.setAttribute('data-night','1'); else if(isN&&night<.42) D.removeAttribute('data-night');
   P.skyReady=true; if(P.appear) P.appear.sync(); /* 小手机外观「跟随时间」读 data-night，见 phone-set.js P.appear */
   D.setAttribute('data-wx',e.rain?'rain':e.snow?'snow':e.fog?'fog':'clear');
-  if(isMin()) applyMinSky(e,dawn,dusk,!first);
+  if(isSkyWall()) applyMinSky(e,dawn,dusk,!first);
   if(first) requestAnimationFrame(function(){ requestAnimationFrame(function(){ sky.classList.remove('nofx'); }); });
   seed();
+  skyStart();
 }
 var minLastBg='';
 function applyMinSky(e,dawn,dusk,crossfade){
@@ -257,13 +305,33 @@ function rnd(a,b){ return a+Math.random()*(b-a); }
 /* [位置:phone-sky2.js·星星按日期定] [星星每天换一张图、同一天不变] [11-04「桌面的星星要有规律~每天变」：原来每次打开页面都 Math.random 重摆一遍，刷新一下满天星全挪位。现在用「年月日」做种子的伪随机数：同一天任何时候打开都是同一片星空，过了零点换一片；摆法用分格抖动（8 列×3 行各出一颗，不会扎堆也不会大片空着），再用同一个种子洗牌，保证先亮的那几颗（夜色浅时只亮前几颗）也是散开的。「大一点带光晕」的 4 颗也由种子定。跨零点：回到前台（visibilitychange）时检查日期，变了就重摆] [注释时间 2026-11-04] */
 function dayKey(){ var d=new Date(); return d.getFullYear()*10000+(d.getMonth()+1)*100+d.getDate(); }
 function mulberry(a){ return function(){ a|=0; a=a+0x6D2B79F5|0; var t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
+/* [位置:phone-sky2.js·buildStars] [按日期生成上密下疏的自然过渡星空] [每日固定种子，幂律分布 y:0.03~0.75 上密下疏、底部卡片区留白，自由散落加轻度防重叠消除网格机械感，越往下星光越柔淡融进深水] [注释时间 2026-12-01 改：改为上密下疏自然过渡并避开底部卡片] */
 function buildStars(){
-  var key=dayKey(), R=mulberry(key*2654435761%4294967296^0x5bd1e995), cols=8, rows=3, out=[];
-  var pc=document.querySelector('#home .pcard'), pb=pc&&H?pc.getBoundingClientRect().bottom/H:0;   /* [位置:phone-sky2.js·buildStars 上界] [星星不超过首页顶部情侣大卡] [11-10：按卡片实际下沿算比例，取不到（卡未渲染）回退 .3] [注释时间 2026-11-10] */
-  var x0=.04, x1=.96, y0=.025, y1=(pb>.12&&pb<.6)?pb-.012:.3, cw=(x1-x0)/cols, rh=(y1-y0)/rows;
-  for(var rr=0;rr<rows;rr++) for(var cc=0;cc<cols;cc++) out.push({x:x0+(cc+.15+R()*.7)*cw,y:y0+(rr+.15+R()*.7)*rh,r:(.7+R()*2.6)/2,ph:R()*6.28,sp:6.283/(2+R()*3),c:0});
-  for(var i=out.length-1;i>0;i--){ var j=Math.floor(R()*(i+1)), t=out[i]; out[i]=out[j]; out[j]=t; }   /* 洗牌：前 N 颗也散开 */
-  out.forEach(function(st,k){ st.c=k%2; });
+  var key=dayKey(), R=mulberry(key*2654435761%4294967296^0x5bd1e995), N=32, out=[];
+  var x0=.05, x1=.95, y0=.03, y1=.75;
+  for(var n=0;n<N;n++){
+    var sx=0, sy=0;
+    for(var tr=0;tr<14;tr++){
+      sx=x0+R()*(x1-x0);
+      sy=y0+Math.pow(R(),1.75)*(y1-y0);
+      var ok=true;
+      for(var q=0;q<out.length;q++){
+        var dx=(sx-out[q].x)*.48, dy=sy-out[q].y;
+        if(dx*dx+dy*dy<.0018){ ok=false; break; }
+      }
+      if(ok) break;
+    }
+    out.push({x:sx,y:sy,r:.55,mag:.3,ph:R()*6.283,ph2:R()*6.283,sp:.7+R()*1.4,sp2:2.1+R()*2.8,c:0});
+  }
+  for(var i=out.length-1;i>0;i--){ var j=Math.floor(R()*(i+1)), t=out[i]; out[i]=out[j]; out[j]=t; }
+  out.forEach(function(st,k){
+    /* 幂律星等：4 颗清亮主星 + 10 颗中等星 + 18 颗极细微光背景星；越靠近中下部越柔淡 */
+    var vFade=1-.52*Math.max(0,(st.y-.42)/(y1-.42));
+    if(k<4){ st.r=1.25+R()*.32; st.mag=(.90+R()*.10)*vFade; st.twAmp=.26; }
+    else if(k<14){ st.r=.94+R()*.26; st.mag=(.52+R()*.26)*vFade; st.twAmp=.18; }
+    else { st.r=.74+R()*.22; st.mag=(.24+R()*.22)*vFade; st.twAmp=.10; }
+    var tp=R(); st.c=tp<.30?1:(tp<.56?2:0);
+  });
   stars=out; starDay=key;
 }
 function seed(){
@@ -274,15 +342,18 @@ function seed(){
   while(flakes.length<nf) flakes.push({x:rnd(0,1),y:rnd(0,1),r:rnd(1,2.8),v:rnd(18,48),ph:rnd(0,6.28)});
   while(flakes.length>nf) flakes.pop();
 }
-var SC=['255,255,255','240,242,255'];
-/* [位置:phone-sky2.js·星星样式] [抄篝火页：纯白小圆点，直径 0.7~3.3px 随机，透明度 0.2↔1 按 2~5 秒周期缓动闪烁，无光晕无芒] [11-10：原「亮点加光晕」不好看，四角星/十字花哨；要篝火页那种干净的闪烁小白点，再大一丢丢] [注释时间 2026-11-10] */
+var SC=['246,248,255','206,224,255','255,241,220'];
 var touchRips=[], lastTR=0, lastTX=0, lastTY=0;
 function pt(e){ var r=D.getBoundingClientRect(); return {x:(e.clientX-r.left)*(W/r.width),y:(e.clientY-r.top)*(H/r.height)}; }
 D.addEventListener('pointerdown',function(e){ if(reduce||D.querySelector('.win,.tl-ov')) return; var q=pt(e); lastTX=q.x; lastTY=q.y; lastTR=performance.now(); touchRips.push({x:q.x,y:q.y,t:0,d:.95,R:rnd(20,28)}); if(touchRips.length>14) touchRips.shift(); },{passive:true,capture:true});
 D.addEventListener('pointermove',function(e){ return; if(reduce||!e.buttons&&e.pointerType==='mouse') return; if(D.querySelector('.win,.tl-ov')) return; var q=pt(e), now=performance.now(); if(now-lastTR<110||Math.hypot(q.x-lastTX,q.y-lastTY)<22) return; lastTR=now; lastTX=q.x; lastTY=q.y; touchRips.push({x:q.x,y:q.y,t:0,d:1.5,R:rnd(34,52)}); if(touchRips.length>14) touchRips.shift(); },{passive:true,capture:true});
 var T0=performance.now(), last=0;
 var SKYRUN=false;
-function canSky(){ return !document.hidden && !D.classList.contains('app-open') && !(isMin()&&document.documentElement.classList.contains('ph-unlocked')); }
+function canSky(){
+  if(document.hidden) return false;
+  if(!document.documentElement.classList.contains('ph-unlocked')) return true;
+  return !D.classList.contains('app-open') && !isMinLayout();
+}
 /* [位置:phone-sky2.js·drawMinFrame] [极简仰面天空动画帧：晴夜银河/星穹/流星、日间柔和天顶光晕、细雨大雨放射雨丝与水珠、雷雨云腹微闪、下雪迎面景深雪花、大雾轻纱；前四种天气无块状云] [2026-11-27] */
 function drawMinFrame(dt,tt){
   ensureMinParts();
@@ -416,7 +487,7 @@ function frame(now){
   if(now-last<33) return; var dt=Math.min(.1,(now-last)/1000); last=now;
   if(D.querySelector('.tl-ov')) return;                    /* 时间线/全屏覆盖层打开时也停笔 */
   g.clearRect(0,0,W,H); var tt=(now-T0)/1000;
-  if(isMin()){ drawMinFrame(dt,tt); return; }
+  if(isSkyWall()){ drawMinFrame(dt,tt); return; }
   /* 水面波纹线（很淡，慢慢漂；2026-11-28 开启 WebGL 动态水波时让位，避免双层叠加） */
   var waterOn=!!(P.water&&P.water.active&&P.water.active());
   if(!waterOn){
@@ -445,11 +516,11 @@ function frame(now){
     for(var ri=0;ri<1;ri++){ var u=Math.max(0,Math.min(1,(tr.t-ri*.1)/(1-ri*.1))); if(u<=0) continue; var ue=1-Math.pow(1-u,3), rr=tr.R*ue*(1-ri*.22);
       g.strokeStyle='rgba('+rc+','+(Math.pow(1-u,1.6)*.3).toFixed(3)+')'; g.lineWidth=(1.9-ri*.5)*(1-u*.5); g.beginPath(); g.arc(tr.x,tr.y,rr,0,6.283); g.stroke(); }
     var gg=g.createRadialGradient(tr.x,tr.y,0,tr.x,tr.y,tr.R*ez*.8+1); gg.addColorStop(0,'rgba('+rc+','+((1-tr.t)*.07).toFixed(3)+')'); gg.addColorStop(1,'rgba('+rc+',0)'); g.fillStyle=gg; g.beginPath(); g.arc(tr.x,tr.y,tr.R*ez*.8+1,0,6.283); g.fill(); }
-  /* 顶部的小光点：白天像水面反光，夜里是星星；开启 WebGL 动态水波时由着色器接管做水波折射倒影 */
-  var sn=Math.round(3+6*cur.night), sa=Math.max(cur.star,cur.glint*.7);
+  /* 顶部的小光点：白天像水面反光，夜里是真实星等细星；开启 WebGL 动态水波时由着色器接管做水波折射倒影 */
+  var sn=Math.round(4+26*cur.night), sa=Math.max(cur.star,cur.glint*.55);
   if(!waterOn&&sa>.03){
-    for(var i=0;i<sn&&i<stars.length;i++){ var s=stars[i], tw=.5-.5*Math.cos(s.ph+tt*s.sp), a=sa*(.2+.8*tw), x=s.x*W, y=s.y*H;
-      g.globalAlpha=a; g.fillStyle='rgba('+SC[s.c]+',1)'; g.beginPath(); g.arc(x,y,s.r,0,6.283); g.fill(); }
+    for(var i=0;i<sn&&i<stars.length;i++){ var s=stars[i], tw=1-(s.twAmp||.16)*(.5-.5*(.65*Math.sin(s.ph+tt*s.sp)+.35*Math.sin((s.ph2||0)+tt*(s.sp2||2.2)))), a=sa*(s.mag||.5)*tw, x=s.x*W, y=s.y*H;
+      g.globalAlpha=a; g.fillStyle='rgba('+SC[s.c||0]+',1)'; g.beginPath(); g.arc(x,y,s.r,0,6.283); g.fill(); }
     g.globalAlpha=1;
   }
   if(drops.length){
@@ -471,11 +542,13 @@ function frame(now){
   if(flash>0){ flash=Math.max(0,flash-dt*3.2); L.flash.style.opacity=(flash>.5?flash*.5:flash*.2).toFixed(2); } else if(L.flash.style.opacity!=='0') L.flash.style.opacity='0';
 }
 skyStart();
-document.addEventListener('visibilitychange',function(){ if(!document.hidden){ if(isMin()&&!document.documentElement.classList.contains('ph-unlocked')){ rollMinAtm(true); update(); } seed(); skyStart(); } else { SKYRUN=false; } });   /* 11-04：回前台顺手检查日期，跨零点换星空；11-27：极简锁屏回前台直接换新氛围 */
+document.addEventListener('visibilitychange',function(){ if(!document.hidden){ if(isSkyWall()&&!document.documentElement.classList.contains('ph-unlocked')){ rollMinAtm(true); update(); } seed(); skyStart(); } else { SKYRUN=false; } });   /* 11-04：回前台顺手检查日期，跨零点换星空；11-27：仰面天空锁屏回前台直接换新氛围 */
 document.addEventListener('ph:appclose',skyStart);   /* 2026-11-01：关 app 恢复天空（不再轮询） */
+document.addEventListener('ph:relock',function(){ if(isSkyWall()) rollMinAtm(true); update(true); skyStart(); });
+document.addEventListener('ph:unlock',function(){ if(!canSky()) SKYRUN=false; });
 
 update(true); loadWx();
-/* [位置:phone-sky2.js·定时器] [后台/开 app 不空转] [hidden 时跳过天空重绘和天气拉取；2026-11-01 性能批 1 起 app 打开时也跳过（桌面不可见，回来下一拍重算就准）] [注释时间 2026-10-26；2026-11-01 加 app-open 守卫] */
-setInterval(function(){ if(document.hidden||D.classList.contains('app-open')) return; update(); },15000); setInterval(function(){ if(document.hidden||D.classList.contains('app-open')) return; loadWx(); },TTL+30000);
-P.sky={update:update,force:function(o){ force=o||{}; update(); },roll:function(){ rollMinAtm(false); if(isMin()) applyMinSky(env(),minDawn,minDusk,true); },state:function(){ return {wx:wx,cur:cur}; },reflect:function(){ return {moonCanvas:L.moon,moonPhase:lunePhase,moonX:moonX,moonY:moonY,moonA:moonA,W:W,H:H,stars:stars,starN:Math.round(3+6*cur.night),starA:Math.max(cur.star,cur.glint*.7),t0:T0}; }};
+/* [位置:phone-sky2.js·定时器] [后台/开 app 不空转] [hidden 时跳过天空重绘和天气拉取；2026-11-01 性能批 1 起 app 打开时也跳过（桌面不可见，回来下一拍重算就准）；2026-12-01 锁屏可见时放行] [注释时间 2026-10-26；2026-11-01 加 app-open 守卫] */
+setInterval(function(){ if(!canSky()) return; update(); },15000); setInterval(function(){ if(!canSky()) return; loadWx(); },TTL+30000);
+P.sky={update:update,force:function(o){ force=o||{}; update(); },roll:function(){ rollMinAtm(false); if(isSkyWall()) applyMinSky(env(),minDawn,minDusk,true); },state:function(){ return {wx:wx,cur:cur}; },reflect:function(){ return {moonCanvas:L.moon,moonPhase:lunePhase,moonX:moonX,moonY:moonY,moonA:moonA,W:W,H:H,stars:stars,starN:Math.round(4+26*cur.night),starA:Math.max(cur.star,cur.glint*.55),t0:T0}; }};
 })();

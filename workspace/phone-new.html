@@ -15,9 +15,13 @@ try{
   var _ct=JSON.parse(localStorage.getItem("ph.chattheme.v1")||"null");
   var _lay=(_ct&&_ct.layout)||(_ct&&_ct.style)||localStorage.getItem("ph_chat_style")||"";
   var _mn=!_w&&_lay==="min";
-  var _c=_dk?(_mn?"#09090b":"#0f121b"):(_mn?"#f3f3f1":"#e6eef8");
+  var _lw=localStorage.getItem("ph.lockwall.v1")||"";
+  if(_lw!=="sea"&&_lw!=="sky") _lw=_mn?"sky":"sea";
+  var _useSky=_w?_mn:(_lw==="sky");
+  var _c=_dk?(_useSky?"#09090b":"#0f121b"):(_useSky?"#f3f3f1":"#e6eef8");
   var _m=document.querySelector('meta[name="theme-color"]'); if(_m) _m.setAttribute("content",_c);
   document.documentElement.style.backgroundColor=_c;
+  document.documentElement.setAttribute("data-lockwall",_lw);
   if(_dk) document.documentElement.classList.add("ph-dark");
   if(_mn) document.documentElement.classList.add("min-layout");
 }catch(e){}</script>
@@ -46,8 +50,10 @@ try{ if(window.matchMedia&&matchMedia("(min-width:760px)").matches) document.doc
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;background:#dfe8f3;color:var(--ink);font-family:var(--sans);overflow:hidden;overscroll-behavior:none;-webkit-font-smoothing:antialiased;-webkit-user-select:none;user-select:none}
 html.ph-dark,html.ph-dark body{background:#0f121b}
-html.min-layout,html.min-layout body{background:#f3f3f1}
-html.min-layout.ph-dark,html.min-layout.ph-dark body{background:#09090b}
+html.min-layout.ph-unlocked,html.min-layout.ph-unlocked body,html[data-lockwall="sky"],html[data-lockwall="sky"] body{background:#f3f3f1}
+html.min-layout.ph-unlocked.ph-dark,html.min-layout.ph-unlocked.ph-dark body,html[data-lockwall="sky"].ph-dark,html[data-lockwall="sky"].ph-dark body{background:#09090b}
+html:not(.ph-unlocked) .win,html:not(.ph-unlocked) .mn-drawer,html.ph-locked .win,html.ph-locked .mn-drawer{opacity:0!important;visibility:hidden!important;pointer-events:none!important}
+html:not(.ph-unlocked) #lock,html.ph-locked #lock{z-index:60!important}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 /* 壁纸：同一色系的冰蓝白，想换成照片就改 --wall */
 #device{--wall:linear-gradient(180deg,#eef4fb 0%,#e0eaf5 48%,#c9d8ea 100%);
@@ -385,7 +391,6 @@ var APPS={
   set:{n:'设置',i:'set',d:'外观、模型、语音……'},
   theme:{n:'主题',i:'theme',d:'头像名称、聊天主题、字体字号、触感震动。'},
   wake:{n:'唤醒',i:'wake'},
-  mem:{n:'记忆池',i:'mem'},
   tools:{n:'工具集',i:'tools'},
   star:{n:'标星管理',i:'star'},
   push:{n:'推送管理',i:'push'},
@@ -394,8 +399,8 @@ var APPS={
 function icon(id,k,idx){ var a=APPS[id]; return '<button class="app-ic tap '+(k||'')+'" '+(a.go?'data-go="'+a.go+'"':'data-app="'+id+'"')+' style="--i:'+(idx||0)+'"><div class="wrap"><div class="sq"><svg viewBox="0 0 24 24">'+ICON[a.i]+'</svg></div>'+(a.badge?'<div class="badge">'+a.badge+'</div>':'')+'</div><span>'+a.n+'</span></button>'; }
 /* [位置:phone-new.html·order] [桌面第一页顺序] [11-16：待办/唤醒/标星/记忆池/信封从桌面撤下（都有卡片等价入口，点卡片直接进页面），桌面图标只剩 笔记本/工具集/永久上下文；信封 App 同日整个删除（C1）] [注释时间 2026-11-16] */
 var order=['note','tools','perm'], gi=0;   /* 桌面第一页顺序 */
-/* [位置:phone-new.html·appOrder] [宽屏「应用」页顺序·注册表唯一来源] [11-28 随手记12：移除痕迹页面，保留 <trace> 标签] [注释时间 2026-11-28] */
-var appOrder=['todo','note','cal','diary','wake','mem','tools','star','perm','pulse','theme','set'];
+/* [位置:phone-new.html·appOrder] [宽屏「应用」页顺序·注册表唯一来源] [移除已归档的记忆池入口] [注释时间 2026-12-01] */
+var appOrder=['todo','note','cal','diary','wake','tools','star','perm','pulse','theme','set'];
 $('#grid').innerHTML=order.map(function(id){ gi++; return icon(id,'stag',gi<=4?gi+1:gi+2); }).join('');   /* [位置:phone-new.html·grid] [删 qroom 死分支] [2026-10-27 产品确定删假文案时发现：order 数组里没有 'QROOM'，该分支永假、Quiet Room 组件从未渲染（含 CSS 两条），连 CSS 一起删] [注释时间 2026-10-27] */
 /* [位置:phone-new.html·dock] [底栏三个：聊天/主题/设置] [11-16：后台（pulse）也有卡片（第三页「后台 · 备份」），从 dock 撤下；底栏同时改更透明、去投影（见上方 #home .dock）] [注释时间 2026-11-16] */
 $('#dock').innerHTML=['chats','theme','set'].map(function(id){ return icon(id); }).join('');
@@ -434,9 +439,11 @@ function unlock(){
   home.classList.remove('behind'); home.classList.remove('enter'); void home.offsetWidth; home.classList.add('enter');
   setTimeout(setProg,200);
   locked=false;
-  /* [位置:phone-new.html·unlock] [解锁状态类 ph-unlocked] [2026-11-27：标记已解锁，供极简布局隐藏底层气泡天空层并立即同步状态栏颜色] */
+  /* [位置:phone-new.html·unlock] [解锁状态类 ph-unlocked] [2026-11-27：标记已解锁，供极简布局隐藏底层气泡天空层并立即同步状态栏颜色；2026-12-01 补发 ph:unlock 供天空与水波停帧] */
+  document.documentElement.classList.remove('ph-locked');
   document.documentElement.classList.add('ph-unlocked');
   if(window.PH&&PH.appear&&PH.appear.syncBar) PH.appear.syncBar();
+  document.dispatchEvent(new Event('ph:unlock'));
   if(window.PH&&PH.minLayout&&PH.minLayout.on&&!D.querySelector('.win.tk-layer')){
     PH.minLayout.openRootChat();
   }
@@ -459,10 +466,12 @@ if(WIDE){ lock.style.display='none'; locked=false; document.documentElement.clas
   }catch(e){}
 })();
 function relock(){
-  lock.style.visibility=''; lock.style.transition='transform .5s var(--spring),opacity .4s'; lock.style.transform=''; lock.style.opacity='';
-  home.classList.add('behind'); $('#progBar').style.transform='scaleX(0)'; locked=true;
   document.documentElement.classList.remove('ph-unlocked');
+  document.documentElement.classList.add('ph-locked');
+  lock.style.display=''; lock.style.visibility=''; lock.style.transition='transform .5s var(--spring),opacity .4s'; lock.style.transform=''; lock.style.opacity='';
+  home.classList.add('behind'); var pb=$('#progBar'); if(pb) pb.style.transform='scaleX(0)'; locked=true;
   if(window.PH&&PH.appear&&PH.appear.syncBar) PH.appear.syncBar();
+  document.dispatchEvent(new Event('ph:relock'));
 }
 /* [位置:phone-new.html·lkNoti 点击] [点锁屏演示消息=解锁并进聊天列表] [11-16 产品确定：锁屏示例消息点击直接进聊天；locked 时全局 [data-app] 点击被拦（!locked 守卫），所以这里自己 unlock 后再开 chats；找不到 dock 图标就退回用 lock 当动画起点（全屏矩形=无缩放，只剩内容淡入）] [注释时间 2026-11-16] */
 (function(){
@@ -656,7 +665,7 @@ document.addEventListener('pointercancel',gestureEnd,true);
 /* 返回 true = 现在就画（调用方继续往下的渲染代码）；false = 已在手势中，这次画被推迟（调用方直接 return） */
 function afterGesture(key,fn){ if(!GBUSY) return true; GQ[key]=fn; return false; }
 window.PH={D:D,$:$,rectIn:rectIn,anim:anim,drag:drag,buzz:buzz,toast:toast,head:head,markAv:markAv,reduce:reduce,ICON:ICON,afterGesture:afterGesture,appOrder:appOrder,
-  icon:icon,register:function(id,o){ APPREG[id]=o; },app:function(id){ return APPREG[id]; },open:openApp,curWin:function(){ return curWin; },APPS:APPS};
+  icon:icon,register:function(id,o){ APPREG[id]=o; },app:function(id){ return APPREG[id]; },open:openApp,relock:relock,curWin:function(){ return curWin; },APPS:APPS};
 })();
 </script>
 <script defer src="phone-kit.js"></script>

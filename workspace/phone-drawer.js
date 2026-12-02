@@ -67,7 +67,7 @@ var PK_SOLAR={
   star:'<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5" d="M6.03954 7.77203C3.57986 8.32856 2.35002 8.60682 2.05742 9.54773C1.76482 10.4886 2.60325 11.4691 4.2801 13.4299L4.71392 13.9372C5.19043 14.4944 5.42868 14.773 5.53586 15.1177C5.64305 15.4624 5.60703 15.8341 5.53498 16.5776L5.4694 17.2544C5.21588 19.8706 5.08912 21.1787 5.85515 21.7602C6.62117 22.3417 7.77267 21.8115 10.0757 20.7512L10.6715 20.4768C11.3259 20.1755 11.6531 20.0248 12 20.0248C12.3469 20.0248 12.6741 20.1755 13.3285 20.4768L13.9243 20.7512C16.2273 21.8115 17.3788 22.3417 18.1449 21.7602C18.9109 21.1787 18.7841 19.8706 18.5306 17.2544M19.7199 13.4299C21.3968 11.4691 22.2352 10.4886 21.9426 9.54773C21.65 8.60682 20.4201 8.32856 17.9605 7.77203L17.3241 7.62805C16.6251 7.4699 16.2757 7.39083 15.9951 7.17781C15.7144 6.96479 15.5345 6.64194 15.1745 5.99625L14.8468 5.40837C13.5802 3.13612 12.9469 2 12 2C11.0531 2 10.4198 3.13613 9.15316 5.40838"/></svg>',
   todo:'<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path stroke-linejoin="round" d="M8.5 12.5L10.5 14.5L15.5 9.5"/><path d="M22 12C22 16.714 22 19.0711 20.5355 20.5355C19.0711 22 16.714 22 12 22C7.28595 22 4.92893 22 3.46447 20.5355C2 19.0711 2 16.714 2 12C2 7.28595 2 4.92893 3.46447 3.46447C4.92893 2 7.28595 2 12 2C16.714 2 19.0711 2 20.5355 3.46447C21.5093 4.43821 21.8356 5.80655 21.9449 8"/></g></svg>'
 };
-var PK_EN={note:'Notes',cal:'Calendar',wake:'Wake',mem:'Memory',star:'Starred',todo:'Tasks'};
+var PK_EN={note:'Notes',cal:'Calendar',wake:'Wake',star:'Starred',todo:'Tasks'};
 function drawerCatalog(){
   var list=[
     {id:'perm',kind:'app',name:'永久上下文',en:'Context',ic:(P.ICON&&P.ICON.perm)||''},
@@ -79,7 +79,7 @@ function drawerCatalog(){
     {id:'wf',kind:'me',name:'工作流',en:'Workflow',svg:IC.book},
     {id:'jot',kind:'me',name:'随手记',en:'Jot',svg:IC.ok}
   ];
-  ['note','cal','wake','mem','star','todo'].forEach(function(id){
+  ['note','cal','wake','star','todo'].forEach(function(id){
     if(P.APPS&&P.APPS[id]){
       var a=P.APPS[id];
       list.push({id:id,kind:'app',name:a.n,en:PK_EN[id]||'',ic:(P.ICON&&P.ICON[a.i])||''});
@@ -188,10 +188,13 @@ function openPocket(){
     row.classList.add('pk-armed');
     armTimer=setTimeout(disarm,2000);
   }
+  /* [位置:phone-drawer.js·paintPk] [Pocket 列表渲染：隐藏已拖出到侧栏常驻的项] [拖出到常驻后 Pocket 内不再重复显示，拖回「常用」取消固定后重新显示] [注释时间 2026-12-01] */
   function paintPk(){
     disarm();
+    var pinSet={}; drawerPinnedIds().forEach(function(id){ pinSet[id]=1; });
+    var avail=all.filter(function(x){ return !pinSet[x.id]; });
     var q=String(fq.value||'').trim().toLowerCase();
-    var hit=q?all.filter(function(x){ return (x.name+' '+(x.en||'')+' '+x.id).toLowerCase().indexOf(q)>=0; }):all;
+    var hit=q?avail.filter(function(x){ return (x.name+' '+(x.en||'')+' '+x.id).toLowerCase().indexOf(q)>=0; }):avail;
     dl.innerHTML=hit.map(function(item){
       var ic=PK_SOLAR[item.id]||'';
       return '<div class="cs-it mn-pk-it" data-pkid="'+esc(item.id)+'">'+
@@ -199,7 +202,7 @@ function openPocket(){
         '<div class="bd"><div class="t"><b>'+esc(item.name)+'</b>'+(item.en?'<span class="mn-pk-en">'+esc(item.en)+'</span>':'')+'</div></div>'+
         '<button class="mn-pk-open" data-pkopen="'+esc(item.id)+'" type="button" aria-label="打开">'+pkArr+'<span>open</span></button>'+
       '</div>';
-    }).join('')||'<div class="lv-empty">没有匹配的应用</div>';
+    }).join('')||'<div class="lv-empty">'+(avail.length?'没有匹配的应用':'应用都已固定到侧栏')+'</div>';
   }
   fq.addEventListener('input',paintPk);
   paintPk();

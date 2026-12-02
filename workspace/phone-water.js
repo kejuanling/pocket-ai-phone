@@ -5,9 +5,11 @@ var P=window.PH; if(!P) return;
 var D=P.D, reduce=!!P.reduce;
 var KEY='ph.water.v1';
 var MAX_RIP=6;
-var MAX_STARS=12;
+var MAX_STARS=32;
 
-function isMin(){ return document.documentElement.classList.contains('min-layout'); }
+function isMinLayout(){ return document.documentElement.classList.contains('min-layout'); }
+function isLocked(){ return !document.documentElement.classList.contains('ph-unlocked'); }
+function isSeaWall(){ var lw=document.documentElement.getAttribute('data-lockwall'); return lw?lw!=='sky':!isMinLayout(); }
 function readEnabled(){
   try{
     var v=localStorage.getItem(KEY);
@@ -47,7 +49,7 @@ var FS=[
   'uniform sampler2D uMoonTex;',
   'uniform vec4 uMoonRect;',
   'uniform float uMoonA;',
-  'uniform vec4 uStars[12];',
+  'uniform vec4 uStars[32];',
   '',
   '/* 轻量二维值噪声 + 4层 FBM（用于域扭曲流云倒影） */',
   'float hash21(vec2 p){',
@@ -173,28 +175,53 @@ var FS=[
   '  vec3 absorb = mix(vec3(0.24, 0.10, 0.06), vec3(0.18, 0.12, 0.04), uNight);',
   '  base *= exp(-absorb * depth * 0.42);',
   '',
-  '  /* 6a. 月亮水面倒影：用水面坡度折射采样真实月相画布 */',
-  '  if(uMoonA > 0.01 && uMoonRect.z > 0.001){',
-  '    vec2 mRefUv = uv + slope * 0.0048;',
-  '    vec2 mUv = (mRefUv - uMoonRect.xy) / (uMoonRect.zw * 2.0) + 0.5;',
-  '    if(mUv.x > 0.0 && mUv.x < 1.0 && mUv.y > 0.0 && mUv.y < 1.0){',
-  '      vec4 mc = texture2D(uMoonTex, mUv);',
-  '      float mShimmer = 0.92 + 0.08 * clamp(hC, -1.0, 1.0);',
-  '      float mAlpha = clamp(mc.a * uMoonA * mShimmer, 0.0, 1.0);',
-  '      base = mix(base, mc.rgb, mAlpha);',
+  '  /* 6a. 写实星星水面倒影：针尖细点 + 真实色温 + 波纹/涟漪过处微拉丝碎影（先于月亮绘制以便月盘自然遮挡背景星光） */',
+  '  vec2 sRefUv = uv + slope * 0.0034;',
+  '  float sMag = length(slope);',
+  '  vec2 sDir = sMag > 0.02 ? normalize(vec2(slope.x * uAspect, slope.y)) : vec2(1.0, 0.0);',
+  '  vec2 sPerp = vec2(-sDir.y, sDir.x);',
+  '  float stretch = 1.0 + clamp((sMag - 1.2) * 0.28, 0.0, 2.4);',
+  '  for(int j = 0; j < 32; j++){',
+  '    vec4 st = uStars[j];',
+  '    if(st.w > 0.004){',
+  '      vec2 dvec = (sRefUv - st.xy) * vec2(uAspect, 1.0);',
+  '      float along = dot(dvec, sDir);',
+  '      float across = dot(dvec, sPerp);',
+  '      float sr = max(st.z, 0.00095);',
+  '      float d2 = (along / stretch) * (along / stretch) + across * across;',
+  '      /* 针尖核心：紧致高斯点，无发糊圆球 */',
+  '      float core = exp(-d2 / (sr * sr * 0.88));',
+  '      /* 仅主星保留极微弱紧贴核心的星晕 */',
+  '      float halo = exp(-sqrt(d2) / (sr * 2.1)) * 0.18 * smoothstep(0.0011, 0.0018, sr);',
+  '      /* 涟漪/波峰强处短暂碎出一粒极细次生光屑 */',
+  '      float splitAmt = clamp((sMag - 2.4) * 0.16, 0.0, 0.48);',
+  '      float shard = 0.0;',
+  '      if(splitAmt > 0.01){',
+  '        vec2 shv = dvec - sDir * (sr * 3.0);',
+  '        shard = exp(-dot(shv, shv) / (sr * sr * 0.95)) * splitAmt;',
+  '      }',
+  '      float tintK = hash21(st.xy * 137.3);',
+  '      vec3 sCol = tintK < 0.30 ? vec3(0.79, 0.88, 1.0) : (tintK < 0.56 ? vec3(1.0, 0.93, 0.84) : vec3(0.97, 0.98, 1.0));',
+  '      base += sCol * (core * 1.15 + halo + shard) * st.w;',
   '    }',
   '  }',
   '',
-  '  /* 6b. 星星水面倒影：同样受水面坡度折射 */',
-  '  vec2 sRefUv = uv + slope * 0.0042;',
-  '  for(int j = 0; j < 12; j++){',
-  '    vec4 st = uStars[j];',
-  '    if(st.w > 0.005){',
-  '      float sd = length((sRefUv - st.xy) * vec2(uAspect, 1.0));',
-  '      float sr = max(st.z, 0.0014);',
-  '      float core = smoothstep(sr * 1.5, sr * 0.35, sd);',
-  '      float halo = exp(-sd / (sr * 2.4)) * 0.24;',
-  '      base += vec3(0.95, 0.97, 1.0) * (core + halo) * st.w;',
+  '  /* 6b. 写实月亮水面倒影：平静处清冽显月海，波纹/涟漪经过处微微切碎拉丝 */',
+  '  if(uMoonA > 0.01 && uMoonRect.z > 0.001){',
+  '    vec2 mRefUv = uv + slope * 0.0032;',
+  '    vec2 mUv = (mRefUv - uMoonRect.xy) / (uMoonRect.zw * 2.0) + 0.5;',
+  '    if(mUv.x > 0.0 && mUv.x < 1.0 && mUv.y > 0.0 && mUv.y < 1.0){',
+  '      vec4 mc = texture2D(uMoonTex, mUv);',
+  '      float ripCut = clamp((sMag - 1.8) * 0.16, 0.0, 0.42);',
+  '      if(ripCut > 0.01){',
+  '        vec2 off = vec2(slope.x * 0.0042, 0.0);',
+  '        vec4 mcL = texture2D(uMoonTex, clamp(mUv + off, vec2(0.0), vec2(1.0)));',
+  '        vec4 mcR = texture2D(uMoonTex, clamp(mUv - off, vec2(0.0), vec2(1.0)));',
+  '        mc = mix(mc, (mc * 0.5 + mcL * 0.25 + mcR * 0.25), ripCut);',
+  '      }',
+  '      float mShimmer = 0.94 + 0.06 * clamp(hC, -1.0, 1.0);',
+  '      float mAlpha = clamp(mc.a * uMoonA * mShimmer, 0.0, 1.0);',
+  '      base = mix(base, mc.rgb, mAlpha);',
   '    }',
   '  }',
   '',
@@ -415,7 +442,7 @@ function resize(){
   if(!cv||!gl) return;
   W=D.clientWidth||window.innerWidth||390;
   H=D.clientHeight||window.innerHeight||844;
-  var scale=softGL?0.45:Math.min(1.0,Math.max(0.65,(window.devicePixelRatio||1)*0.5));
+  var scale=softGL?0.65:Math.min(1.5,Math.max(1.0,(window.devicePixelRatio||1)*0.75));
   var rw=Math.max(1,Math.round(W*scale)), rh=Math.max(1,Math.round(H*scale));
   if(cv.width!==rw||cv.height!==rh){
     cv.width=rw; cv.height=rh;
@@ -442,17 +469,20 @@ function readMood(){
   return {night:night,dawn:dawn,dusk:dusk,wash:wash,cloud:cloud,apMode:apMode};
 }
 
-/* [位置:phone-water.js·canRun] [严格可见性判定] [仅当开关开启、非极简布局、页面在前台、无任何 App 窗口/全屏覆盖层时返回 true；任一不满足立刻停帧] [注释时间 2026-11-28] */
+/* [位置:phone-water.js·canRun] [严格可见性判定] [仅当开关开启且当前壁纸为海面水波时生效；锁屏态直接放行，解锁后仅小手机桌面无窗口遮挡时运行，极简解锁或开 App 立刻停帧] [注释时间 2026-11-28；2026-12-01 解绑布局与壁纸] */
 function canRun(){
-  if(!enabled||reduce||isMin()) return false;
+  if(!enabled||reduce||!isSeaWall()) return false;
   if(document.hidden) return false;
+  if(D.querySelector('.tl-ov')) return false;
+  if(isLocked()) return true;
+  if(isMinLayout()) return false;
   if(D.classList.contains('app-open')) return false;
-  if(D.querySelector('.win,.tl-ov')) return false;
+  if(D.querySelector('.win')) return false;
   return true;
 }
 
 function syncVisualClass(){
-  var on=enabled&&glOk&&!isMin();
+  var on=enabled&&glOk&&isSeaWall()&&(isLocked()||!isMinLayout());
   D.classList.toggle('water-on',on);
   if(cv) cv.style.display=on?'block':'none';
 }
@@ -499,20 +529,21 @@ function drawFrame(dt){
       moonUploadedPhase=ref.moonPhase;
     }
     mx=ref.moonX/W; my=ref.moonY/H;
-    mhw=160/W; mhh=160/H;
+    mhw=134/W; mhh=134/H;
     mA=md.apMode==='day'?0:(md.apMode==='night'?Math.max(ref.moonA,0.85):ref.moonA);
   }
   var sCount=0;
-  if(ref&&ref.stars&&ref.stars.length&&ref.starA>0.02&&H>0){
+  var starBaseA=ref?(md.apMode==='day'?ref.starA*0.45:(md.apMode==='night'?Math.max(ref.starA,0.86):ref.starA)):0;
+  if(ref&&ref.stars&&ref.stars.length&&starBaseA>0.02&&H>0){
     var tt=(performance.now()-ref.t0)/1000;
-    var sn=Math.min(MAX_STARS,ref.starN||0);
+    var sn=Math.min(MAX_STARS,md.apMode==='night'?ref.stars.length:(ref.starN||0));
     for(var si=0;si<sn&&si<ref.stars.length;si++){
-      var s=ref.stars[si], tw=0.5-0.5*Math.cos(s.ph+tt*s.sp);
-      var sa=ref.starA*(0.2+0.8*tw);
+      var s=ref.stars[si], tw=1-(s.twAmp||0.16)*(0.5-0.5*(0.65*Math.sin(s.ph+tt*s.sp)+0.35*Math.sin((s.ph2||0)+tt*(s.sp2||2.2))));
+      var sa=starBaseA*(s.mag||0.5)*tw;
       var sb=sCount*4;
       starBuf[sb]=s.x;
       starBuf[sb+1]=s.y;
-      starBuf[sb+2]=(s.r||1.2)/H;
+      starBuf[sb+2]=(s.r||0.9)/H;
       starBuf[sb+3]=sa;
       sCount++;
     }
@@ -583,8 +614,10 @@ window.addEventListener('resize',function(){ if(glOk){ resize(); if(running) dra
 document.addEventListener('visibilitychange',syncRun);
 window.addEventListener('pagehide',stop);
 window.addEventListener('pageshow',syncRun);
-document.addEventListener('ph:appopen',stop);
+document.addEventListener('ph:appopen',syncRun);
 document.addEventListener('ph:appclose',syncRun);
+document.addEventListener('ph:relock',syncRun);
+document.addEventListener('ph:unlock',syncRun);
 
 /* 监听主题日夜与 app-open 类变化（确保切换外观或弹层瞬间响应） */
 try{
@@ -600,8 +633,9 @@ try{
 
 P.water={
   get:function(){ return enabled; },
-  active:function(){ return !!(enabled&&glOk&&!isMin()); },
+  active:function(){ return !!(enabled&&glOk&&isSeaWall()&&(isLocked()||!isMinLayout())); },
   running:function(){ return running; },
+  sync:syncRun,
   set:function(on){
     enabled=!!on;
     try{ localStorage.setItem(KEY,enabled?'1':'0'); }catch(e){}
@@ -623,7 +657,7 @@ P.water={
 };
 
 /* 首次启动 */
-if(enabled&&!isMin()){
+if(enabled&&isSeaWall()&&(isLocked()||!isMinLayout())){
   if(initGL()){ syncVisualClass(); syncRun(); }
 }else{
   syncVisualClass();

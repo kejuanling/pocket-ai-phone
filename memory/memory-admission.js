@@ -28,6 +28,7 @@ const { createAuditLogger } = require("./admission-audit");
 const { createStore, DEFAULT_CONFIG } = require("./memory-v2");
 const { createStateExecutor } = require("../context/state-executor");
 const { buildPrompt, parseJudgeOutput, normalizeText, buildBatchPrompt, parseBatchOutput } = require("./judge-adapter");
+const { writeJsonAtomic } = require("../utils/json_atomic");
 
 // ---- 相似既有检索（1004-04 改造：取全部候选，不再只取最高分一条）----
 //
@@ -569,8 +570,7 @@ function createAdmission(opts = {}) {
   function appendJudgeRun(rec) {
     try {
       const runs = loadJudgeRuns(); runs.push(rec);
-      fs.ensureDirSync(path.dirname(RUNS_FILE));
-      fs.writeJsonSync(RUNS_FILE, { runs: runs.slice(-50) });
+      writeJsonAtomic(RUNS_FILE, { runs: runs.slice(-50) });
     } catch (_) { /* 日志写失败不影响评分主链路 */ }
   }
   function judgeRunId() { return "jr_" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7); }
